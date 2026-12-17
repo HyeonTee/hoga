@@ -6,14 +6,13 @@ mod memory;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::time::SystemTime;
 
 pub use file::FileTokenStore;
+use jiff::Timestamp;
 pub use memory::MemoryTokenStore;
+use sha2::{Digest, Sha256};
 
-use crate::credentials::Credentials;
-use crate::environment::Environment;
-use crate::error::Result;
+use crate::error::{Error, ErrorKind, Result};
 use crate::secret::Secret;
 
 /// [`TokenStore`]가 돌려주는 future.
@@ -29,36 +28,76 @@ const SHORT_FINGERPRINT_LEN: usize = 16;
 ///
 /// `Display`는 저장소에서 항목을 구분하는 데 쓸 수 있는 짧은 이름을 출력한다.
 /// 예: `kis-paper-ba7816bf8f01cfea`.
+///
+/// ```
+/// use hoga_core::TokenKey;
+///
+/// let key = TokenKey::new("kis", "paper", "abc")?;
+/// assert_eq!(key.to_string(), "kis-paper-ba7816bf8f01cfea");
+/// # Ok::<(), hoga_core::Error>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TokenKey {
-    environment: Environment,
+    broker: String,
+    environment: String,
     fingerprint: String,
 }
 
 impl TokenKey {
-    pub(crate) fn new(environment: Environment, credentials: &Credentials) -> Self {
-        Self {
-            environment,
-            fingerprint: credentials.fingerprint(),
-        }
+    /// 증권사, 환경, 앱 키로 이름을 만든다.
+    ///
+    /// 앱 키는 SHA-256 지문으로 바꿔 보관하며 원래 값은 남기지 않는다.
+    ///
+    /// # Errors
+    ///
+    /// 증권사나 환경의 표기가 비어 있거나 영문 소문자와 숫자가 아닌 문자를 포함하면
+    /// [`ErrorKind::Configuration`]. 이 표기는 파일 이름에 쓰이므로 경로를 벗어날 수
+    /// 있는 문자를 받지 않는다.
+    pub fn new(broker: &str, environment: &str, app_key: &str) -> Result<Self> {
+        check_label("증권사", broker)?;
+        check_label("환경", environment)?;
+        let fingerprint = Sha256::digest(app_key.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Ok(Self {
+            broker: broker.to_owned(),
+            environment: environment.to_owned(),
+            fingerprint,
+        })
     }
 
-    /// 증권사. 항상 `kis`다.
+    /// 증권사. 예: `kis`.
     #[must_use]
     pub fn broker(&self) -> &str {
-        "kis"
+        &self.broker
     }
 
-    /// 환경. `paper` 또는 `live`다.
+    /// 환경. 예: `paper`, `live`.
     #[must_use]
     pub fn environment(&self) -> &str {
-        self.environment.as_str()
+        &self.environment
     }
 
     /// 앱 키의 SHA-256을 16진수로 적은 64자.
     #[must_use]
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
+    }
+}
+
+fn check_label(what: &str, label: &str) -> Result<()> {
+    let valid = !label.is_empty()
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::new(
+            ErrorKind::Configuration,
+            format!("토큰 이름의 {what} 표기는 영문 소문자와 숫자로만 이루어져야 합니다"),
+        ))
     }
 }
 
@@ -79,16 +118,18 @@ impl fmt::Display for TokenKey {
 #[derive(Debug, Clone)]
 pub struct StoredToken {
     token: Secret,
-    expires_at: SystemTime,
+    expires_at: Timestamp,
 }
 
 impl StoredToken {
     /// 저장소에서 읽은 값으로 토큰을 만든다.
-    pub fn new(token: impl Into<String>, expires_at: SystemTime) -> Self {
-        Self::from_secret(Secret::new(token.into()), expires_at)
+    pub fn new(token: impl Into<String>, expires_at: Timestamp) -> Self {
+        Self::from_secret(Secret::new(token), expires_at)
     }
 
-    pub(crate) fn from_secret(token: Secret, expires_at: SystemTime) -> Self {
+    /// 이미 비밀값 타입으로 감싼 토큰으로 만든다. 토큰을 복사하지 않는다.
+    #[must_use]
+    pub fn from_secret(token: Secret, expires_at: Timestamp) -> Self {
         Self { token, expires_at }
     }
 
@@ -100,7 +141,7 @@ impl StoredToken {
 
     /// 토큰이 만료되는 시각.
     #[must_use]
-    pub fn expires_at(&self) -> SystemTime {
+    pub fn expires_at(&self) -> Timestamp {
         self.expires_at
     }
 }
@@ -130,16 +171,14 @@ pub(crate) mod test_support {
     use super::*;
 
     pub(crate) const APP_KEY: &str = "PSabcdefghijklmnopqrstuvwxyz01234567";
-    pub(crate) const APP_SECRET: &str = "app-secret-that-must-never-be-stored";
     pub(crate) const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature";
 
-    pub(crate) fn key(environment: Environment) -> TokenKey {
-        let credentials = Credentials::new(APP_KEY, APP_SECRET).unwrap();
-        TokenKey::new(environment, &credentials)
+    pub(crate) fn key(environment: &str) -> TokenKey {
+        TokenKey::new("kis", environment, APP_KEY).unwrap()
     }
 
-    pub(crate) fn at(unix_seconds: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(unix_seconds)
+    pub(crate) fn at(unix_seconds: i64) -> Timestamp {
+        Timestamp::from_second(unix_seconds).unwrap()
     }
 }
 
@@ -150,7 +189,7 @@ mod tests {
 
     #[test]
     fn kis_auth_40_key_is_made_of_broker_environment_and_fingerprint() {
-        let key = key(Environment::Paper);
+        let key = key("paper");
 
         assert_eq!(key.broker(), "kis");
         assert_eq!(key.environment(), "paper");
@@ -159,38 +198,65 @@ mod tests {
     }
 
     #[test]
-    fn kis_auth_40_paper_and_live_have_different_keys() {
-        assert_ne!(key(Environment::Paper), key(Environment::Live));
-        assert_eq!(key(Environment::Live).environment(), "live");
-    }
+    fn kis_auth_40_fingerprint_is_the_sha256_of_the_app_key() {
+        let key = TokenKey::new("kis", "paper", "abc").unwrap();
 
-    #[test]
-    fn kis_auth_40_different_app_keys_have_different_keys() {
-        let other = Credentials::new("another-app-key", APP_SECRET).unwrap();
-
-        assert_ne!(
-            key(Environment::Paper),
-            TokenKey::new(Environment::Paper, &other)
+        assert_eq!(
+            key.fingerprint(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
 
     #[test]
-    fn kis_auth_40_key_reveals_neither_app_key_nor_secret() {
-        let key = key(Environment::Paper);
+    fn kis_auth_40_paper_and_live_have_different_keys() {
+        assert_ne!(key("paper"), key("live"));
+        assert_eq!(key("live").environment(), "live");
+    }
+
+    #[test]
+    fn kis_auth_40_different_app_keys_have_different_keys() {
+        assert_ne!(
+            key("paper"),
+            TokenKey::new("kis", "paper", "another-app-key").unwrap()
+        );
+    }
+
+    #[test]
+    fn kis_auth_40_key_does_not_reveal_the_app_key() {
+        let key = key("paper");
 
         let shown = format!("{key} {key:?}");
 
         assert!(!shown.contains(APP_KEY));
-        assert!(!shown.contains(APP_SECRET));
     }
 
     #[test]
     fn kis_auth_42_display_uses_the_first_16_characters_of_the_fingerprint() {
-        let key = key(Environment::Paper);
+        let key = key("paper");
 
         let expected = format!("kis-paper-{}", &key.fingerprint()[..16]);
 
         assert_eq!(key.to_string(), expected);
+    }
+
+    #[test]
+    fn kis_auth_42_labels_that_could_leave_the_directory_are_rejected() {
+        for (broker, environment) in [
+            ("", "paper"),
+            ("kis", ""),
+            ("../kis", "paper"),
+            ("kis", "pa/per"),
+            ("kis", "paper."),
+            ("KIS", "paper"),
+            ("kis", "pa per"),
+        ] {
+            let error = TokenKey::new(broker, environment, APP_KEY).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                ErrorKind::Configuration,
+                "{broker:?} {environment:?}"
+            );
+        }
     }
 
     #[test]

@@ -4,8 +4,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, UNIX_EPOCH};
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -35,10 +35,10 @@ static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// 한다.
 ///
 /// ```no_run
-/// use hoga_kis::FileTokenStore;
+/// use hoga_core::FileTokenStore;
 ///
 /// let store = FileTokenStore::new("/home/me/.local/state/my-bot/tokens")?;
-/// # Ok::<(), hoga_kis::Error>(())
+/// # Ok::<(), hoga_core::Error>(())
 /// ```
 #[derive(Debug, Clone)]
 pub struct FileTokenStore {
@@ -145,23 +145,22 @@ fn load(path: &Path) -> Result<Option<StoredToken>> {
     if record.version != FORMAT_VERSION {
         return Ok(None);
     }
-    let Some(expires_at) = UNIX_EPOCH.checked_add(Duration::from_secs(record.expires_at)) else {
+    let expires_at = i64::try_from(record.expires_at)
+        .ok()
+        .and_then(|seconds| Timestamp::from_second(seconds).ok());
+    let Some(expires_at) = expires_at else {
         return Ok(None);
     };
     Ok(Some(StoredToken::from_secret(token, expires_at)))
 }
 
 fn save(path: &Path, token: &StoredToken) -> Result<()> {
-    let expires_at = token
-        .expires_at()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| {
-            Error::new(
-                ErrorKind::Storage,
-                "만료 시각이 1970년보다 이른 토큰은 저장할 수 없습니다",
-            )
-        })?
-        .as_secs();
+    let expires_at = u64::try_from(token.expires_at().as_second()).map_err(|_| {
+        Error::new(
+            ErrorKind::Storage,
+            "만료 시각이 1970년보다 이른 토큰은 저장할 수 없습니다",
+        )
+    })?;
     let record = RecordRef {
         version: FORMAT_VERSION,
         access_token: token.expose_token(),
@@ -287,7 +286,6 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::environment::Environment;
     use crate::token::test_support::*;
 
     fn store_in(dir: &TempDir) -> FileTokenStore {
@@ -319,7 +317,7 @@ mod tests {
     async fn round_trips_a_token_through_a_file() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
 
         assert!(store.load(&key).await.unwrap().is_none());
 
@@ -336,7 +334,7 @@ mod tests {
     #[tokio::test]
     async fn a_second_store_on_the_same_directory_sees_the_token() {
         let dir = TempDir::new().unwrap();
-        let key = key(Environment::Paper);
+        let key = key("paper");
         store_in(&dir)
             .save(&key, &StoredToken::new(TOKEN, at(100)))
             .await
@@ -351,7 +349,7 @@ mod tests {
     async fn kis_auth_41_file_holds_only_token_expiry_and_version() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
         store
             .save(&key, &StoredToken::new(TOKEN, at(1_797_572_111)))
             .await
@@ -371,15 +369,14 @@ mod tests {
         assert_eq!(json["version"], 1);
         assert_eq!(json["expires_at"], 1_797_572_111_u64);
         assert!(!text.contains(APP_KEY));
-        assert!(!text.contains(APP_SECRET));
     }
 
     #[tokio::test]
     async fn kis_auth_42_each_key_gets_its_own_file_named_after_it() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let paper = key(Environment::Paper);
-        let live = key(Environment::Live);
+        let paper = key("paper");
+        let live = key("live");
 
         store
             .save(&paper, &StoredToken::new("paper", at(100)))
@@ -405,7 +402,7 @@ mod tests {
     async fn kis_auth_43_token_file_is_created_owner_only() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
 
         store
             .save(&key, &StoredToken::new(TOKEN, at(100)))
@@ -420,7 +417,7 @@ mod tests {
     async fn kis_auth_43_refuses_to_read_a_file_others_can_access() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
         store
             .save(&key, &StoredToken::new(TOKEN, at(100)))
             .await
@@ -441,7 +438,7 @@ mod tests {
     async fn kis_auth_43_saving_over_a_wide_open_file_leaves_it_owner_only() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
         store
             .save(&key, &StoredToken::new("old", at(100)))
             .await
@@ -508,7 +505,7 @@ mod tests {
     async fn kis_auth_45_save_leaves_no_temporary_files_behind() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
 
         for round in 0..3 {
             store
@@ -527,7 +524,7 @@ mod tests {
     async fn kis_auth_45_an_interrupted_write_does_not_damage_the_existing_file() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
         store
             .save(&key, &StoredToken::new(TOKEN, at(100)))
             .await
@@ -549,10 +546,10 @@ mod tests {
     async fn kis_auth_45_concurrent_saves_leave_one_intact_file() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
 
         let mut tasks = Vec::new();
-        for n in 0..16_u64 {
+        for n in 0..16_i64 {
             let store = store.clone();
             let key = key.clone();
             tasks.push(tokio::spawn(async move {
@@ -577,7 +574,7 @@ mod tests {
     async fn kis_auth_46_unreadable_contents_count_as_no_token() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
         let path = store.path_for(&key);
 
         for contents in [
@@ -599,7 +596,7 @@ mod tests {
     async fn kis_auth_46_unknown_format_version_counts_as_no_token() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
         write_private_file(
             &store.path_for(&key),
             br#"{"version":2,"access_token":"from-the-future","expires_at":100}"#,
@@ -613,7 +610,7 @@ mod tests {
     async fn kis_auth_46_next_save_overwrites_an_unreadable_file() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
         write_private_file(&store.path_for(&key), b"garbage").unwrap();
 
         store
@@ -629,7 +626,7 @@ mod tests {
     async fn remove_deletes_the_file_and_tolerates_a_missing_one() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
         store
             .save(&key, &StoredToken::new(TOKEN, at(100)))
             .await
@@ -646,7 +643,7 @@ mod tests {
     async fn storage_failure_is_reported_as_a_storage_error() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
-        let key = key(Environment::Paper);
+        let key = key("paper");
         // 토큰 파일이 있어야 할 자리에 디렉터리가 있으면 쓸 수 없다.
         fs::create_dir(store.path_for(&key)).unwrap();
 

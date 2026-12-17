@@ -55,3 +55,4 @@
 | 명세 | 상태 |
 |---|---|
 | [kis-auth.md](kis-auth.md) | 초안 |
+| [kis-http.md](kis-http.md) | 초안 |

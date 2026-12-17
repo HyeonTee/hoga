@@ -2,18 +2,14 @@
 //!
 //! 이 모듈은 받은 본문을 해석하기만 하고 요청을 보내지 않는다.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
+use hoga_core::{BrokerError, Error, ErrorKind, Result, Secret, StoredToken};
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz;
 use serde::Deserialize;
 
-use crate::error::{BrokerError, Error, ErrorKind, Result};
-use crate::secret::Secret;
-use crate::token::StoredToken;
-
-/// 한국 표준시와 UTC의 차이(초). 한국은 일광 절약 시간을 쓰지 않는다.
-const KST_OFFSET_SECONDS: i64 = 9 * 3600;
-
-const SECONDS_PER_DAY: i64 = 86_400;
+/// 한국 표준시와 UTC의 차이(시간). 한국은 일광 절약 시간을 쓰지 않는다.
+const KST_OFFSET_HOURS: i8 = 9;
 
 /// 발급 응답에서 읽는 항목. `expires_in`은 남은 시간이 아니므로 읽지 않는다 (KIS-AUTH-11).
 #[derive(Deserialize)]
@@ -31,7 +27,7 @@ struct IssueErrorResponse {
 /// HTTP 200으로 온 발급 응답에서 토큰과 만료 시각을 꺼낸다.
 ///
 /// 오류에는 응답 본문을 담지 않는다. 본문에 토큰이 들어 있기 때문이다.
-pub(crate) fn parse_issue_response(body: &[u8], now: SystemTime) -> Result<StoredToken> {
+pub(crate) fn parse_issue_response(body: &[u8], now: Timestamp) -> Result<StoredToken> {
     let response: IssueResponse = serde_json::from_slice(body).map_err(|error| {
         decode_error(format!(
             "토큰 발급 응답이 예상한 JSON 형식이 아닙니다 ({}행 {}열)",
@@ -93,29 +89,30 @@ fn decode_error(message: impl Into<String>) -> Error {
 
 /// `YYYY-MM-DD HH:MM:SS` 형식의 한국 표준시를 시각으로 바꾼다 (KIS-AUTH-12).
 ///
-/// 형식이 정확히 맞지 않거나 달력에 없는 날짜면 `None`이다.
-fn parse_kst(text: &str) -> Option<SystemTime> {
+/// 형식이 정확히 맞지 않거나 달력에 없는 날짜면 `None`이다. 자릿수와 구분자는 직접
+/// 확인하고, 달력 계산과 시간대 변환은 jiff에 맡긴다(ADR-0015).
+fn parse_kst(text: &str) -> Option<Timestamp> {
     let (date, time) = text.split_once(' ')?;
     let [year, month, day] = fields(date, '-', [4, 2, 2])?;
     let [hour, minute, second] = fields(time, ':', [2, 2, 2])?;
 
-    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
-        return None;
-    }
-    if hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-
-    let local =
-        days_from_civil(year, month, day) * SECONDS_PER_DAY + hour * 3600 + minute * 60 + second;
-    let unix_seconds = u64::try_from(local - KST_OFFSET_SECONDS).ok()?;
-    UNIX_EPOCH.checked_add(Duration::from_secs(unix_seconds))
+    let local = DateTime::new(
+        year,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+        i8::try_from(hour).ok()?,
+        i8::try_from(minute).ok()?,
+        i8::try_from(second).ok()?,
+        0,
+    )
+    .ok()?;
+    tz::offset(KST_OFFSET_HOURS).to_timestamp(local).ok()
 }
 
 /// 구분자로 나뉜 숫자 세 개를 읽는다. 각 숫자는 정해진 자릿수여야 한다.
-fn fields(text: &str, separator: char, widths: [usize; 3]) -> Option<[i64; 3]> {
+fn fields(text: &str, separator: char, widths: [usize; 3]) -> Option<[i16; 3]> {
     let mut parts = text.split(separator);
-    let mut values = [0_i64; 3];
+    let mut values = [0_i16; 3];
     for (value, width) in values.iter_mut().zip(widths) {
         let part = parts.next()?;
         if part.len() != width || !part.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -126,45 +123,18 @@ fn fields(text: &str, separator: char, widths: [usize; 3]) -> Option<[i64; 3]> {
     parts.next().is_none().then_some(values)
 }
 
-const fn is_leap_year(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-const fn days_in_month(year: i64, month: i64) -> i64 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        _ => 0,
-    }
-}
-
-/// 1970-01-01부터 주어진 날짜까지의 날수. 그레고리력 기준이다.
-///
-/// 3월을 한 해의 시작으로 보고 400년 주기로 계산하는 널리 쓰이는 방법이다.
-const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year.rem_euclid(400);
-    let month_from_march = (month + 9) % 12;
-    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature";
 
-    fn at(unix_seconds: u64) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs(unix_seconds)
+    fn at(unix_seconds: i64) -> Timestamp {
+        Timestamp::from_second(unix_seconds).unwrap()
     }
 
     /// 2026-12-17 14:35:06 KST. 실측한 발급 시각이다.
-    fn now() -> SystemTime {
+    fn now() -> Timestamp {
         at(1_797_485_706)
     }
 
@@ -215,7 +185,7 @@ mod tests {
     #[test]
     fn kis_auth_12_reads_the_expiry_as_korea_standard_time() {
         let cases = [
-            ("1970-01-01 09:00:00", 0),
+            ("1970-01-01 09:00:00", 0_i64),
             ("1970-01-01 09:00:01", 1),
             ("2000-03-01 09:00:00", 951_868_800),
             ("2024-02-29 09:00:00", 1_709_164_800),
@@ -227,31 +197,6 @@ mod tests {
         for (text, unix_seconds) in cases {
             assert_eq!(parse_kst(text), Some(at(unix_seconds)), "{text}");
         }
-    }
-
-    #[test]
-    fn kis_auth_12_consecutive_days_are_86400_seconds_apart() {
-        let mut previous = parse_kst("2023-12-31 12:00:00").unwrap();
-        for month in 1..=12_i64 {
-            for day in 1..=days_in_month(2024, month) {
-                let text = format!("2024-{month:02}-{day:02} 12:00:00");
-                let current = parse_kst(&text).unwrap();
-
-                assert_eq!(
-                    current.duration_since(previous).unwrap(),
-                    Duration::from_secs(86_400),
-                    "{text}"
-                );
-                previous = current;
-            }
-        }
-        assert_eq!(
-            parse_kst("2025-01-01 12:00:00")
-                .unwrap()
-                .duration_since(previous)
-                .unwrap(),
-            Duration::from_secs(86_400)
-        );
     }
 
     #[test]
@@ -303,10 +248,10 @@ mod tests {
     }
 
     #[test]
-    fn kis_auth_12_rejects_times_before_the_unix_epoch() {
-        assert_eq!(parse_kst("1970-01-01 08:59:59"), None);
-        assert_eq!(parse_kst("1969-12-31 23:59:59"), None);
-        assert_eq!(parse_kst("0000-01-01 00:00:00"), None);
+    fn kis_auth_12_reads_times_before_the_unix_epoch_as_they_are() {
+        // 이런 만료 시각은 현재 시각보다 이르므로 KIS-AUTH-13에서 걸러진다.
+        assert_eq!(parse_kst("1970-01-01 08:59:59"), Some(at(-1)));
+        assert_eq!(parse_kst("1969-12-31 09:00:00"), Some(at(-86_400)));
     }
 
     #[test]

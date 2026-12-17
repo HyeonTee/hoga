@@ -5,7 +5,7 @@ hoga는 명세를 먼저 쓰고 구현하는 방식(spec driven development)으�
 | 위치 | 담는 것 | 바뀌는 방식 |
 |---|---|---|
 | [`../README.md`](../README.md) | 목표와 범위 | 방향이 바뀔 때만 |
-| [`adr/`](adr/README.md) | 결정과 그 이유, 버린 대안 | 고치지 않고 새 ADR로 대체 |
+| [`adr/`](adr/README.md) | 결정과 그 이유, 버린 대안 | 결정이 바뀌면 구현과 같은 커밋에서 고침 |
 | [`spec/`](spec/README.md) | 기능별 동작 명세 | 구현 전에 쓰고, 동작이 바뀌면 같은 커밋에서 갱신 |
 | [`brokers/`](brokers/README.md) | 증권사 API에서 확인한 사실 | 확인할 때마다 추가 |
 | [`../CONTEXT.md`](../CONTEXT.md) | 용어집 | 용어가 생길 때마다 |

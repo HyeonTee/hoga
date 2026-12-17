@@ -12,7 +12,8 @@
 - 공개 오류 타입은 `hoga::Error` 하나이며, 내부 구조를 숨긴 구조체입니다.
 - `Error::kind()`가 공통 분류 `ErrorKind`를 돌려줍니다. `ErrorKind`는 `#[non_exhaustive]` enum입니다.
 - 증권사가 응답한 오류라면 `Error::broker()`로 원본(증권사 오류 코드, 메시지, HTTP 상태)을 얻을 수 있습니다. 원본은 가공하지 않고 보존합니다.
-- `Error::is_retryable()`로 다시 시도해 볼 만한 오류인지 물을 수 있습니다. 주문 관련 오류에서는 항상 거짓입니다(ADR-0007).
+- `Error::is_retryable()`로 같은 요청을 다시 보내 볼 만한 오류인지 물을 수 있습니다. 분류만으로 정해지며 `RateLimited`와 `Transport`에서 참입니다.
+- `Error::order_definitely_not_placed()`로 주문·정정·취소가 확실히 접수되지 않았는지 물을 수 있습니다(ADR-0007). `is_retryable()`과는 다른 질문입니다. 잔고 부족으로 거부된 주문은 다시 보낼 만하지 않지만 확실히 접수되지 않았습니다.
 - 모르는 증권사 오류 코드는 `ErrorKind::Other`로 분류하고 원본을 보존합니다. 패닉하지 않고, 추측으로 다른 분류에 넣지 않습니다.
 - 오류의 `Display`와 `Debug`에는 비밀값이 들어가지 않습니다(ADR-0011).
 - `Decode` 오류는 응답 본문을 담지 않습니다. 요청 경로와 해석에 실패한 필드의 위치만 담습니다. 본문에는 계좌번호와 잔고가 들어 있기 때문입니다.
@@ -28,6 +29,8 @@
 | `OrderOutcomeUnknown` | 주문을 보냈으나 결과를 알 수 없음 |
 | `MarketClosed` | 장 운영 시간이 아님 |
 | `Unsupported` | 이 증권사나 환경이 지원하지 않는 기능 (ADR-0003) |
+| `Configuration` | 설정이 잘못되어 요청을 보낼 수 없음 (빈 인증 정보, 위험한 파일 권한 등) |
+| `Storage` | 토큰 저장소를 읽거나 쓰지 못함 |
 | `Transport` | 연결, TLS, 시간 초과 등 통신 실패 |
 | `Decode` | 응답을 해석하지 못함 |
 | `Other` | 위에 속하지 않는 증권사 오류 |

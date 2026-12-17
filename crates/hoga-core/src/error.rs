@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// 이 크레이트의 함수가 돌려주는 결과.
+/// hoga의 함수가 돌려주는 결과.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// hoga의 오류.
@@ -18,23 +18,29 @@ struct Inner {
     kind: ErrorKind,
     message: String,
     broker: Option<BrokerError>,
+    order_not_placed: bool,
     source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
 }
 
 impl Error {
-    pub(crate) fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    /// 분류와 메시지로 오류를 만든다.
+    ///
+    /// 증권사 구현이 쓰는 생성자다. 메시지에 비밀값, 계좌번호, 응답 본문을 넣지 않는다.
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             inner: Box::new(Inner {
                 kind,
                 message: message.into(),
                 broker: None,
+                order_not_placed: false,
                 source: None,
             }),
         }
     }
 
     /// 원인이 된 오류를 붙인다. 비밀값을 담을 수 있는 오류는 붙이지 않는다.
-    pub(crate) fn with_source(
+    #[must_use]
+    pub fn with_source(
         mut self,
         source: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
     ) -> Self {
@@ -42,8 +48,21 @@ impl Error {
         self
     }
 
-    pub(crate) fn with_broker(mut self, broker: BrokerError) -> Self {
+    /// 증권사가 응답한 원본 오류를 붙인다.
+    #[must_use]
+    pub fn with_broker(mut self, broker: BrokerError) -> Self {
         self.inner.broker = Some(broker);
+        self
+    }
+
+    /// 주문, 정정, 취소 요청이 확실히 접수되지 않았다고 표시한다.
+    ///
+    /// 요청이 어디까지 진행됐는지 아는 자리에서만 부른다. 요청을 보내기 전에 실패했거나
+    /// 증권사가 거부 응답을 보낸 경우다. 요청을 보내기 시작한 뒤 확정 응답을 받지 못한
+    /// 오류에는 붙이지 않는다(ADR-0007).
+    #[must_use]
+    pub fn with_order_not_placed(mut self) -> Self {
+        self.inner.order_not_placed = true;
         self
     }
 
@@ -59,10 +78,24 @@ impl Error {
         self.inner.broker.as_ref()
     }
 
+    /// 주문, 정정, 취소 요청이 확실히 접수되지 않았는지.
+    ///
+    /// 참이면 그 요청은 증권사에 접수되지 않았다. 다시 주문할지는 호출한 쪽이 정하며,
+    /// hoga는 이 경우에도 요청을 다시 보내지 않는다. 거짓이면 접수됐을 수도 있으므로
+    /// 주문 내역으로 확인해야 한다. 주문, 정정, 취소가 아닌 요청의 오류에서는 뜻이 없고
+    /// 거짓이다.
+    ///
+    /// [`is_retryable`](Self::is_retryable)과는 다른 질문이다. 잔고 부족으로 거부된
+    /// 주문은 다시 보낼 만하지 않지만 확실히 접수되지 않았다.
+    #[must_use]
+    pub fn order_definitely_not_placed(&self) -> bool {
+        self.inner.order_not_placed
+    }
+
     /// 같은 요청을 나중에 다시 보내 볼 만한 오류인지.
     ///
-    /// hoga가 자동으로 다시 보낸다는 뜻이 아니다. 주문의 결과를 알 수 없는 경우에는
-    /// 항상 거짓이다.
+    /// 분류만으로 정해진다. hoga가 자동으로 다시 보낸다는 뜻이 아니다. 주문의 결과를
+    /// 알 수 없는 경우에는 항상 거짓이다.
     #[must_use]
     pub fn is_retryable(&self) -> bool {
         matches!(
@@ -78,6 +111,7 @@ impl fmt::Debug for Error {
             .field("kind", &self.inner.kind)
             .field("message", &self.inner.message)
             .field("broker", &self.inner.broker)
+            .field("order_not_placed", &self.inner.order_not_placed)
             .field("source", &self.inner.source)
             .finish()
     }
@@ -144,10 +178,15 @@ pub struct BrokerError {
 }
 
 impl BrokerError {
-    pub(crate) fn new(code: String, message: String, http_status: Option<u16>) -> Self {
+    /// 증권사의 오류 코드, 메시지 원문, HTTP 상태 코드로 만든다.
+    pub fn new(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        http_status: Option<u16>,
+    ) -> Self {
         Self {
-            code,
-            message,
+            code: code.into(),
+            message: message.into(),
             http_status,
         }
     }
@@ -200,6 +239,19 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+
+    #[test]
+    fn order_is_not_marked_as_not_placed_unless_the_creator_says_so() {
+        let unknown = Error::new(ErrorKind::OrderOutcomeUnknown, "x");
+        let rejected = Error::new(ErrorKind::OrderRejected, "x").with_order_not_placed();
+        let before_send = Error::new(ErrorKind::Transport, "x").with_order_not_placed();
+        let query = Error::new(ErrorKind::Transport, "x");
+
+        assert!(!unknown.order_definitely_not_placed());
+        assert!(rejected.order_definitely_not_placed());
+        assert!(before_send.order_definitely_not_placed());
+        assert!(!query.order_definitely_not_placed());
     }
 
     #[test]

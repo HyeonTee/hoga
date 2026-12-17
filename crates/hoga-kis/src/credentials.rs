@@ -3,11 +3,9 @@
 use std::env::VarError;
 use std::fmt;
 
-use sha2::{Digest, Sha256};
+use hoga_core::{Error, ErrorKind, Result, Secret, TokenKey};
 
 use crate::environment::Environment;
-use crate::error::{Error, ErrorKind, Result};
-use crate::secret::Secret;
 
 /// 한국투자증권이 발급한 앱 키와 시크릿.
 ///
@@ -34,8 +32,8 @@ impl Credentials {
     /// 앱 키나 시크릿이 비어 있거나 공백 문자를 포함하면
     /// [`ErrorKind::Configuration`] 오류를 돌려준다.
     pub fn new(app_key: impl Into<String>, app_secret: impl Into<String>) -> Result<Self> {
-        let app_key = Secret::new(app_key.into());
-        let app_secret = Secret::new(app_secret.into());
+        let app_key = Secret::new(app_key);
+        let app_secret = Secret::new(app_secret);
         check(app_key.expose()).map_err(|reason| invalid("앱 키", reason))?;
         check(app_secret.expose()).map_err(|reason| invalid("시크릿", reason))?;
         Ok(Self {
@@ -74,12 +72,9 @@ impl Credentials {
         self.app_secret.expose()
     }
 
-    /// 앱 키의 SHA-256을 16진수로 적은 것. 토큰 이름에 쓴다 (KIS-AUTH-40).
-    pub(crate) fn fingerprint(&self) -> String {
-        Sha256::digest(self.app_key.expose().as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+    /// 이 인증 정보로 받는 토큰의 이름 (KIS-AUTH-40).
+    pub(crate) fn token_key(&self, environment: Environment) -> Result<TokenKey> {
+        TokenKey::new("kis", environment.as_str(), self.app_key.expose())
     }
 }
 
@@ -273,20 +268,24 @@ mod tests {
     }
 
     #[test]
-    fn kis_auth_40_fingerprint_is_the_sha256_of_the_app_key() {
+    fn kis_auth_40_token_key_names_the_broker_and_the_environment() {
         let credentials = Credentials::new("abc", SECRET).unwrap();
 
-        assert_eq!(
-            credentials.fingerprint(),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
+        let paper = credentials.token_key(Environment::Paper).unwrap();
+        let live = credentials.token_key(Environment::Live).unwrap();
+
+        assert_eq!(paper.to_string(), "kis-paper-ba7816bf8f01cfea");
+        assert_eq!(live.to_string(), "kis-live-ba7816bf8f01cfea");
     }
 
     #[test]
-    fn kis_auth_40_fingerprint_does_not_depend_on_the_secret() {
+    fn kis_auth_40_token_key_does_not_depend_on_the_secret() {
         let one = Credentials::new(KEY, "secret-one").unwrap();
         let two = Credentials::new(KEY, "secret-two").unwrap();
 
-        assert_eq!(one.fingerprint(), two.fingerprint());
+        assert_eq!(
+            one.token_key(Environment::Paper).unwrap(),
+            two.token_key(Environment::Paper).unwrap()
+        );
     }
 }

@@ -9,9 +9,9 @@ use crate::error::Result;
 
 /// 토큰을 메모리에만 두는 저장소. 디스크에 아무것도 쓰지 않는다.
 ///
-/// 저장소를 지정하지 않은 클라이언트가 쓰는 기본값이다. 프로세스가 끝나면 토큰이
-/// 사라지므로, 프로그램을 자주 다시 실행한다면 [`FileTokenStore`](super::FileTokenStore)를
-/// 쓴다.
+/// 프로세스가 끝나면 토큰이 사라진다. 증권사는 토큰 발급 횟수를 제한하므로(한국투자증권은
+/// 1분에 한 번), 프로그램을 짧은 간격으로 다시 실행하면 발급이 거부된다. 그런 경우에는
+/// [`FileTokenStore`](super::FileTokenStore)를 쓴다.
 #[derive(Debug, Default)]
 pub struct MemoryTokenStore {
     tokens: Mutex<HashMap<TokenKey, StoredToken>>,
@@ -50,13 +50,12 @@ impl TokenStore for MemoryTokenStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::environment::Environment;
     use crate::token::test_support::*;
 
     #[tokio::test]
     async fn kis_auth_47_round_trips_a_token_in_memory() {
         let store = MemoryTokenStore::new();
-        let key = key(Environment::Paper);
+        let key = key("paper");
 
         assert!(store.load(&key).await.unwrap().is_none());
 
@@ -73,7 +72,7 @@ mod tests {
     #[tokio::test]
     async fn save_replaces_the_previous_token() {
         let store = MemoryTokenStore::new();
-        let key = key(Environment::Paper);
+        let key = key("paper");
 
         store
             .save(&key, &StoredToken::new("old", at(100)))
@@ -94,20 +93,17 @@ mod tests {
         let store = MemoryTokenStore::new();
 
         store
-            .save(
-                &key(Environment::Paper),
-                &StoredToken::new("paper", at(100)),
-            )
+            .save(&key("paper"), &StoredToken::new("paper", at(100)))
             .await
             .unwrap();
 
-        assert!(store.load(&key(Environment::Live)).await.unwrap().is_none());
+        assert!(store.load(&key("live")).await.unwrap().is_none());
     }
 
     #[tokio::test]
     async fn remove_deletes_the_token_and_tolerates_a_missing_one() {
         let store = MemoryTokenStore::new();
-        let key = key(Environment::Paper);
+        let key = key("paper");
         store
             .save(&key, &StoredToken::new(TOKEN, at(100)))
             .await
