@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 pub use config::RetryPolicy;
 pub(crate) use config::{BaseUrl, HttpConfig};
-use hoga_core::{BoxFuture, Error, ErrorKind, Result, Secret};
+use hoga_core::{BoxFuture, Error, ErrorKind, Priority, RateLimiter, Result, Secret};
 pub(crate) use request::{Mutation, Query, Request};
 use request::{Parts, Payload};
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -63,6 +63,23 @@ impl RequestClass {
             Self::Query => "query",
             Self::Mutation => "mutation",
         }
+    }
+
+    /// 제한기에서 기다릴 때의 순서. 변경이 조회보다 먼저 나간다 (KIS-HTTP-42).
+    const fn priority(self) -> Priority {
+        match self {
+            Self::Query => Priority::Normal,
+            Self::Mutation => Priority::Urgent,
+        }
+    }
+}
+
+impl Limiter for RateLimiter {
+    fn acquire(&self, class: RequestClass) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            RateLimiter::acquire(self, class.priority()).await?;
+            Ok(())
+        })
     }
 }
 

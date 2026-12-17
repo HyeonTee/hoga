@@ -144,7 +144,8 @@ impl std::error::Error for Error {
 pub enum ErrorKind {
     /// 인증 정보가 틀렸거나 권한이 없다.
     Auth,
-    /// 증권사가 호출 제한으로 거부했다.
+    /// 호출 제한에 걸렸다. 증권사가 거부했거나, 기다리지 않도록 설정한 제한기가 요청을
+    /// 보내지 않았다.
     RateLimited,
     /// 요청 내용이 잘못됐다.
     InvalidRequest,

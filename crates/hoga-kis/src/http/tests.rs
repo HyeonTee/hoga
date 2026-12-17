@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hoga_core::{RateLimit, WhenLimited};
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 use tracing_subscriber::fmt::format::FmtSpan;
@@ -565,6 +566,60 @@ async fn kis_http_41_every_attempt_goes_through_the_limiter() {
 
     assert_eq!(limiter.queries.load(Ordering::SeqCst), 3);
     assert_eq!(limiter.mutations.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn kis_http_42_a_waiting_mutation_goes_out_before_waiting_queries() {
+    let server = FakeServer::start().await;
+    let interval = Duration::from_millis(60);
+    let limiter = RateLimiter::isolated(RateLimit::every(interval).unwrap());
+    let transport = Setup::new(&server.url()).limiter(Arc::new(limiter)).build();
+    // 첫 차례를 써서 뒤의 요청이 모두 제한기에서 기다리게 한다.
+    transport.query::<Out>(quote()).await.unwrap();
+
+    let queries: Vec<_> = (0..2)
+        .map(|_| {
+            let transport = transport.clone();
+            tokio::spawn(async move { transport.query::<Out>(quote()).await.map(|_| ()) })
+        })
+        .collect();
+    tokio::time::sleep(interval / 6).await;
+    transport.mutate::<Out>(order()).await.unwrap();
+    for query in queries {
+        query.await.unwrap().unwrap();
+    }
+
+    let order_of_arrival: Vec<_> = server
+        .requests()
+        .iter()
+        .map(|received| received.header("tr_id").unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        order_of_arrival,
+        [
+            "FHKST01010100",
+            "VTTC0802U",
+            "FHKST01010100",
+            "FHKST01010100"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn kis_http_41_a_rejecting_limiter_keeps_the_request_from_being_sent() {
+    let server = FakeServer::start().await;
+    let limiter = RateLimiter::isolated(RateLimit::every(Duration::from_secs(60)).unwrap())
+        .when_limited(WhenLimited::Reject);
+    let transport = Setup::new(&server.url()).limiter(Arc::new(limiter)).build();
+    transport.query::<Out>(quote()).await.unwrap();
+
+    let query = transport.query::<Out>(quote()).await.unwrap_err();
+    let mutation = transport.mutate::<Out>(order()).await.unwrap_err();
+
+    assert_eq!(query.kind(), ErrorKind::RateLimited);
+    assert_eq!(mutation.kind(), ErrorKind::RateLimited);
+    assert!(mutation.order_definitely_not_placed());
+    assert_eq!(server.requests().len(), 1);
 }
 
 #[tokio::test]

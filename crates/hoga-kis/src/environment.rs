@@ -1,5 +1,9 @@
 //! 모의투자와 실전의 구분.
 
+use std::num::NonZeroU32;
+
+use hoga_core::RateLimit;
+
 /// 한국투자증권이 따로 운영하는 두 환경. 키, 접속 주소, 토큰이 환경마다 다르다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Environment {
@@ -32,5 +36,36 @@ impl Environment {
             Self::Paper => "HOGA_KIS_PAPER_APP_SECRET",
             Self::Live => "HOGA_KIS_LIVE_APP_SECRET",
         }
+    }
+
+    /// 호출 간격의 기본값 (ADR-0009).
+    ///
+    /// 모의투자는 1초로, 실측한 값이다. 실전은 50ms로, 실측 전이라 공식 예제의 값을
+    /// 쓴다. 근거는 `docs/brokers/kis.md`의 "호출 제한"에 있다.
+    pub(crate) fn default_rate_limit(self) -> RateLimit {
+        let per_second = match self {
+            Self::Paper => NonZeroU32::MIN,
+            Self::Live => NonZeroU32::MIN.saturating_add(19),
+        };
+        RateLimit::per_second(per_second)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn kis_http_57_default_intervals_follow_the_fact_sheet() {
+        assert_eq!(
+            Environment::Paper.default_rate_limit().interval(),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            Environment::Live.default_rate_limit().interval(),
+            Duration::from_millis(50)
+        );
     }
 }

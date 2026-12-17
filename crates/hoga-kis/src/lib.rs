@@ -34,7 +34,8 @@ mod http;
 
 pub use credentials::Credentials;
 pub use hoga_core::{
-    BoxFuture, BrokerError, Error, ErrorKind, FileTokenStore, MemoryTokenStore, Result, Secret,
-    StoredToken, TokenKey, TokenStore,
+    BoxFuture, BrokerError, Error, ErrorKind, FileTokenStore, LimiterKey, MemoryTokenStore,
+    Priority, RateLimit, RateLimiter, Result, Secret, StoredToken, TokenKey, TokenStore,
+    WhenLimited,
 };
 pub use http::RetryPolicy;
