@@ -17,6 +17,19 @@
 3. 구현한다.
 4. 명세, 테스트, 구현을 같은 커밋에 담는다.
 
+## 검사
+
+커밋 전에 모두 통과해야 한다.
+
+```
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+```
+
+테스트 이름의 `kis_auth_N`은 명세의 요구 사항 `KIS-AUTH-N`을 가리킨다.
+
 ## 품질 기준
 
 Rust 증권사 SDK의 표준이 될 만한 수준을 목표로 한다.
