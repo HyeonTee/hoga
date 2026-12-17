@@ -15,3 +15,13 @@ hoga-core = { path = "../hoga-core", version = "0.0.0" }
 jiff = { version = "1", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+url = "2"
+tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "time"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt"] }
