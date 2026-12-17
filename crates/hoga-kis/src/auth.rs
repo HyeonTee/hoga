@@ -76,7 +76,12 @@ pub(crate) fn classify_issue_error(http_status: u16, body: &[u8]) -> Error {
         "EGW00133" => ErrorKind::RateLimited,
         _ => ErrorKind::Other,
     };
-    Error::new(kind, "토큰 발급이 거부되었습니다").with_broker(BrokerError::new(
+    let message = if code == "EGW00133" {
+        "토큰 발급이 거부되었습니다. 발급은 1분에 한 번으로 제한됩니다"
+    } else {
+        "토큰 발급이 거부되었습니다"
+    };
+    Error::new(kind, message).with_broker(BrokerError::new(
         code,
         error_description.unwrap_or_default(),
         Some(http_status),

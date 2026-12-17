@@ -10,7 +10,7 @@ mod config;
 mod request;
 mod response;
 #[cfg(test)]
-mod test_server;
+pub(crate) mod test_server;
 #[cfg(test)]
 mod tests;
 
@@ -444,7 +444,7 @@ impl Outcome {
 }
 
 /// 두 클라이언트에 공통인 설정 (KIS-HTTP-4, 6, 7, 8).
-fn client_builder(config: &HttpConfig) -> Result<reqwest::ClientBuilder> {
+pub(crate) fn client_builder(config: &HttpConfig) -> Result<reqwest::ClientBuilder> {
     Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(tls_config()?)
         .http1_only()
@@ -476,7 +476,7 @@ fn tls_config() -> Result<rustls::ClientConfig> {
     Ok(config)
 }
 
-fn client_error(error: reqwest::Error) -> Error {
+pub(crate) fn client_error(error: reqwest::Error) -> Error {
     Error::new(
         ErrorKind::Configuration,
         "HTTP 클라이언트를 만들 수 없습니다",
@@ -485,7 +485,7 @@ fn client_error(error: reqwest::Error) -> Error {
 }
 
 /// HTTP 라이브러리의 오류를 붙일 때는 주소를 떼어 낸다 (KIS-HTTP-62).
-fn transport_error(what: &str, error: reqwest::Error) -> Error {
+pub(crate) fn transport_error(what: &str, error: reqwest::Error) -> Error {
     let message = if error.is_timeout() {
         format!("{what}: 시간 제한을 넘었습니다")
     } else {
@@ -557,6 +557,6 @@ fn request_span(parts: &Parts, class: RequestClass, attempt: u32) -> Span {
     )
 }
 
-fn duration_millis(duration: Duration) -> u64 {
+pub(crate) fn duration_millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }

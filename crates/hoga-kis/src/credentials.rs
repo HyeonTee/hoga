@@ -19,6 +19,7 @@ use crate::environment::Environment;
 /// assert!(!format!("{credentials:?}").contains("my-app-secret"));
 /// # Ok::<(), hoga_kis::Error>(())
 /// ```
+#[derive(Clone)]
 pub struct Credentials {
     app_key: Secret,
     app_secret: Secret,

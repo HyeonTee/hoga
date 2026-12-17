@@ -22,9 +22,13 @@
 mod error;
 mod rate;
 mod secret;
+mod shared;
+#[cfg(test)]
+mod test_log;
 mod token;
 
 pub use error::{BrokerError, Error, ErrorKind, Result};
-pub use rate::{LimiterKey, Priority, RateLimit, RateLimiter, WhenLimited};
+pub use rate::{Priority, RateLimit, RateLimiter, WhenLimited};
 pub use secret::Secret;
+pub use shared::{SharedKey, SharedRegistry};
 pub use token::{BoxFuture, FileTokenStore, MemoryTokenStore, StoredToken, TokenKey, TokenStore};

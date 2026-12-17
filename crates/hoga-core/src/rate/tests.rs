@@ -2,7 +2,6 @@
 //!
 //! 시간은 tokio의 멈춘 시계로 잰다. 실제로 기다리지 않으며 시각을 정확히 비교할 수 있다.
 
-use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -10,6 +9,8 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::*;
+use crate::test_log::capture_log;
+use crate::token::TokenKey;
 
 const INTERVAL: Duration = Duration::from_millis(100);
 
@@ -25,15 +26,15 @@ fn isolated() -> RateLimiter {
 
 /// 시험마다 다른 이름을 만든다. 등록부가 프로세스 전역이라 이름이 겹치면 시험이 서로
 /// 영향을 준다.
-fn key(label: &str) -> LimiterKey {
+fn key(label: &str) -> SharedKey {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let unique = NEXT.fetch_add(1, Ordering::SeqCst);
     let token_key = TokenKey::new("kis", "paper", &format!("{label}-{unique}")).unwrap();
-    LimiterKey::new(&token_key, "https://example.invalid")
+    SharedKey::new(&token_key, "https://example.invalid")
 }
 
-fn registered(key: &LimiterKey) -> bool {
-    lock(&REGISTRY).contains_key(key)
+fn registered(key: &SharedKey) -> bool {
+    REGISTRY.contains(key)
 }
 
 fn is_idle(limiter: &RateLimiter) -> bool {
@@ -70,38 +71,6 @@ fn spawn_acquire(
         limiter.acquire(priority).await.unwrap();
         turns.lock().unwrap().push((label, origin.elapsed()));
     })
-}
-
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl Log {
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-    }
-}
-
-impl io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// 이 스레드의 `tracing` 기록을 모은다. 돌려준 값이 살아 있는 동안만 모은다.
-fn capture_log() -> (Log, tracing::subscriber::DefaultGuard) {
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    (log, tracing::subscriber::set_default(subscriber))
 }
 
 // ---- 간격 ----
@@ -485,11 +454,11 @@ async fn core_rate_21_any_differing_part_makes_an_independent_limiter() {
     let base = token_key("kis", "paper", "core-rate-21").unwrap();
     let url = "https://one.invalid";
     let keys = [
-        LimiterKey::new(&base, url),
-        LimiterKey::new(&token_key("other", "paper", "core-rate-21").unwrap(), url),
-        LimiterKey::new(&token_key("kis", "live", "core-rate-21").unwrap(), url),
-        LimiterKey::new(&token_key("kis", "paper", "core-rate-21-b").unwrap(), url),
-        LimiterKey::new(&base, "https://two.invalid"),
+        SharedKey::new(&base, url),
+        SharedKey::new(&token_key("other", "paper", "core-rate-21").unwrap(), url),
+        SharedKey::new(&token_key("kis", "live", "core-rate-21").unwrap(), url),
+        SharedKey::new(&token_key("kis", "paper", "core-rate-21-b").unwrap(), url),
+        SharedKey::new(&base, "https://two.invalid"),
     ];
     let limiters: Vec<_> = keys
         .iter()
@@ -606,7 +575,7 @@ fn core_rate_27_key_debug_output_has_no_app_key() {
 
     let text = format!(
         "{:?}",
-        LimiterKey::new(&token_key, "https://example.invalid")
+        SharedKey::new(&token_key, "https://example.invalid")
     );
 
     assert!(!text.contains(app_key), "{text}");
@@ -621,7 +590,7 @@ fn core_rate_30_limiter_and_its_future_are_send_and_sync() {
     fn assert_send<T: Send>(_: &T) {}
 
     assert_send_sync::<RateLimiter>();
-    assert_send_sync::<LimiterKey>();
+    assert_send_sync::<SharedKey>();
     let limiter = RateLimiter::unlimited();
     assert_send(&limiter.acquire(Priority::Normal));
 }

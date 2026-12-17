@@ -3,16 +3,16 @@
 //! 요청을 고르게 띄워 보낸다. 한도만큼 몰아서 보낸 뒤 쉬는 방식이 아니다. 기다리는
 //! 요청은 줄을 서고, 줄의 맨 앞만 다음 차례의 시각까지 잠든다. 백그라운드 작업은 없다.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::num::NonZeroU32;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::token::TokenKey;
+use crate::shared::{SharedKey, SharedRegistry};
 
 /// 요청 사이에 두는 최소 간격.
 ///
@@ -94,29 +94,6 @@ pub enum WhenLimited {
     Reject,
 }
 
-/// 제한기 하나를 가리키는 이름.
-///
-/// 증권사, 환경, 앱 키의 지문, 접속 주소로 이루어진다. 넷 중 하나라도 다르면 다른
-/// 제한기다. 비밀값을 담지 않는다.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LimiterKey {
-    token_key: TokenKey,
-    base_url: String,
-}
-
-impl LimiterKey {
-    /// 토큰의 이름과 접속 주소로 이름을 만든다.
-    ///
-    /// 접속 주소는 글자 그대로 비교한다. 같은 서버는 항상 같은 표기로 넘겨야 한다.
-    #[must_use]
-    pub fn new(token_key: &TokenKey, base_url: &str) -> Self {
-        Self {
-            token_key: token_key.clone(),
-            base_url: base_url.to_owned(),
-        }
-    }
-}
-
 /// 요청을 고르게 띄워 보내는 제한기.
 ///
 /// 복제본은 원본과 상태를 공유한다. [`shared`](Self::shared)로 만들면 같은 이름으로 만든
@@ -153,20 +130,10 @@ impl RateLimiter {
     /// 그 이름의 제한기가 이미 있고 간격이 다르면 둘 중 긴 간격을 함께 쓴다
     /// (CORE-RATE-25).
     #[must_use]
-    pub fn shared(key: LimiterKey, limit: RateLimit) -> Self {
-        let mut registry = lock(&REGISTRY);
-        let existing = registry.get(&key).and_then(Weak::upgrade);
-        let shared = match existing {
-            Some(shared) => {
-                shared.join(limit);
-                shared
-            }
-            None => {
-                let shared = Arc::new(Shared::new(limit, Some(key.clone())));
-                registry.insert(key, Arc::downgrade(&shared));
-                shared
-            }
-        };
+    pub fn shared(key: SharedKey, limit: RateLimit) -> Self {
+        let shared = REGISTRY.get_or_insert_with(&key, || Shared::new(limit, Some(key.clone())));
+        // 방금 만든 상태라면 간격이 같으므로 아무 일도 하지 않는다.
+        shared.join(limit);
         Self {
             shared: Some(shared),
             mode: WhenLimited::Wait,
@@ -261,9 +228,8 @@ impl RateLimiter {
     }
 }
 
-/// 이름과 공유 상태를 잇는 등록부. 상태는 약한 참조로 들고 있다.
-static REGISTRY: LazyLock<Mutex<HashMap<LimiterKey, Weak<Shared>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 이름과 제한기의 상태를 잇는 등록부.
+static REGISTRY: LazyLock<SharedRegistry<Shared>> = LazyLock::new(SharedRegistry::new);
 
 /// 잠금을 얻는다. 잠근 채 패닉한 스레드가 있었어도 상태는 매 갱신이 한 번에 끝나므로
 /// 그대로 쓸 수 있다.
@@ -275,11 +241,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Shared {
     state: Mutex<State>,
     /// 등록부에 들어 있으면 그 이름.
-    key: Option<LimiterKey>,
+    key: Option<SharedKey>,
 }
 
 impl Shared {
-    fn new(limit: RateLimit, key: Option<LimiterKey>) -> Self {
+    fn new(limit: RateLimit, key: Option<SharedKey>) -> Self {
         Self {
             state: Mutex::new(State {
                 interval: limit.interval,
@@ -311,15 +277,9 @@ impl Shared {
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        // 등록부의 항목을 지운다 (CORE-RATE-24). 그사이 같은 이름으로 새 상태가
-        // 등록됐다면 그 항목은 살아 있으므로 건드리지 않는다.
-        let Some(key) = &self.key else { return };
-        let mut registry = lock(&REGISTRY);
-        if registry
-            .get(key)
-            .is_some_and(|entry| entry.strong_count() == 0)
-        {
-            registry.remove(key);
+        // 등록부의 항목을 지운다 (CORE-RATE-24).
+        if let Some(key) = &self.key {
+            REGISTRY.forget(key);
         }
     }
 }

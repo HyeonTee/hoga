@@ -50,9 +50,9 @@ pub enum Priority { Normal, Urgent }
 pub enum WhenLimited { Wait, Reject }
 
 /// 제한기 하나를 가리키는 이름. 증권사, 환경, 앱 키의 지문, 접속 주소.
-pub struct LimiterKey { /* ... */ }
+pub struct SharedKey { /* 증권사, 환경, 앱 키의 지문, 접속 주소 */ }
 
-impl LimiterKey {
+impl SharedKey {
     pub fn new(token_key: &TokenKey, base_url: &str) -> Self;
 }
 
@@ -61,7 +61,7 @@ pub struct RateLimiter { /* ... */ }
 
 impl RateLimiter {
     /// 같은 이름으로 만든 제한기와 상태를 공유한다.
-    pub fn shared(key: LimiterKey, limit: RateLimit) -> Self;
+    pub fn shared(key: SharedKey, limit: RateLimit) -> Self;
     /// 누구와도 공유하지 않는다. 테스트용.
     pub fn isolated(limit: RateLimit) -> Self;
     /// 제한하지 않는다. 테스트용.
@@ -70,6 +70,21 @@ impl RateLimiter {
     pub fn limit(&self) -> Option<RateLimit>;
     /// 차례를 기다린다. 기다린 시간을 돌려준다.
     pub async fn acquire(&self, priority: Priority) -> Result<Duration>;
+}
+```
+
+`SharedKey`와 등록부(`SharedRegistry<T>`)는 제한기만의 것이 아닙니다. 같은 키를 쓰는 클라이언트가 함께 써야 하는 다른 상태(토큰 발급 상태, [kis-auth](kis-auth.md))도 같은 이름과 같은 방식으로 공유합니다(ADR-0009).
+
+```rust
+pub struct SharedRegistry<T> { /* 이름에서 상태로 가는 약한 참조 */ }
+
+impl<T> SharedRegistry<T> {
+    pub fn new() -> Self;
+    /// 살아 있는 상태가 있으면 그것을, 없으면 새로 만들어 등록한 것을 돌려준다.
+    pub fn get_or_insert_with(&self, key: &SharedKey, make: impl FnOnce() -> T) -> Arc<T>;
+    /// 해제된 상태의 항목을 지운다. 상태의 `Drop`에서 부른다.
+    pub fn forget(&self, key: &SharedKey);
+    pub fn contains(&self, key: &SharedKey) -> bool;
 }
 ```
 
@@ -99,14 +114,14 @@ impl RateLimiter {
 
 ### 공유
 
-- **CORE-RATE-20**: 같은 `LimiterKey`로 `shared`를 부르면 같은 상태를 쓰는 제한기를 얻는다. 한쪽이 받은 차례는 다른 쪽의 다음 차례를 간격만큼 늦춘다.
-- **CORE-RATE-21**: `LimiterKey`는 증권사, 환경, 앱 키의 지문, 접속 주소 중 하나라도 다르면 다른 이름이다. 다른 이름의 제한기는 서로 영향을 주지 않는다.
+- **CORE-RATE-20**: 같은 `SharedKey`로 `shared`를 부르면 같은 상태를 쓰는 제한기를 얻는다. 한쪽이 받은 차례는 다른 쪽의 다음 차례를 간격만큼 늦춘다.
+- **CORE-RATE-21**: `SharedKey`는 증권사, 환경, 앱 키의 지문, 접속 주소 중 하나라도 다르면 다른 이름이다. 다른 이름의 제한기는 서로 영향을 주지 않는다.
 - **CORE-RATE-22**: 복제한 제한기는 원본과 상태를 공유한다.
 - **CORE-RATE-23**: 한 이름의 제한기와 그 복제본이 모두 해제되면 상태도 해제된다. 그 뒤에 같은 이름으로 만든 제한기는 쉬고 있는 새 상태에서 시작한다.
 - **CORE-RATE-24**: 등록부는 해제된 상태의 항목을 남겨 두지 않는다. 서로 다른 이름을 만들고 해제하기를 반복해도 등록부가 커지지 않는다.
 - **CORE-RATE-25**: 이미 있는 이름으로 `shared`를 부르면서 다른 간격을 주면, 공유 상태는 둘 중 긴 간격을 쓴다. 간격이 달랐다는 사실을 `tracing`에 경고로 남긴다. 상태가 살아 있는 동안 간격은 짧아지지 않는다.
 - **CORE-RATE-26**: `isolated`와 `unlimited`로 만든 제한기는 등록부에 들어가지 않으며, 같은 이름의 `shared` 제한기와도 상태를 공유하지 않는다.
-- **CORE-RATE-27**: `LimiterKey`의 `Debug` 출력에는 앱 키가 들어가지 않는다.
+- **CORE-RATE-27**: `SharedKey`의 `Debug` 출력에는 앱 키가 들어가지 않는다.
 
 ### 동시성
 

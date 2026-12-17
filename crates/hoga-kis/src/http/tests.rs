@@ -1,18 +1,17 @@
 //! 가짜 서버를 상대로 한 HTTP 계층의 시험.
 
-use std::io;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hoga_core::{RateLimit, WhenLimited};
 use serde::Deserialize;
 use tokio::sync::Semaphore;
-use tracing_subscriber::fmt::format::FmtSpan;
 
 use super::test_server::{FakeServer, Reply};
 use super::*;
+use crate::test_log::capture_log;
 
 const APP_KEY: &str = "PSabcdefghijklmnopqrstuvwxyz01234567";
 const APP_SECRET: &str = "app-secret-that-must-never-be-logged";
@@ -172,38 +171,6 @@ async fn closed_address() -> String {
     let address = listener.local_addr().unwrap();
     drop(listener);
     format!("http://{address}")
-}
-
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl Log {
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-    }
-}
-
-impl io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// 이 스레드의 `tracing` 기록을 모은다. 돌려준 값이 살아 있는 동안만 모은다.
-fn capture_log() -> (Log, tracing::subscriber::DefaultGuard) {
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_span_events(FmtSpan::CLOSE)
-        .with_writer(move || writer.clone())
-        .finish();
-    (log, tracing::subscriber::set_default(subscriber))
 }
 
 fn assert_no_secrets(text: &str) {

@@ -1,6 +1,7 @@
 //! 오류 타입 (ADR-0010).
 
 use std::fmt;
+use std::sync::Arc;
 
 /// hoga의 함수가 돌려주는 결과.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -10,16 +11,21 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// [`kind`](Self::kind)로 증권사와 무관한 분류를 얻고, 증권사가 응답한 오류라면
 /// [`broker`](Self::broker)로 원본 코드와 메시지를 얻는다. `Display`와 `Debug` 출력에는
 /// 앱 키, 시크릿, 토큰이 들어가지 않는다.
+///
+/// 복제할 수 있다. 하나의 실패를 기다리던 여러 요청이 같은 오류를 받을 때 쓴다. 복제본은
+/// 원인이 된 오류를 원본과 함께 가리킨다.
+#[derive(Clone)]
 pub struct Error {
     inner: Box<Inner>,
 }
 
+#[derive(Clone)]
 struct Inner {
     kind: ErrorKind,
     message: String,
     broker: Option<BrokerError>,
     order_not_placed: bool,
-    source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    source: Option<Arc<dyn std::error::Error + Send + Sync + 'static>>,
 }
 
 impl Error {
@@ -44,7 +50,7 @@ impl Error {
         mut self,
         source: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
     ) -> Self {
-        self.inner.source = Some(source.into());
+        self.inner.source = Some(Arc::from(source.into()));
         self
     }
 
@@ -265,6 +271,23 @@ mod tests {
             error.to_string(),
             "토큰 발급이 거부되었습니다 (증권사 응답 EGW00133: 잠시 후)"
         );
+    }
+
+    #[test]
+    fn a_clone_carries_everything_the_original_does() {
+        let original = Error::new(ErrorKind::RateLimited, "거부되었습니다")
+            .with_broker(BrokerError::new("EGW00133", "잠시 후", Some(403)))
+            .with_source(std::io::Error::other("disk"))
+            .with_order_not_placed();
+
+        let clone = original.clone();
+
+        assert_eq!(clone.kind(), original.kind());
+        assert_eq!(clone.to_string(), original.to_string());
+        assert_eq!(clone.broker(), original.broker());
+        assert!(clone.order_definitely_not_placed());
+        let source = std::error::Error::source(&clone).unwrap();
+        assert_eq!(source.to_string(), "disk");
     }
 
     #[test]

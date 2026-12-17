@@ -1,0 +1,292 @@
+//! 토큰 발급 요청의 테스트. 이름의 `kis_auth_N`은 명세의 `KIS-AUTH-N`을 가리킨다.
+//!
+//! 요청은 루프백의 가짜 서버로 보낸다.
+
+use hoga_core::{MemoryTokenStore, RateLimit, RateLimiter, TokenStore, WhenLimited};
+use jiff::Timestamp;
+use serde::Deserialize;
+
+use super::*;
+use crate::http::test_server::{FakeServer, Reply};
+use crate::http::{BaseUrl, Query, Request, RetryPolicy, Transport};
+use crate::test_log::capture_log;
+use crate::tokens::{Sources, Tokens};
+
+const APP_KEY: &str = "PSabcdefghijklmnopqrstuvwxyz01234567";
+const APP_SECRET: &str = "app-secret-that-must-never-be-logged";
+const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature";
+
+/// 실측한 발급 응답의 모양이다.
+const ISSUED: &str = r#"{"access_token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature","access_token_token_expired":"2026-12-18 14:35:11","token_type":"Bearer","expires_in":86400}"#;
+
+const BAD_SECRET: &str =
+    r#"{"error_description":"유효하지 않은 AppSecret입니다.","error_code":"EGW00105"}"#;
+
+/// 2026-12-17 14:35:06 KST에 멈춰 있는 시계. 위 응답을 실측한 시각이다.
+struct FixedClock;
+
+impl Clock for FixedClock {
+    fn now(&self) -> Timestamp {
+        Timestamp::from_second(1_797_485_706).unwrap()
+    }
+}
+
+fn config(server: &FakeServer) -> HttpConfig {
+    let mut config = HttpConfig::new(BaseUrl::parse(&server.url()).unwrap());
+    config.retry = RetryPolicy::none();
+    config
+}
+
+fn issuer_with(config: &HttpConfig, limiter: RateLimiter) -> HttpIssuer {
+    let credentials = Credentials::new(APP_KEY, APP_SECRET).unwrap();
+    HttpIssuer::new(config, credentials, Arc::new(limiter), Arc::new(FixedClock)).unwrap()
+}
+
+fn issuer(server: &FakeServer) -> HttpIssuer {
+    issuer_with(&config(server), RateLimiter::unlimited())
+}
+
+fn assert_no_secrets(text: &str) {
+    for secret in [APP_KEY, APP_SECRET, TOKEN, "eyJ0"] {
+        assert!(!text.contains(secret), "{secret}이(가) 드러났다: {text}");
+    }
+}
+
+#[tokio::test]
+async fn kis_auth_10_the_issue_request_has_the_documented_shape() {
+    let server = FakeServer::start().await;
+    server.script([Reply::json(200, ISSUED)]);
+
+    issuer(&server).issue().await.unwrap();
+
+    let requests = server.requests();
+    let [request] = requests.as_slice() else {
+        panic!("요청이 하나가 아니다: {}", requests.len());
+    };
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/oauth2/tokenP");
+    assert_eq!(
+        request.header("content-type"),
+        Some("application/json; charset=utf-8")
+    );
+    assert_eq!(request.header("authorization"), None);
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "grant_type": "client_credentials",
+            "appkey": APP_KEY,
+            "appsecret": APP_SECRET,
+        })
+    );
+}
+
+#[tokio::test]
+async fn kis_auth_11_the_token_and_its_expiry_come_from_the_response() {
+    let server = FakeServer::start().await;
+    server.script([Reply::json(200, ISSUED)]);
+
+    let token = issuer(&server).issue().await.unwrap();
+
+    assert_eq!(token.expose_token(), TOKEN);
+    // 2026-12-18 14:35:11 KST.
+    assert_eq!(token.expires_at().as_second(), 1_797_572_111);
+}
+
+#[tokio::test]
+async fn kis_auth_13_an_expiry_in_the_past_is_a_decode_error() {
+    let server = FakeServer::start().await;
+    server.script([Reply::json(
+        200,
+        &ISSUED.replace("2026-12-18 14:35:11", "2026-12-17 14:35:06"),
+    )]);
+
+    let error = issuer(&server).issue().await.unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Decode);
+    assert_no_secrets(&format!("{error} {error:?}"));
+}
+
+#[tokio::test]
+async fn kis_auth_14_a_dropped_connection_is_not_followed_by_a_second_request() {
+    let server = FakeServer::start().await;
+    server.script([Reply::Close]);
+
+    let error = issuer(&server).issue().await.unwrap_err();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(error.kind(), ErrorKind::Transport);
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(server.connections(), 1);
+}
+
+#[tokio::test]
+async fn kis_auth_14_a_timeout_is_not_followed_by_a_second_request() {
+    let server = FakeServer::start().await;
+    server.script([Reply::Stall]);
+    let mut config = config(&server);
+    config.request_timeout = Duration::from_millis(80);
+    // 조회의 재시도 설정은 발급 요청에 적용되지 않는다.
+    config.retry = RetryPolicy::default();
+
+    let error = issuer_with(&config, RateLimiter::unlimited())
+        .issue()
+        .await
+        .unwrap_err();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(error.kind(), ErrorKind::Transport);
+    assert!(error.to_string().contains("시간 제한"), "{error}");
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn kis_auth_14_every_issue_request_uses_a_fresh_connection() {
+    let server = FakeServer::start().await;
+    server.script([Reply::json(200, ISSUED), Reply::json(200, ISSUED)]);
+    let issuer = issuer(&server);
+
+    issuer.issue().await.unwrap();
+    issuer.issue().await.unwrap();
+
+    let connections: Vec<_> = server
+        .requests()
+        .iter()
+        .map(|request| request.connection)
+        .collect();
+    assert_eq!(connections, [0, 1]);
+}
+
+#[tokio::test]
+async fn issue_rejections_keep_the_broker_code_and_message() {
+    let server = FakeServer::start().await;
+    server.script([Reply::json(403, BAD_SECRET)]);
+
+    let error = issuer(&server).issue().await.unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Auth);
+    let broker = error.broker().unwrap();
+    assert_eq!(broker.code(), "EGW00105");
+    assert_eq!(broker.message(), "유효하지 않은 AppSecret입니다.");
+    assert_eq!(broker.http_status(), Some(403));
+}
+
+#[tokio::test]
+async fn an_issue_response_that_is_too_large_is_a_decode_error() {
+    let server = FakeServer::start().await;
+    let huge = format!(r#"{{"access_token":"{}"}}"#, "x".repeat(MAX_BODY_BYTES));
+    server.script([Reply::json(200, &huge)]);
+
+    let error = issuer(&server).issue().await.unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Decode);
+    assert!(error.to_string().contains("너무 큽니다"), "{error}");
+}
+
+#[tokio::test]
+async fn kis_auth_16_the_issue_request_goes_through_the_limiter() {
+    let server = FakeServer::start().await;
+    server.script([Reply::json(200, ISSUED)]);
+    let limiter = RateLimiter::isolated(RateLimit::every(Duration::from_secs(60)).unwrap())
+        .when_limited(WhenLimited::Reject);
+    let issuer = issuer_with(&config(&server), limiter);
+
+    issuer.issue().await.unwrap();
+    let error = issuer.issue().await.unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::RateLimited);
+    assert_eq!(server.requests().len(), 1, "거부된 요청은 나가지 않았다");
+}
+
+#[tokio::test]
+async fn kis_auth_5_errors_and_logs_of_issuing_show_no_secrets() {
+    let server = FakeServer::start().await;
+    server.script([
+        Reply::json(200, ISSUED),
+        Reply::json(403, BAD_SECRET),
+        Reply::json(200, r#"{"access_token":"eyJ0-broken"#),
+        Reply::Close,
+    ]);
+    let issuer = issuer(&server);
+    let (log, _guard) = capture_log();
+    let mut shown = String::new();
+
+    let token = issuer.issue().await.unwrap();
+    shown.push_str(&format!("{token:?}"));
+    for _ in 0..3 {
+        let error = issuer.issue().await.unwrap_err();
+        shown.push_str(&format!("{error} {error:?}"));
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            shown.push_str(&format!("{cause} {cause:?}"));
+            source = cause.source();
+        }
+    }
+
+    assert_no_secrets(&shown);
+    let text = log.text();
+    assert!(text.contains("토큰을 발급받았습니다"), "{text}");
+    assert!(text.contains("EGW00105"), "{text}");
+    assert_no_secrets(&text);
+}
+
+#[derive(Debug, Deserialize)]
+struct Out {
+    output: Output,
+}
+
+#[derive(Debug, Deserialize)]
+struct Output {
+    n: u32,
+}
+
+#[tokio::test]
+async fn kis_auth_25_a_request_carries_the_token_that_was_issued_for_it() {
+    let server = FakeServer::start().await;
+    server.script([Reply::json(200, ISSUED), Reply::ok(), Reply::ok()]);
+    let config = config(&server);
+    let credentials = Credentials::new(APP_KEY, APP_SECRET).unwrap();
+    let limiter = Arc::new(RateLimiter::unlimited());
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock);
+    let store = Arc::new(MemoryTokenStore::new());
+    let key = credentials
+        .token_key(crate::environment::Environment::Paper)
+        .unwrap();
+    let tokens = Tokens::isolated(Sources {
+        key: key.clone(),
+        store: Arc::clone(&store) as Arc<dyn TokenStore>,
+        issuer: Arc::new(
+            HttpIssuer::new(
+                &config,
+                credentials.clone(),
+                limiter.clone(),
+                Arc::clone(&clock),
+            )
+            .unwrap(),
+        ),
+        clock,
+        refresh_margin: crate::tokens::DEFAULT_REFRESH_MARGIN,
+    });
+    let transport = Transport::new(&config, credentials, Arc::new(tokens), limiter).unwrap();
+    let quote = || Request::<Query>::get("/uapi/quote", "FHKST01010100");
+
+    let first = transport.query::<Out>(quote()).await.unwrap();
+    transport.query::<Out>(quote()).await.unwrap();
+
+    assert_eq!(first.value.output.n, 1);
+    let requests = server.requests();
+    let targets: Vec<_> = requests
+        .iter()
+        .map(|request| request.target.as_str())
+        .collect();
+    // 발급은 한 번뿐이고, 그 토큰으로 두 조회가 나갔다.
+    assert_eq!(targets, ["/oauth2/tokenP", "/uapi/quote", "/uapi/quote"]);
+    for request in requests.iter().skip(1) {
+        assert_eq!(
+            request.header("authorization"),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
+    }
+    let saved = store.load(&key).await.unwrap().unwrap();
+    assert_eq!(saved.expose_token(), TOKEN);
+}
