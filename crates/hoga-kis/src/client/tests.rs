@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hoga_core::OrdersAllowed;
+use hoga_core::mode::Environment;
 
 use super::*;
 use crate::http::test_server::{FakeServer, Reply};
@@ -40,10 +41,21 @@ pub(crate) fn issued() -> Reply {
 }
 
 /// 시험마다 다른 앱 키를 쓴다. 등록부가 프로세스 전역이기 때문이다.
-fn credentials() -> Credentials {
+fn credentials<E: Environment>() -> Credentials<E> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let unique = NEXT.fetch_add(1, Ordering::SeqCst);
-    Credentials::new(format!("PSclient-test-app-key-{unique}"), APP_SECRET).unwrap()
+    Credentials::checked(format!("PSclient-test-app-key-{unique}"), APP_SECRET).unwrap()
+}
+
+/// 클라이언트가 지금 쓰는 토큰.
+async fn token_of<M: Mode>(kis: &Kis<M>) -> String {
+    let header = kis.inner.tokens.authorization().await.unwrap();
+    header
+        .to_str()
+        .unwrap()
+        .strip_prefix("Bearer ")
+        .unwrap()
+        .to_owned()
 }
 
 pub(crate) fn paper(server: &FakeServer) -> KisBuilder<Paper, HasCredentials, NoTokenStore> {
@@ -241,19 +253,23 @@ async fn kis_client_15_a_faster_rate_limit_than_the_default_is_warned_about() {
 async fn kis_client_16_a_given_rate_limiter_replaces_the_shared_one() {
     let server = FakeServer::start().await;
     server.script([issued()]);
-    let limiter = RateLimiter::isolated(RateLimit::every(Duration::from_secs(600)).unwrap());
-    // 첫 차례를 미리 써 둔다. 이 제한기를 쓴다면 발급 요청은 거부된다.
+    let interval = Duration::from_millis(300);
+    let limiter = RateLimiter::isolated(RateLimit::every(interval).unwrap());
+    // 첫 차례를 미리 써 둔다. 이 제한기를 쓴다면 발급 요청은 다음 차례를 기다린다.
     limiter.acquire(hoga_core::Priority::Normal).await.unwrap();
+    let started = std::time::Instant::now();
 
-    let error = paper(&server)
+    // 거부하도록 설정했어도 발급은 차례를 기다린다. 토큰이 없으면 어떤 요청도 나갈 수
+    // 없기 때문이다 (KIS-AUTH-16).
+    paper(&server)
         .rate_limiter(limiter.when_limited(WhenLimited::Reject))
         .token_in_memory()
         .build()
         .await
-        .unwrap_err();
+        .unwrap();
 
-    assert_eq!(error.kind(), ErrorKind::RateLimited);
-    assert!(server.requests().is_empty());
+    assert!(started.elapsed() >= interval - Duration::from_millis(50));
+    assert_eq!(server.requests().len(), 1);
 }
 
 #[tokio::test]
@@ -278,6 +294,40 @@ async fn kis_client_17_debug_output_shows_no_secrets() {
     );
 }
 
+#[tokio::test]
+async fn kis_client_17_debug_output_shows_no_credentials_in_the_address() {
+    let builder = Kis::builder()
+        .credentials(credentials())
+        .base_url("https://user:hunter2@example.com");
+    let valid = Kis::builder().base_url("https://example.com:8443");
+
+    let shown = format!("{builder:?}");
+
+    assert!(!shown.contains("hunter2"), "{shown}");
+    assert!(shown.contains("<잘못된 주소>"), "{shown}");
+    assert!(format!("{valid:?}").contains("https://example.com:8443/"));
+}
+
+#[test]
+fn kis_client_18_the_official_address_of_the_other_environment_is_rejected() {
+    let clock = || -> Arc<dyn Clock> { Arc::new(SystemClock) };
+    let paper_to_live = Kis::builder()
+        .credentials(credentials())
+        .base_url("https://openapi.koreainvestment.com:9443")
+        .token_in_memory()
+        .assemble(clock());
+    let live_to_paper = Kis::builder()
+        .live()
+        .credentials(credentials())
+        .base_url("https://openapivts.koreainvestment.com:29443")
+        .token_in_memory()
+        .assemble(clock());
+
+    for result in [paper_to_live.map(|_| ()), live_to_paper.map(|_| ())] {
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Configuration);
+    }
+}
+
 // ---- build() ----
 
 #[tokio::test]
@@ -290,8 +340,7 @@ async fn kis_client_20_build_returns_after_getting_a_token() {
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].target, "/oauth2/tokenP");
-    let token = kis.inner.tokens.token().await.unwrap();
-    assert_eq!(token.expose(), TOKEN);
+    assert_eq!(token_of(&kis).await, TOKEN);
     assert_eq!(server.requests().len(), 1);
 }
 
@@ -332,7 +381,60 @@ async fn kis_client_22_a_second_client_for_the_same_key_does_not_issue_again() {
 
     assert_eq!(server.requests().len(), 1);
     assert!(!Arc::ptr_eq(&first.inner, &second.inner));
-    assert_eq!(second.inner.tokens.token().await.unwrap().expose(), TOKEN);
+    assert_eq!(token_of(&second).await, TOKEN);
+}
+
+#[tokio::test]
+async fn kis_auth_58_the_same_key_with_another_secret_is_refused() {
+    let server = FakeServer::start().await;
+    server.script([issued()]);
+    let credentials = credentials();
+    let _first = Kis::builder()
+        .credentials(credentials.clone())
+        .base_url(server.url())
+        .token_in_memory()
+        .build()
+        .await
+        .unwrap();
+    let keys = credentials.into_keys();
+    let other: Credentials<_> = Credentials::checked(keys.app_key(), "another-secret").unwrap();
+
+    let error = Kis::builder()
+        .credentials(other)
+        .base_url(server.url())
+        .token_in_memory()
+        .build()
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Configuration);
+    assert!(!format!("{error} {error:?}").contains("another-secret"));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn kis_client_6_clients_that_may_order_send_mutations_once() {
+    let server = FakeServer::start().await;
+    server.script([issued(), Reply::ok()]);
+    let kis = paper(&server)
+        .rate_limiter(RateLimiter::unlimited())
+        .token_in_memory()
+        .build()
+        .await
+        .unwrap();
+    let request = Request::post(
+        "/uapi/domestic-stock/v1/trading/order-cash",
+        "VTTC0802U",
+        &serde_json::json!({"PDNO": "005930"}),
+    )
+    .unwrap();
+
+    let response = kis.mutate::<serde_json::Value>(request).await.unwrap();
+
+    assert_eq!(response.value["output"]["n"], 1);
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].method, "POST");
 }
 
 #[tokio::test]

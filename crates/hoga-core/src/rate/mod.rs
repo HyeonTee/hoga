@@ -12,9 +12,12 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::shared::{SharedKey, SharedRegistry};
+use crate::shared::{Registered, SharedKey, SharedRegistry};
 
-/// 요청 사이에 두는 최소 간격.
+/// 간격의 상한. 이보다 긴 간격은 호출 제한이라기보다 설정 실수로 본다.
+const MAX_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// 요청 사이에 두는 최소 간격. 0보다 길고 1시간 이하다.
 ///
 /// ```
 /// use std::num::NonZeroU32;
@@ -25,8 +28,9 @@ use crate::shared::{SharedKey, SharedRegistry};
 /// let limit = RateLimit::per_second(NonZeroU32::MIN.saturating_add(19));
 /// assert_eq!(limit.interval(), Duration::from_millis(50));
 /// assert!(RateLimit::every(Duration::ZERO).is_err());
+/// assert!(RateLimit::every(Duration::MAX).is_err());
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RateLimit {
     interval: Duration,
 }
@@ -36,12 +40,12 @@ impl RateLimit {
     ///
     /// # Errors
     ///
-    /// 간격이 0이면 [`ErrorKind::Configuration`] (CORE-RATE-6).
+    /// 간격이 0이거나 1시간보다 길면 [`ErrorKind::Configuration`] (CORE-RATE-6).
     pub fn every(interval: Duration) -> Result<Self> {
-        if interval.is_zero() {
+        if interval.is_zero() || interval > MAX_INTERVAL {
             return Err(Error::new(
                 ErrorKind::Configuration,
-                "호출 간격은 0보다 커야 합니다",
+                "호출 간격은 0보다 길고 1시간 이하여야 합니다",
             ));
         }
         Ok(Self { interval })
@@ -119,9 +123,15 @@ pub enum WhenLimited {
 /// ```
 #[derive(Debug, Clone)]
 pub struct RateLimiter {
-    /// `None`이면 제한하지 않는다.
-    shared: Option<Arc<Shared>>,
+    spacing: Spacing,
     mode: WhenLimited,
+}
+
+/// 제한하는지와, 제한한다면 그 상태.
+#[derive(Debug, Clone)]
+enum Spacing {
+    Unlimited,
+    Spaced(Arc<Registered<Shared>>),
 }
 
 impl RateLimiter {
@@ -131,11 +141,11 @@ impl RateLimiter {
     /// (CORE-RATE-25).
     #[must_use]
     pub fn shared(key: SharedKey, limit: RateLimit) -> Self {
-        let shared = REGISTRY.get_or_insert_with(&key, || Shared::new(limit, Some(key.clone())));
+        let shared = REGISTRY.get_or_insert_with(&key, || Shared::new(limit));
         // 방금 만든 상태라면 간격이 같으므로 아무 일도 하지 않는다.
         shared.join(limit);
         Self {
-            shared: Some(shared),
+            spacing: Spacing::Spaced(shared),
             mode: WhenLimited::Wait,
         }
     }
@@ -144,7 +154,7 @@ impl RateLimiter {
     #[must_use]
     pub fn isolated(limit: RateLimit) -> Self {
         Self {
-            shared: Some(Arc::new(Shared::new(limit, None))),
+            spacing: Spacing::Spaced(Registered::unregistered(Shared::new(limit))),
             mode: WhenLimited::Wait,
         }
     }
@@ -153,7 +163,7 @@ impl RateLimiter {
     #[must_use]
     pub fn unlimited() -> Self {
         Self {
-            shared: None,
+            spacing: Spacing::Unlimited,
             mode: WhenLimited::Wait,
         }
     }
@@ -170,10 +180,12 @@ impl RateLimiter {
     /// 지금 쓰는 간격. 제한하지 않는 제한기면 `None`이다.
     #[must_use]
     pub fn limit(&self) -> Option<RateLimit> {
-        let shared = self.shared.as_ref()?;
-        Some(RateLimit {
-            interval: lock(&shared.state).interval,
-        })
+        match &self.spacing {
+            Spacing::Unlimited => None,
+            Spacing::Spaced(shared) => Some(RateLimit {
+                interval: lock(&shared.state).interval,
+            }),
+        }
     }
 
     /// 차례를 기다리고, 기다린 시간을 돌려준다.
@@ -185,14 +197,15 @@ impl RateLimiter {
     /// [`WhenLimited::Reject`]로 설정했고 바로 차례를 받을 수 없으면
     /// [`ErrorKind::RateLimited`] (CORE-RATE-13).
     pub async fn acquire(&self, priority: Priority) -> Result<Duration> {
-        let Some(shared) = &self.shared else {
-            return Ok(Duration::ZERO);
+        let shared = match &self.spacing {
+            Spacing::Unlimited => return Ok(Duration::ZERO),
+            Spacing::Spaced(shared) => shared,
         };
         let started = Instant::now();
         let ticket = {
             let mut state = lock(&shared.state);
             if state.is_idle() && started >= state.next {
-                state.next = started + state.interval;
+                state.next = later(started, state.interval);
                 return Ok(Duration::ZERO);
             }
             match self.mode {
@@ -231,6 +244,11 @@ impl RateLimiter {
 /// 이름과 제한기의 상태를 잇는 등록부.
 static REGISTRY: LazyLock<SharedRegistry<Shared>> = LazyLock::new(SharedRegistry::new);
 
+/// `at`에서 `interval` 뒤. 간격은 1시간 이하라 넘치지 않지만, 넘쳐도 패닉하지 않는다.
+fn later(at: Instant, interval: Duration) -> Instant {
+    at.checked_add(interval).unwrap_or(at)
+}
+
 /// 잠금을 얻는다. 잠근 채 패닉한 스레드가 있었어도 상태는 매 갱신이 한 번에 끝나므로
 /// 그대로 쓸 수 있다.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -240,12 +258,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug)]
 struct Shared {
     state: Mutex<State>,
-    /// 등록부에 들어 있으면 그 이름.
-    key: Option<SharedKey>,
 }
 
 impl Shared {
-    fn new(limit: RateLimit, key: Option<SharedKey>) -> Self {
+    fn new(limit: RateLimit) -> Self {
         Self {
             state: Mutex::new(State {
                 interval: limit.interval,
@@ -254,7 +270,6 @@ impl Shared {
                 normal: VecDeque::new(),
                 next_id: 0,
             }),
-            key,
         }
     }
 
@@ -272,15 +287,6 @@ impl Shared {
             "같은 키의 제한기에 다른 호출 간격이 주어져 긴 쪽을 씁니다"
         );
         state.interval = longer;
-    }
-}
-
-impl Drop for Shared {
-    fn drop(&mut self) {
-        // 등록부의 항목을 지운다 (CORE-RATE-24).
-        if let Some(key) = &self.key {
-            REGISTRY.forget(key);
-        }
     }
 }
 
@@ -324,8 +330,30 @@ impl State {
         self.urgent.front().or_else(|| self.normal.front())
     }
 
-    fn remove(&mut self, priority: Priority, id: u64) {
-        self.queue(priority).retain(|waiter| waiter.id != id);
+    /// 맨 앞의 요청에게 차례를 준다. 줄에서 빼고 다음 맨 앞을 깨운다.
+    fn grant_head(&mut self, priority: Priority, now: Instant) {
+        self.next = later(now, self.interval);
+        self.queue(priority).pop_front();
+        self.wake_head();
+    }
+
+    /// 버려진 요청을 줄에서 뺀다. 그 때문에 맨 앞이 바뀌었으면 새 맨 앞을 깨운다.
+    ///
+    /// 번호는 줄마다 늘어나는 순서로 들어가므로 이분 탐색으로 찾는다.
+    fn cancel(&mut self, priority: Priority, id: u64) {
+        let was_head = self.head().is_some_and(|head| head.id == id);
+        let queue = self.queue(priority);
+        let index = queue
+            .binary_search_by_key(&id, |waiter| waiter.id)
+            .ok()
+            // 번호가 한 바퀴 돌아 순서가 깨진 경우에만 여기에 온다.
+            .or_else(|| queue.iter().position(|waiter| waiter.id == id));
+        if let Some(index) = index {
+            queue.remove(index);
+        }
+        if was_head {
+            self.wake_head();
+        }
     }
 
     fn wake_head(&self) {
@@ -358,9 +386,7 @@ impl Ticket<'_> {
                 if state.head().is_some_and(|head| head.id == self.id) {
                     let now = Instant::now();
                     if now >= state.next {
-                        state.next = now + state.interval;
-                        state.remove(self.priority, self.id);
-                        state.wake_head();
+                        state.grant_head(self.priority, now);
                         Step::Granted
                     } else {
                         Step::SleepUntil(state.next)
@@ -389,9 +415,7 @@ impl Drop for Ticket<'_> {
         if self.granted {
             return;
         }
-        let mut state = lock(&self.shared.state);
-        state.remove(self.priority, self.id);
-        state.wake_head();
+        lock(&self.shared.state).cancel(self.priority, self.id);
     }
 }
 

@@ -1,4 +1,4 @@
-//! 파일 저장소 (KIS-AUTH-41 ~ KIS-AUTH-46).
+//! 파일 저장소 (CORE-TOKEN-2 ~ CORE-TOKEN-7).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -18,6 +18,12 @@ const FORMAT_VERSION: u32 = 1;
 
 /// 임시 파일 이름이 한 프로세스 안에서 겹치지 않게 하는 번호.
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// 읽는 토큰 파일의 최대 크기. 정상 파일은 500바이트 안팎이다.
+const MAX_FILE_BYTES: u64 = 64 * 1024;
+
+/// 임시 파일 이름이 겹칠 때 다른 이름으로 다시 시도하는 횟수.
+const TEMP_ATTEMPTS: u32 = 16;
 
 /// 토큰을 파일에 두는 저장소.
 ///
@@ -124,20 +130,28 @@ async fn run_blocking<T: Send + 'static>(
 }
 
 fn load(path: &Path) -> Result<Option<StoredToken>> {
-    let mut file = match File::open(path) {
+    let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(storage_error("토큰 파일을 열 수 없습니다", path, error)),
     };
     // 경로가 아니라 연 파일의 권한을 본다. 검사와 읽기 사이에 파일이 바뀌어도 읽는 것은
     // 검사한 그 파일이다.
-    check_file_permissions(&file, path)?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| storage_error("토큰 파일을 확인할 수 없습니다", path, error))?;
+    check_file_permissions(&metadata, path)?;
+    // 일반 파일이 아니거나(FIFO 등) 지나치게 큰 파일은 읽지 않는다 (CORE-TOKEN-7).
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return Ok(None);
+    }
 
     let mut contents = Zeroizing::new(Vec::new());
-    file.read_to_end(&mut contents)
+    file.take(MAX_FILE_BYTES)
+        .read_to_end(&mut contents)
         .map_err(|error| storage_error("토큰 파일을 읽을 수 없습니다", path, error))?;
 
-    // 해석할 수 없는 파일은 없는 것으로 본다 (KIS-AUTH-46).
+    // 해석할 수 없는 파일은 없는 것으로 본다 (CORE-TOKEN-7).
     let Ok(record) = serde_json::from_slice::<Record>(&contents) else {
         return Ok(None);
     };
@@ -151,7 +165,8 @@ fn load(path: &Path) -> Result<Option<StoredToken>> {
     let Some(expires_at) = expires_at else {
         return Ok(None);
     };
-    Ok(Some(StoredToken::from_secret(token, expires_at)))
+    // 헤더에 쓸 수 없는 토큰이 든 파일도 없는 것으로 본다. 새로 받은 토큰이 덮어쓴다.
+    Ok(StoredToken::from_secret(token, expires_at).ok())
 }
 
 fn save(path: &Path, token: &StoredToken) -> Result<()> {
@@ -172,14 +187,27 @@ fn save(path: &Path, token: &StoredToken) -> Result<()> {
         })?);
 
     // 같은 디렉터리의 임시 파일에 다 쓴 뒤 이름을 바꾼다. 도중에 중단되어도 기존 파일은
-    // 온전하다 (KIS-AUTH-45).
-    let temp = temp_path(path);
-    let written = write_private_file(&temp, &contents).and_then(|()| fs::rename(&temp, path));
-    if let Err(error) = written {
+    // 온전하다 (CORE-TOKEN-6).
+    let temp = write_temp_file(path, &contents)
+        .map_err(|error| storage_error("토큰 파일을 쓸 수 없습니다", path, error))?;
+    if let Err(error) = fs::rename(&temp, path) {
         let _ = fs::remove_file(&temp);
         return Err(storage_error("토큰 파일을 쓸 수 없습니다", path, error));
     }
+    sync_parent(path);
     Ok(())
+}
+
+/// 이름 바꾸기를 디스크에 남긴다. 실패해도 파일 내용은 이미 온전하므로 무시한다.
+fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent()
+        && let Ok(dir) = File::open(dir)
+    {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 fn remove(path: &Path) -> Result<()> {
@@ -192,21 +220,40 @@ fn remove(path: &Path) -> Result<()> {
 
 fn temp_path(path: &Path) -> PathBuf {
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    // 컨테이너마다 프로세스 번호가 같을 수 있으므로 시각도 섞는다.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.subsec_nanos());
     let mut name = std::ffi::OsString::from(".");
     if let Some(file_name) = path.file_name() {
         name.push(file_name);
     }
-    name.push(format!(".{}.{sequence}.tmp", std::process::id()));
+    name.push(format!(".{}.{nanos}.{sequence}.tmp", std::process::id()));
     path.with_file_name(name)
 }
 
-fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
-    // 같은 프로세스 번호를 썼던 이전 실행이 남긴 파일이 있을 수 있다.
-    match fs::remove_file(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+/// 새 임시 파일에 쓰고 그 경로를 돌려준다. 다른 프로세스의 임시 파일은 건드리지 않는다.
+fn write_temp_file(path: &Path, contents: &[u8]) -> io::Result<PathBuf> {
+    let mut attempts = 0;
+    loop {
+        let temp = temp_path(path);
+        match write_private_file(&temp, contents) {
+            Ok(()) => return Ok(temp),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                attempts += 1;
+                if attempts >= TEMP_ATTEMPTS {
+                    return Err(error);
+                }
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&temp);
+                return Err(error);
+            }
+        }
     }
+}
+
+fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -254,12 +301,9 @@ fn check_dir_permissions(_metadata: &fs::Metadata, _dir: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn check_file_permissions(file: &File, path: &Path) -> Result<()> {
+fn check_file_permissions(metadata: &fs::Metadata, path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    let metadata = file
-        .metadata()
-        .map_err(|error| storage_error("토큰 파일의 권한을 확인할 수 없습니다", path, error))?;
     if metadata.permissions().mode() & 0o077 != 0 {
         return Err(Error::new(
             ErrorKind::Configuration,
@@ -273,7 +317,7 @@ fn check_file_permissions(file: &File, path: &Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn check_file_permissions(_file: &File, _path: &Path) -> Result<()> {
+fn check_file_permissions(_metadata: &fs::Metadata, _path: &Path) -> Result<()> {
     Ok(())
 }
 
@@ -322,7 +366,7 @@ mod tests {
         assert!(store.load(&key).await.unwrap().is_none());
 
         store
-            .save(&key, &StoredToken::new(TOKEN, at(1_797_572_111)))
+            .save(&key, &stored(TOKEN, at(1_797_572_111)))
             .await
             .unwrap();
         let loaded = store.load(&key).await.unwrap().unwrap();
@@ -336,7 +380,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let key = key("paper");
         store_in(&dir)
-            .save(&key, &StoredToken::new(TOKEN, at(100)))
+            .save(&key, &stored(TOKEN, at(100)))
             .await
             .unwrap();
 
@@ -346,12 +390,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kis_auth_41_file_holds_only_token_expiry_and_version() {
+    async fn core_token_2_file_holds_only_token_expiry_and_version() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
         store
-            .save(&key, &StoredToken::new(TOKEN, at(1_797_572_111)))
+            .save(&key, &stored(TOKEN, at(1_797_572_111)))
             .await
             .unwrap();
 
@@ -372,20 +416,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kis_auth_42_each_key_gets_its_own_file_named_after_it() {
+    async fn core_token_3_each_key_gets_its_own_file_named_after_it() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let paper = key("paper");
         let live = key("live");
 
-        store
-            .save(&paper, &StoredToken::new("paper", at(100)))
-            .await
-            .unwrap();
-        store
-            .save(&live, &StoredToken::new("live", at(200)))
-            .await
-            .unwrap();
+        store.save(&paper, &stored("paper", at(100))).await.unwrap();
+        store.save(&live, &stored("live", at(200))).await.unwrap();
 
         assert_eq!(
             file_names(&dir.path().join("tokens")),
@@ -399,29 +437,23 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn kis_auth_43_token_file_is_created_owner_only() {
+    async fn core_token_4_token_file_is_created_owner_only() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
 
-        store
-            .save(&key, &StoredToken::new(TOKEN, at(100)))
-            .await
-            .unwrap();
+        store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
 
         assert_eq!(mode_of(&store.path_for(&key)), 0o600);
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn kis_auth_43_refuses_to_read_a_file_others_can_access() {
+    async fn core_token_4_refuses_to_read_a_file_others_can_access() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
-        store
-            .save(&key, &StoredToken::new(TOKEN, at(100)))
-            .await
-            .unwrap();
+        store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
 
         for mode in [0o640, 0o604, 0o620, 0o602, 0o644, 0o666] {
             set_mode(&store.path_for(&key), mode);
@@ -435,20 +467,14 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn kis_auth_43_saving_over_a_wide_open_file_leaves_it_owner_only() {
+    async fn core_token_4_saving_over_a_wide_open_file_leaves_it_owner_only() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
-        store
-            .save(&key, &StoredToken::new("old", at(100)))
-            .await
-            .unwrap();
+        store.save(&key, &stored("old", at(100))).await.unwrap();
         set_mode(&store.path_for(&key), 0o644);
 
-        store
-            .save(&key, &StoredToken::new("new", at(200)))
-            .await
-            .unwrap();
+        store.save(&key, &stored("new", at(200))).await.unwrap();
 
         assert_eq!(mode_of(&store.path_for(&key)), 0o600);
         let loaded = store.load(&key).await.unwrap().unwrap();
@@ -457,7 +483,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn kis_auth_44_missing_directory_is_created_owner_only() {
+    fn core_token_5_missing_directory_is_created_owner_only() {
         let dir = TempDir::new().unwrap();
         let target = dir.path().join("a").join("b");
 
@@ -468,7 +494,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn kis_auth_44_refuses_a_directory_others_can_write() {
+    fn core_token_5_refuses_a_directory_others_can_write() {
         let dir = TempDir::new().unwrap();
 
         for mode in [0o720, 0o702, 0o770, 0o777] {
@@ -483,7 +509,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn kis_auth_44_accepts_a_directory_others_can_only_read() {
+    fn core_token_5_accepts_a_directory_others_can_only_read() {
         let dir = TempDir::new().unwrap();
         set_mode(dir.path(), 0o755);
 
@@ -491,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn kis_auth_44_refuses_a_path_that_is_not_a_directory() {
+    fn core_token_5_refuses_a_path_that_is_not_a_directory() {
         let dir = TempDir::new().unwrap();
         let file = dir.path().join("not-a-directory");
         fs::write(&file, b"x").unwrap();
@@ -502,14 +528,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kis_auth_45_save_leaves_no_temporary_files_behind() {
+    async fn core_token_6_save_leaves_no_temporary_files_behind() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
 
         for round in 0..3 {
             store
-                .save(&key, &StoredToken::new(TOKEN, at(100 + round)))
+                .save(&key, &stored(TOKEN, at(100 + round)))
                 .await
                 .unwrap();
         }
@@ -521,14 +547,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kis_auth_45_an_interrupted_write_does_not_damage_the_existing_file() {
+    async fn core_token_6_an_interrupted_write_does_not_damage_the_existing_file() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
-        store
-            .save(&key, &StoredToken::new(TOKEN, at(100)))
-            .await
-            .unwrap();
+        store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
         // 쓰다가 중단된 프로세스가 남긴 임시 파일.
         let leftover = dir
             .path()
@@ -543,7 +566,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kis_auth_45_concurrent_saves_leave_one_intact_file() {
+    async fn core_token_6_concurrent_saves_leave_one_intact_file() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
@@ -554,7 +577,7 @@ mod tests {
             let key = key.clone();
             tasks.push(tokio::spawn(async move {
                 store
-                    .save(&key, &StoredToken::new(format!("token-{n}"), at(n)))
+                    .save(&key, &stored(&format!("token-{n}"), at(n)))
                     .await
             }));
         }
@@ -571,7 +594,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kis_auth_46_unreadable_contents_count_as_no_token() {
+    async fn core_token_7_unreadable_contents_count_as_no_token() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
@@ -585,7 +608,11 @@ mod tests {
             r#"{"version":1,"access_token":7,"expires_at":100}"#,
             r#"{"version":1,"access_token":"t","expires_at":"soon"}"#,
             r#"{"version":1,"access_token":"t","expires_at":-1}"#,
+            r#"{"version":1,"access_token":"","expires_at":100}"#,
+            r#"{"version":1,"access_token":"bad token","expires_at":100}"#,
+            r#"{"version":1,"access_token":"bad\ntoken","expires_at":100}"#,
         ] {
+            let _ = fs::remove_file(&path);
             write_private_file(&path, contents.as_bytes()).unwrap();
 
             assert!(store.load(&key).await.unwrap().is_none(), "{contents}");
@@ -593,7 +620,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kis_auth_46_unknown_format_version_counts_as_no_token() {
+    async fn core_token_7_an_oversized_file_counts_as_no_token() {
+        let dir = TempDir::new().unwrap();
+        let store = store_in(&dir);
+        let key = key("paper");
+        let padding = " ".repeat(usize::try_from(MAX_FILE_BYTES).unwrap());
+        let contents = format!(r#"{{"version":1,"access_token":"t","expires_at":100}}{padding}"#);
+        write_private_file(&store.path_for(&key), contents.as_bytes()).unwrap();
+
+        assert!(store.load(&key).await.unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn core_token_7_a_path_that_is_not_a_regular_file_counts_as_no_token() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().unwrap();
+        let store = store_in(&dir);
+        let key = key("paper");
+        let path = store.path_for(&key);
+        fs::create_dir(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(store.load(&key).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn core_token_6_a_leftover_temporary_file_is_left_alone() {
+        let dir = TempDir::new().unwrap();
+        let store = store_in(&dir);
+        let key = key("paper");
+        // 다른 프로세스가 쓰는 중인 임시 파일이라고 본다.
+        let foreign = dir
+            .path()
+            .join("tokens")
+            .join(format!(".{key}.json.1.0.0.tmp"));
+        write_private_file(&foreign, b"in progress").unwrap();
+
+        store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
+
+        assert_eq!(fs::read(&foreign).unwrap(), b"in progress");
+        assert_eq!(
+            store.load(&key).await.unwrap().unwrap().expose_token(),
+            TOKEN
+        );
+    }
+
+    #[tokio::test]
+    async fn core_token_7_unknown_format_version_counts_as_no_token() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
@@ -607,16 +682,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kis_auth_46_next_save_overwrites_an_unreadable_file() {
+    async fn core_token_7_next_save_overwrites_an_unreadable_file() {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
         write_private_file(&store.path_for(&key), b"garbage").unwrap();
 
-        store
-            .save(&key, &StoredToken::new(TOKEN, at(100)))
-            .await
-            .unwrap();
+        store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
 
         let loaded = store.load(&key).await.unwrap().unwrap();
         assert_eq!(loaded.expose_token(), TOKEN);
@@ -627,10 +699,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
-        store
-            .save(&key, &StoredToken::new(TOKEN, at(100)))
-            .await
-            .unwrap();
+        store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
 
         store.remove(&key).await.unwrap();
         store.remove(&key).await.unwrap();
@@ -647,10 +716,7 @@ mod tests {
         // 토큰 파일이 있어야 할 자리에 디렉터리가 있으면 쓸 수 없다.
         fs::create_dir(store.path_for(&key)).unwrap();
 
-        let error = store
-            .save(&key, &StoredToken::new(TOKEN, at(100)))
-            .await
-            .unwrap_err();
+        let error = store.save(&key, &stored(TOKEN, at(100))).await.unwrap_err();
 
         assert_eq!(error.kind(), ErrorKind::Storage);
         assert!(!format!("{error} {error:?}").contains(TOKEN));

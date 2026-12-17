@@ -1,8 +1,11 @@
-//! 토큰 발급 응답의 해석 (KIS-AUTH-11 ~ KIS-AUTH-13)과 발급 오류의 분류.
+//! 토큰 발급 응답의 해석 (KIS-AUTH-11 ~ KIS-AUTH-13, KIS-AUTH-54).
 //!
-//! 이 모듈은 받은 본문을 해석하기만 하고 요청을 보내지 않는다.
+//! 이 모듈은 받은 본문을 해석하기만 하고 요청을 보내지 않는다. 거부 응답의 분류는 다른
+//! 요청과 같은 표(`http::judge`)를 쓴다.
 
-use hoga_core::{BrokerError, Error, ErrorKind, Result, Secret, StoredToken};
+use std::time::Duration;
+
+use hoga_core::{Error, ErrorKind, Result, Secret, StoredToken};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz;
@@ -11,17 +14,15 @@ use serde::Deserialize;
 /// 한국 표준시와 UTC의 차이(시간). 한국은 일광 절약 시간을 쓰지 않는다.
 const KST_OFFSET_HOURS: i8 = 9;
 
+/// 토큰의 만료 시각으로 믿는 가장 먼 때. 한국투자증권의 토큰은 24시간 유효하며, 시계
+/// 차이를 감안해 한 시간을 더 둔다 (KIS-AUTH-54, KIS-AUTH-55).
+pub(crate) const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(25 * 60 * 60);
+
 /// 발급 응답에서 읽는 항목. `expires_in`은 남은 시간이 아니므로 읽지 않는다 (KIS-AUTH-11).
 #[derive(Deserialize)]
 struct IssueResponse {
     access_token: Option<String>,
     access_token_token_expired: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct IssueErrorResponse {
-    error_code: Option<String>,
-    error_description: Option<String>,
 }
 
 /// HTTP 200으로 온 발급 응답에서 토큰과 만료 시각을 꺼낸다.
@@ -54,38 +55,19 @@ pub(crate) fn parse_issue_response(body: &[u8], now: Timestamp) -> Result<Stored
             "토큰 발급 응답의 만료 시각이 현재 시각보다 이릅니다",
         ));
     }
-    Ok(StoredToken::from_secret(token, expires_at))
+    // 터무니없이 먼 만료 시각은 믿지 않고 줄인다 (KIS-AUTH-54). 그 시각까지 갱신하지 않고
+    // 무효가 된 토큰을 계속 쓰는 일을 막는다.
+    let expires_at = expires_at.min(latest_expiry(now));
+    StoredToken::from_secret(token, expires_at)
+        .map_err(|_| decode_error("토큰 발급 응답의 access_token을 HTTP 헤더에 쓸 수 없습니다"))
 }
 
-/// 발급 요청이 거부된 응답을 오류로 바꾼다. 증권사의 코드와 메시지는 그대로 보존한다.
-pub(crate) fn classify_issue_error(http_status: u16, body: &[u8]) -> Error {
-    let parsed = serde_json::from_slice::<IssueErrorResponse>(body).ok();
-    let Some(IssueErrorResponse {
-        error_code: Some(code),
-        error_description,
-    }) = parsed
-    else {
-        return decode_error(format!(
-            "토큰 발급 오류 응답을 해석할 수 없습니다 (HTTP {http_status})"
-        ));
-    };
-
-    let kind = match code.as_str() {
-        "EGW00103" | "EGW00104" | "EGW00105" => ErrorKind::Auth,
-        "EGW00101" => ErrorKind::InvalidRequest,
-        "EGW00133" => ErrorKind::RateLimited,
-        _ => ErrorKind::Other,
-    };
-    let message = if code == "EGW00133" {
-        "토큰 발급이 거부되었습니다. 발급은 1분에 한 번으로 제한됩니다"
-    } else {
-        "토큰 발급이 거부되었습니다"
-    };
-    Error::new(kind, message).with_broker(BrokerError::new(
-        code,
-        error_description.unwrap_or_default(),
-        Some(http_status),
-    ))
+/// 지금 받는 토큰의 만료 시각으로 믿는 가장 먼 때.
+pub(crate) fn latest_expiry(now: Timestamp) -> Timestamp {
+    jiff::SignedDuration::try_from(MAX_TOKEN_LIFETIME)
+        .ok()
+        .and_then(|lifetime| now.checked_add(lifetime).ok())
+        .unwrap_or(Timestamp::MAX)
 }
 
 fn decode_error(message: impl Into<String>) -> Error {
@@ -317,77 +299,27 @@ mod tests {
     }
 
     #[test]
-    fn issue_errors_are_classified_as_the_spec_table_says() {
-        let cases = [
-            (
-                "EGW00103",
-                "유효하지 않은 AppKey입니다.",
-                ErrorKind::Auth,
-                false,
-            ),
-            (
-                "EGW00104",
-                "AppSecret은 필수입니다.",
-                ErrorKind::Auth,
-                false,
-            ),
-            (
-                "EGW00105",
-                "유효하지 않은 AppSecret입니다.",
-                ErrorKind::Auth,
-                false,
-            ),
-            (
-                "EGW00101",
-                "유효하지 않은 요청입니다.",
-                ErrorKind::InvalidRequest,
-                false,
-            ),
-            (
-                "EGW00133",
-                "접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)",
-                ErrorKind::RateLimited,
-                true,
-            ),
-            ("EGW99999", "처음 보는 오류", ErrorKind::Other, false),
-        ];
-
-        for (code, description, kind, retryable) in cases {
-            let body = format!(r#"{{"error_description":"{description}","error_code":"{code}"}}"#);
-
-            let error = classify_issue_error(403, body.as_bytes());
-
-            assert_eq!(error.kind(), kind, "{code}");
-            assert_eq!(error.is_retryable(), retryable, "{code}");
-            let broker = error.broker().unwrap();
-            assert_eq!(broker.code(), code);
-            assert_eq!(broker.message(), description);
-            assert_eq!(broker.http_status(), Some(403));
-        }
+    fn kis_auth_13_a_token_that_cannot_be_a_header_is_a_decode_error() {
+        assert_decode_error(parse_issue_response(
+            &body("bad token", "2026-12-18 14:35:11"),
+            now(),
+        ));
+        assert_decode_error(parse_issue_response(
+            &body("bad\\u0001token", "2026-12-18 14:35:11"),
+            now(),
+        ));
     }
 
     #[test]
-    fn issue_error_without_a_description_keeps_the_code() {
-        let error = classify_issue_error(403, br#"{"error_code":"EGW00133"}"#);
+    fn kis_auth_54_an_expiry_too_far_ahead_is_cut_to_25_hours() {
+        let measured = parse_issue_response(&body(TOKEN, "2026-12-18 14:35:11"), now()).unwrap();
+        let far = parse_issue_response(&body(TOKEN, "2036-12-18 14:35:11"), now()).unwrap();
 
-        assert_eq!(error.kind(), ErrorKind::RateLimited);
-        assert_eq!(error.broker().unwrap().message(), "");
-    }
-
-    #[test]
-    fn issue_error_that_cannot_be_read_is_a_decode_error() {
-        for body in [
-            &b""[..],
-            b"<html>Bad Gateway</html>",
-            b"{}",
-            br#"{"error_description":"no code"}"#,
-            br#"{"rt_cd":"1","msg_cd":"EGW00201"}"#,
-        ] {
-            let error = classify_issue_error(502, body);
-
-            assert_eq!(error.kind(), ErrorKind::Decode);
-            assert!(error.broker().is_none());
-            assert!(error.to_string().contains("502"));
-        }
+        assert_eq!(
+            measured.expires_at(),
+            at(1_797_572_111),
+            "실측한 24시간은 그대로"
+        );
+        assert_eq!(far.expires_at(), at(1_797_485_706 + 25 * 3600));
     }
 }

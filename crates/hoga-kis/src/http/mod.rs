@@ -17,18 +17,19 @@ mod tests;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub use config::RetryPolicy;
 pub(crate) use config::{BaseUrl, HttpConfig};
-use hoga_core::{BoxFuture, Error, ErrorKind, Priority, RateLimiter, Result, Secret};
-pub(crate) use request::{Mutation, Query, Request};
-use request::{Parts, Payload};
+use hoga_core::broker::ErrorExt;
+use hoga_core::{BoxFuture, Error, ErrorKind, Priority, RateLimiter, Result, RetryPolicy};
+pub(crate) use request::{Kind, Mutation, Query, Request};
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
-use response::Judgement;
+use reqwest::{Method, Url};
+pub(crate) use response::{Judgement, judge};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::oneshot;
 use tracing::{Instrument, Span, field};
 
-use crate::credentials::Credentials;
+use crate::credentials::Keys;
 
 /// 응답 본문의 최대 크기 (KIS-HTTP-23).
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
@@ -37,12 +38,17 @@ const USER_AGENT: &str = concat!("hoga-kis/", env!("CARGO_PKG_VERSION"));
 const CONTENT_TYPE: &str = "application/json; charset=utf-8";
 
 /// 요청에 붙일 접근 토큰을 주는 곳. 토큰의 발급과 갱신은 이 계층의 일이 아니다.
+///
+/// 요청마다 불리므로 동적 디스패치와 future 하나의 할당을 감수한다. 토큰을 얻는 곳을
+/// 시험에서 바꾸기 위해서이며, 요청 하나의 왕복(수십 ms)에 비하면 무시할 만하다.
 pub(crate) trait TokenSource: Send + Sync + 'static {
-    /// 지금 쓸 수 있는 토큰.
-    fn token(&self) -> BoxFuture<'_, Result<Secret>>;
+    /// 지금 쓸 수 있는 토큰으로 만든 `Authorization` 헤더 값. 디버그 출력에서 가려진다.
+    fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>>;
 }
 
 /// 요청을 보내도 되는 때를 정하는 곳 (ADR-0009).
+///
+/// [`TokenSource`]와 같은 이유로 동적 디스패치를 쓴다.
 pub(crate) trait Limiter: Send + Sync + 'static {
     /// 차례가 올 때까지 기다린다. 오류면 요청을 보내지 않는다.
     fn acquire(&self, class: RequestClass) -> BoxFuture<'_, Result<()>>;
@@ -55,6 +61,8 @@ pub(crate) enum RequestClass {
     Query,
     /// 주문, 정정, 취소.
     Mutation,
+    /// 토큰 발급. 토큰이 없으면 다른 요청도 나갈 수 없으므로 먼저 나간다.
+    Issue,
 }
 
 impl RequestClass {
@@ -62,14 +70,15 @@ impl RequestClass {
         match self {
             Self::Query => "query",
             Self::Mutation => "mutation",
+            Self::Issue => "issue",
         }
     }
 
-    /// 제한기에서 기다릴 때의 순서. 변경이 조회보다 먼저 나간다 (KIS-HTTP-42).
+    /// 제한기에서 기다릴 때의 순서. 변경과 발급이 조회보다 먼저 나간다 (KIS-HTTP-42).
     const fn priority(self) -> Priority {
         match self {
             Self::Query => Priority::Normal,
-            Self::Mutation => Priority::Urgent,
+            Self::Mutation | Self::Issue => Priority::Urgent,
         }
     }
 }
@@ -85,11 +94,72 @@ impl Limiter for RateLimiter {
 
 /// 성공한 응답.
 #[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "주문 기능이 붙기 전이라 읽는 곳이 테스트뿐이다")
+)]
 pub(crate) struct Response<T> {
     /// 본문을 호출한 쪽의 타입으로 해석한 값.
     pub(crate) value: T,
     /// 응답의 `tr_cont` 헤더 (KIS-HTTP-36). 연속 조회에서 다음 쪽이 있는지 알려 준다.
     pub(crate) tr_cont: Option<String>,
+}
+
+/// 성공으로 판정됐으나 아직 해석하지 않은 응답.
+///
+/// 본문을 빌려 쓰는 타입으로 해석할 수 있도록 본문을 들고 있는다.
+#[derive(Debug)]
+pub(crate) struct Raw {
+    path: &'static str,
+    body: Vec<u8>,
+    tr_cont: Option<String>,
+}
+
+impl Raw {
+    /// 본문을 호출한 쪽의 타입으로 해석한다 (KIS-HTTP-35). 문자열은 본문에서 빌려 올 수
+    /// 있다.
+    pub(crate) fn decode<'a, T: Deserialize<'a>>(&'a self) -> Result<T> {
+        serde_json::from_slice(&self.body).map_err(|error| {
+            // serde의 메시지에는 본문의 값이 들어갈 수 있으므로 위치만 적는다.
+            Error::new(
+                ErrorKind::Decode,
+                format!(
+                    "{}의 응답을 해석하지 못했습니다 ({}행 {}열)",
+                    self.path,
+                    error.line(),
+                    error.column()
+                ),
+            )
+        })
+    }
+
+    fn into_response<T: DeserializeOwned>(self) -> Result<Response<T>> {
+        let value = self.decode()?;
+        Ok(Response {
+            value,
+            tr_cont: self.tr_cont,
+        })
+    }
+}
+
+/// 변경 요청이 실패한 결과. 주문이 나가지 않았는지, 나갔는지 모르는지를 반드시 고른다.
+///
+/// `From<Error>`를 구현하지 않으므로, 변경 경로에서 오류를 `?`로 그냥 넘기는 코드는
+/// 컴파일되지 않는다. 오류마다 어느 쪽인지 정해야 한다 (ADR-0007).
+enum MutationFailure {
+    /// 요청이 나가지 않았거나 증권사가 거부했다.
+    NotPlaced(Error),
+    /// 요청을 보내기 시작했으나 확정 응답을 받지 못했다.
+    OutcomeUnknown(Error),
+}
+
+impl MutationFailure {
+    fn into_error(self) -> Error {
+        match self {
+            Self::NotPlaced(error) => error.order_not_placed(),
+            Self::OutcomeUnknown(error) => error,
+        }
+    }
 }
 
 /// 한국투자증권에 요청을 보내는 곳.
@@ -108,7 +178,7 @@ struct Inner {
     mutations: reqwest::Client,
     request_timeout: Duration,
     retry: RetryPolicy,
-    credentials: Credentials,
+    keys: Keys,
     tokens: Arc<dyn TokenSource>,
     limiter: Arc<dyn Limiter>,
 }
@@ -131,7 +201,7 @@ enum Exchange {
 impl Transport {
     pub(crate) fn new(
         config: &HttpConfig,
-        credentials: Credentials,
+        keys: Keys,
         tokens: Arc<dyn TokenSource>,
         limiter: Arc<dyn Limiter>,
     ) -> Result<Self> {
@@ -152,32 +222,46 @@ impl Transport {
                 queries,
                 mutations,
                 request_timeout: config.request_timeout,
-                retry: config.retry.clone(),
-                credentials,
+                retry: config.retry,
+                keys,
                 tokens,
                 limiter,
             }),
         })
     }
 
-    /// 조회 요청을 보낸다. 통신 실패와 호출 제한 거부에서는 정책에 따라 재시도한다
-    /// (KIS-HTTP-50 ~ 53).
+    /// 조회 요청을 보내고 본문을 호출한 쪽의 타입으로 해석한다.
+    #[cfg(test)]
     pub(crate) async fn query<T: DeserializeOwned>(
         &self,
         request: Request<Query>,
     ) -> Result<Response<T>> {
-        let parts = request.parts;
+        self.query_raw(request).await?.into_response()
+    }
+
+    /// 조회 요청을 보낸다. 통신 실패와 호출 제한 거부에서는 정책에 따라 재시도한다
+    /// (KIS-HTTP-50 ~ 53).
+    ///
+    /// 응답 타입마다 복제되지 않도록 해석은 호출한 쪽에 맡긴다.
+    pub(crate) async fn query_raw(&self, request: Request<Query>) -> Result<Raw> {
+        let Request {
+            path,
+            tr_id,
+            payload,
+        } = request;
+        // 주소와 쿼리 문자열은 한 번만 만든다.
+        let url = self.inner.base_url.join(path, &payload);
         let max_attempts = self.inner.retry.max_attempts().get();
         let mut attempt = 1_u32;
         loop {
-            let span = request_span(&parts, RequestClass::Query, attempt);
-            let result = self.inner.query_once(&parts).instrument(span).await;
+            let span = request_span::<Query>(path, tr_id, attempt);
+            let result = self.inner.query_once(&url, tr_id).instrument(span).await;
             match result {
                 Err(error) if error.is_retryable() && attempt < max_attempts => {
                     let delay = self.inner.retry.delay(attempt);
                     tracing::warn!(
-                        path = parts.path,
-                        tr_id = parts.tr_id,
+                        path,
+                        tr_id,
                         attempt,
                         kind = ?error.kind(),
                         delay_ms = duration_millis(delay),
@@ -189,8 +273,8 @@ impl Transport {
                 Err(error) => {
                     if attempt > 1 {
                         tracing::warn!(
-                            path = parts.path,
-                            tr_id = parts.tr_id,
+                            path,
+                            tr_id,
                             attempts = attempt,
                             kind = ?error.kind(),
                             "조회 요청이 재시도 뒤에도 실패했습니다"
@@ -199,7 +283,11 @@ impl Transport {
                     return Err(error);
                 }
                 Ok((body, tr_cont)) => {
-                    return decode(parts.path, &body).map(|value| Response { value, tr_cont });
+                    return Ok(Raw {
+                        path,
+                        body,
+                        tr_cont,
+                    });
                 }
             }
         }
@@ -213,34 +301,45 @@ impl Transport {
         &self,
         request: Request<Mutation>,
     ) -> Result<Response<T>> {
-        let parts = request.parts;
-        let span = request_span(&parts, RequestClass::Mutation, 1);
+        let raw = self
+            .mutate_raw(request)
+            .await
+            .map_err(MutationFailure::into_error)?;
+        // 접수는 됐지만 응답을 읽지 못했다 (KIS-HTTP-47).
+        raw.into_response()
+            .map_err(|error| outcome_unknown("응답을 해석하지 못했습니다", error))
+    }
+
+    async fn mutate_raw(
+        &self,
+        request: Request<Mutation>,
+    ) -> std::result::Result<Raw, MutationFailure> {
+        let path = request.path;
+        let tr_id = request.tr_id;
+        let span = request_span::<Mutation>(path, tr_id, 1);
 
         // 여기까지는 버려져도 아무것도 나가지 않는다.
         let prepared = async {
-            let token = self.inner.tokens.token().await?;
-            let http_request = self.inner.build(&self.inner.mutations, &parts, &token)?;
+            let authorization = self.inner.tokens.authorization().await?;
+            let http_request = self.inner.build_mutation(request, authorization);
             self.inner.limiter.acquire(RequestClass::Mutation).await?;
             Ok::<_, Error>(http_request)
         }
         .instrument(span.clone())
         .await
-        .map_err(Error::with_order_not_placed)?;
+        .map_err(MutationFailure::NotPlaced)?;
 
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
-            Error::new(
+            MutationFailure::NotPlaced(Error::new(
                 ErrorKind::Configuration,
                 "tokio 런타임 안에서 호출해야 합니다",
-            )
-            .with_order_not_placed()
+            ))
         })?;
 
         // 제한기의 차례를 받은 뒤로는 기다리는 지점 없이 작업을 띄운다 (KIS-HTTP-54).
         // 이 future가 버려져도 작업은 응답을 받을 때까지 남는다.
         let (sender, receiver) = oneshot::channel();
         let inner = Arc::clone(&self.inner);
-        let path = parts.path;
-        let tr_id = parts.tr_id;
         runtime.spawn(
             async move {
                 let exchange = inner.exchange(&inner.mutations, prepared).await;
@@ -258,31 +357,37 @@ impl Transport {
         );
 
         let exchange = receiver.await.map_err(|_| {
-            Error::new(
+            MutationFailure::OutcomeUnknown(Error::new(
                 ErrorKind::OrderOutcomeUnknown,
                 "변경 요청을 보내던 작업이 중단되어 결과를 알 수 없습니다",
-            )
+            ))
         })?;
         match exchange {
-            Exchange::Success { body, tr_cont } => decode(path, &body)
-                .map(|value| Response { value, tr_cont })
-                // 접수는 됐지만 주문 번호를 읽지 못했다 (KIS-HTTP-47).
-                .map_err(|error| outcome_unknown("응답을 해석하지 못했습니다", error)),
+            Exchange::Success { body, tr_cont } => Ok(Raw {
+                path,
+                body,
+                tr_cont,
+            }),
             Exchange::Rejected(error) | Exchange::NotConnected(error) => {
-                Err(error.with_order_not_placed())
+                Err(MutationFailure::NotPlaced(error))
             }
-            Exchange::Undetermined(error) => {
-                Err(outcome_unknown("확정 응답을 받지 못했습니다", error))
-            }
+            Exchange::Undetermined(error) => Err(MutationFailure::OutcomeUnknown(outcome_unknown(
+                "확정 응답을 받지 못했습니다",
+                error,
+            ))),
         }
     }
 }
 
 impl Inner {
     /// 조회를 한 번 시도한다.
-    async fn query_once(&self, parts: &Parts) -> Result<(Vec<u8>, Option<String>)> {
-        let token = self.tokens.token().await?;
-        let request = self.build(&self.queries, parts, &token)?;
+    async fn query_once(
+        &self,
+        url: &Url,
+        tr_id: &'static str,
+    ) -> Result<(Vec<u8>, Option<String>)> {
+        let authorization = self.tokens.authorization().await?;
+        let request = self.build_query(url, tr_id, authorization);
         // 재시도도 매번 제한기를 다시 거친다 (KIS-HTTP-41).
         self.limiter.acquire(RequestClass::Query).await?;
         match self.exchange(&self.queries, request).await {
@@ -293,51 +398,58 @@ impl Inner {
         }
     }
 
-    /// 보낼 요청을 만든다. 네트워크를 쓰지 않는다.
-    fn build(
+    /// 보낼 조회 요청을 만든다. 네트워크를 쓰지 않으며 실패하지 않는다.
+    fn build_query(
         &self,
-        client: &reqwest::Client,
-        parts: &Parts,
-        token: &Secret,
-    ) -> Result<reqwest::Request> {
+        url: &Url,
+        tr_id: &'static str,
+        authorization: HeaderValue,
+    ) -> reqwest::Request {
+        let mut request = reqwest::Request::new(Method::GET, url.clone());
+        *request.headers_mut() = self.headers(tr_id, authorization);
+        *request.timeout_mut() = Some(self.request_timeout);
+        request
+    }
+
+    /// 보낼 변경 요청을 만든다. 본문은 복제하지 않고 옮긴다.
+    fn build_mutation(
+        &self,
+        request: Request<Mutation>,
+        authorization: HeaderValue,
+    ) -> reqwest::Request {
+        let mut http_request =
+            reqwest::Request::new(Method::POST, self.base_url.join(request.path, &[]));
+        let mut headers = self.headers(request.tr_id, authorization);
+        // 변경 요청의 연결은 응답을 받은 뒤 닫는다 (KIS-HTTP-11).
+        headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
+        *http_request.headers_mut() = headers;
+        *http_request.body_mut() = Some(request.payload.into());
+        *http_request.timeout_mut() = Some(self.request_timeout);
+        http_request
+    }
+
+    /// 모든 요청에 붙는 헤더. 비밀값은 미리 만들어 둔 가려진 헤더 값을 쓴다.
+    fn headers(&self, tr_id: &'static str, authorization: HeaderValue) -> HeaderMap {
         let mut headers = HeaderMap::with_capacity(8);
-        headers.insert(
-            header::AUTHORIZATION,
-            secret_header(&format!("Bearer {}", token.expose()), "접근 토큰")?,
-        );
+        headers.insert(header::AUTHORIZATION, authorization);
         headers.insert(
             HeaderName::from_static("appkey"),
-            secret_header(self.credentials.app_key(), "앱 키")?,
+            self.keys.app_key_header().clone(),
         );
         headers.insert(
             HeaderName::from_static("appsecret"),
-            secret_header(self.credentials.app_secret(), "시크릿")?,
+            self.keys.app_secret_header().clone(),
         );
         headers.insert(
             HeaderName::from_static("tr_id"),
-            HeaderValue::from_static(parts.tr_id),
+            HeaderValue::from_static(tr_id),
         );
         headers.insert(
             HeaderName::from_static("custtype"),
             HeaderValue::from_static("P"),
         );
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE));
-
-        let builder = match &parts.payload {
-            Payload::Query(params) => client.get(self.base_url.join(parts.path, params)),
-            Payload::Body(body) => {
-                // 변경 요청의 연결은 응답을 받은 뒤 닫는다 (KIS-HTTP-11).
-                headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
-                client
-                    .post(self.base_url.join(parts.path, &[]))
-                    .body(body.clone())
-            }
-        };
-        builder
-            .headers(headers)
-            .timeout(self.request_timeout)
-            .build()
-            .map_err(|_| Error::new(ErrorKind::InvalidRequest, "요청을 만들 수 없습니다"))
+        headers
     }
 
     /// 요청을 보내고 응답을 판정한다. 결과를 현재 span에 기록한다.
@@ -374,42 +486,59 @@ impl Inner {
         };
 
         let status = response.status().as_u16();
-        let tr_cont = short_header(response.headers(), "tr_cont");
+        let tr_cont = short_header(response.headers(), "tr_cont").map(str::to_owned);
         let span = Span::current();
         span.record("http_status", status);
         if let Some(gt_uid) = short_header(response.headers(), "gt_uid") {
             span.record("gt_uid", gt_uid);
         }
 
-        let mut body = Vec::new();
-        loop {
-            match response.chunk().await {
-                Ok(Some(chunk)) => {
-                    if body.len().saturating_add(chunk.len()) > MAX_BODY_BYTES {
-                        return Exchange::Undetermined(Error::new(
-                            ErrorKind::Decode,
-                            format!("응답 본문이 너무 큽니다 (HTTP {status})"),
-                        ));
-                    }
-                    body.extend_from_slice(&chunk);
-                }
-                Ok(None) => break,
-                Err(error) => {
-                    return Exchange::Undetermined(transport_error(
-                        "응답 본문을 받는 중에 실패했습니다",
-                        error,
-                    ));
-                }
-            }
-        }
+        let body = match read_body(&mut response, MAX_BODY_BYTES).await {
+            Ok(body) => body,
+            Err(error) => return Exchange::Undetermined(error),
+        };
 
-        match response::judge(status, &body) {
+        match judge(status, &body) {
             Judgement::Success => {
                 span.record("rt_cd", "0");
                 Exchange::Success { body, tr_cont }
             }
             Judgement::Rejected(error) => Exchange::Rejected(error),
             Judgement::Unjudged(error) => Exchange::Undetermined(error),
+        }
+    }
+}
+
+/// 응답 본문을 `limit` 바이트까지 읽는다 (KIS-HTTP-23).
+///
+/// 조회, 변경, 토큰 발급이 함께 쓴다. 오류에는 본문을 담지 않는다.
+pub(crate) async fn read_body(response: &mut reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+    let status = response.status().as_u16();
+    let too_large = || {
+        Error::new(
+            ErrorKind::Decode,
+            format!("응답 본문이 너무 큽니다 (HTTP {status})"),
+        )
+        .with_http_status(status)
+    };
+    let declared = response.content_length().unwrap_or(0);
+    if !usize::try_from(declared).is_ok_and(|declared| declared <= limit) {
+        return Err(too_large());
+    }
+    let mut body = Vec::with_capacity(usize::try_from(declared).unwrap_or(0));
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if body.len().saturating_add(chunk.len()) > limit {
+                    return Err(too_large());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => return Ok(body),
+            Err(error) => {
+                return Err(transport_error("응답 본문을 받는 중에 실패했습니다", error)
+                    .with_http_status(status));
+            }
         }
     }
 }
@@ -486,15 +615,24 @@ pub(crate) fn client_error(error: reqwest::Error) -> Error {
 
 /// HTTP 라이브러리의 오류를 붙일 때는 주소를 떼어 낸다 (KIS-HTTP-62).
 pub(crate) fn transport_error(what: &str, error: reqwest::Error) -> Error {
-    let message = if error.is_timeout() {
+    let timeout = error.is_timeout();
+    let connect = error.is_connect();
+    let message = if timeout {
         format!("{what}: 시간 제한을 넘었습니다")
     } else {
         what.to_owned()
     };
-    Error::new(ErrorKind::Transport, message).with_source(error.without_url())
+    let mut converted = Error::new(ErrorKind::Transport, message);
+    if timeout {
+        converted = converted.timed_out();
+    } else if connect {
+        converted = converted.not_connected();
+    }
+    converted.with_source(error.without_url())
 }
 
 fn outcome_unknown(what: &str, cause: Error) -> Error {
+    // 결과를 모르는 오류는 접수되지 않았다는 표시를 받지 않는다 (ADR-0007).
     Error::new(
         ErrorKind::OrderOutcomeUnknown,
         format!("변경 요청을 보냈으나 {what} 접수됐을 수 있으니 주문 내역으로 확인하세요"),
@@ -502,51 +640,32 @@ fn outcome_unknown(what: &str, cause: Error) -> Error {
     .with_source(cause)
 }
 
-/// 비밀값을 헤더 값으로 만든다. HTTP 라이브러리가 디버그 출력에서 가리도록 표시한다.
-fn secret_header(value: &str, what: &str) -> Result<HeaderValue> {
-    let mut header = HeaderValue::from_str(value).map_err(|_| {
+/// 접근 토큰으로 `Authorization` 헤더 값을 만든다. 디버그 출력에서 가려진다.
+pub(crate) fn bearer(token: &str) -> Result<HeaderValue> {
+    let mut value = HeaderValue::try_from(format!("Bearer {token}")).map_err(|_| {
         Error::new(
-            ErrorKind::Configuration,
-            format!("{what}에 HTTP 헤더에 쓸 수 없는 문자가 있습니다"),
+            ErrorKind::Decode,
+            "접근 토큰에 HTTP 헤더에 쓸 수 없는 문자가 있습니다",
         )
     })?;
-    header.set_sensitive(true);
-    Ok(header)
+    value.set_sensitive(true);
+    Ok(value)
 }
 
 /// 짧은 ASCII 헤더 값만 읽는다. 서버가 보낸 값을 그대로 믿고 기록하지 않기 위해서다.
-fn short_header(headers: &HeaderMap, name: &'static str) -> Option<String> {
+fn short_header<'a>(headers: &'a HeaderMap, name: &'static str) -> Option<&'a str> {
     let value = headers.get(name)?.to_str().ok()?;
-    (value.len() <= 64).then(|| value.to_owned())
-}
-
-/// 성공 응답을 호출한 쪽의 타입으로 해석한다 (KIS-HTTP-35).
-fn decode<T: DeserializeOwned>(path: &'static str, body: &[u8]) -> Result<T> {
-    serde_json::from_slice(body).map_err(|error| {
-        // serde의 메시지에는 본문의 값이 들어갈 수 있으므로 위치만 적는다.
-        Error::new(
-            ErrorKind::Decode,
-            format!(
-                "{path}의 응답을 해석하지 못했습니다 ({}행 {}열)",
-                error.line(),
-                error.column()
-            ),
-        )
-    })
+    (value.len() <= 64).then_some(value)
 }
 
 /// 요청 하나의 span (KIS-HTTP-60). 헤더, 본문, 쿼리 문자열은 담지 않는다 (KIS-HTTP-61).
-fn request_span(parts: &Parts, class: RequestClass, attempt: u32) -> Span {
-    let method = match parts.payload {
-        Payload::Query(_) => "GET",
-        Payload::Body(_) => "POST",
-    };
+fn request_span<K: Kind>(path: &'static str, tr_id: &'static str, attempt: u32) -> Span {
     tracing::debug_span!(
         "kis_http",
-        method,
-        path = parts.path,
-        tr_id = parts.tr_id,
-        class = class.as_str(),
+        method = K::METHOD,
+        path,
+        tr_id,
+        class = K::CLASS.as_str(),
         attempt,
         http_status = field::Empty,
         rt_cd = field::Empty,

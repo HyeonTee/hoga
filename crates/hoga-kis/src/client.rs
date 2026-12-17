@@ -6,14 +6,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hoga_core::broker::SharedKey;
 use hoga_core::{
-    Error, ErrorKind, FileTokenStore, LiveReadOnly, LiveTrading, MemoryTokenStore, Mode, Paper,
-    RateLimit, RateLimiter, Result, SharedKey, TokenKey, TokenStore, WhenLimited,
+    Error, ErrorKind, FileTokenStore, LiveReadOnly, LiveTrading, MemoryTokenStore, Mode,
+    OrdersAllowed, Paper, RateLimit, RateLimiter, Result, RetryPolicy, TokenKey, TokenStore,
+    WhenLimited,
 };
+use serde::de::DeserializeOwned;
 
-use crate::credentials::Credentials;
-use crate::environment::Environment;
-use crate::http::{BaseUrl, HttpConfig, RetryPolicy, Transport};
+use crate::credentials::{Credentials, Keys};
+use crate::environment::Site;
+use crate::http::{BaseUrl, HttpConfig, Mutation, Query, Raw, Request, Response, Transport};
 use crate::issue::HttpIssuer;
 use crate::tokens::{Clock, DEFAULT_REFRESH_MARGIN, Sources, SystemClock, Tokens};
 
@@ -26,6 +29,17 @@ const MAX_REFRESH_MARGIN: Duration = Duration::from_secs(6 * 60 * 60);
 /// 타입 매개변수 `M`은 모드다. [`Paper`]는 모의투자, [`LiveReadOnly`]는 실전의 조회 전용,
 /// [`LiveTrading`]은 실전의 주문 허용이다. 모드는 [`builder`](Kis::builder)에서 정하며
 /// 만들어진 뒤에는 올릴 수 없다.
+///
+/// 모드를 적지 않은 `Kis`는 `Kis<Paper>`다. 모드와 무관하게 쓰는 코드는 모드를 타입
+/// 매개변수로 받는다.
+///
+/// ```
+/// use hoga_kis::{Kis, Mode, Symbol};
+///
+/// async fn price<M: Mode>(kis: &Kis<M>, symbol: Symbol) -> hoga_kis::Result<String> {
+///     Ok(kis.quote(symbol).await?.price.to_string())
+/// }
+/// ```
 ///
 /// 복제본은 연결, 토큰, 호출 제한기를 원본과 함께 쓴다. 모든 복제본이 해제되면 연결이
 /// 닫히고 진행 중인 토큰 갱신이 끝난다.
@@ -62,8 +76,9 @@ impl Kis<Paper> {
     ///
     /// ```compile_fail
     /// # use hoga_kis::{Credentials, Kis};
-    /// # async fn run(credentials: Credentials) -> hoga_kis::Result<()> {
+    /// # async fn run() -> hoga_kis::Result<()> {
     /// // 토큰 저장 방식을 고르지 않았다.
+    /// let credentials = Credentials::paper("key", "secret")?;
     /// let kis = Kis::builder().credentials(credentials).build().await?;
     /// # Ok(())
     /// # }
@@ -82,7 +97,8 @@ impl Kis<Paper> {
     ///
     /// ```no_run
     /// # use hoga_kis::{Credentials, Kis};
-    /// # async fn run(credentials: Credentials) -> hoga_kis::Result<()> {
+    /// # async fn run() -> hoga_kis::Result<()> {
+    /// let credentials = Credentials::paper("key", "secret")?;
     /// let kis = Kis::builder().credentials(credentials).token_in_memory().build().await?;
     /// # Ok(())
     /// # }
@@ -130,9 +146,24 @@ impl Kis<LiveTrading> {
 }
 
 impl<M: Mode> Kis<M> {
-    /// 요청을 보내는 곳. 기능을 구현하는 모듈이 쓴다.
-    pub(crate) fn transport(&self) -> &Transport {
-        &self.inner.transport
+    /// 조회 요청을 보낸다. 기능을 구현하는 모듈이 쓴다.
+    pub(crate) async fn query(&self, request: Request<Query>) -> Result<Raw> {
+        self.inner.transport.query_raw(request).await
+    }
+}
+
+impl<M: OrdersAllowed> Kis<M> {
+    /// 주문, 정정, 취소 요청을 보낸다. 주문할 수 있는 모드에만 있으므로, 조회 전용
+    /// 클라이언트로 이 메서드를 부르는 코드는 컴파일되지 않는다.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "주문 기능이 붙기 전이라 쓰는 곳이 테스트뿐이다")
+    )]
+    pub(crate) async fn mutate<T: DeserializeOwned>(
+        &self,
+        request: Request<Mutation>,
+    ) -> Result<Response<T>> {
+        self.inner.transport.mutate(request).await
     }
 }
 
@@ -160,7 +191,7 @@ impl<M: Mode> fmt::Debug for Kis<M> {
 pub struct NoCredentials;
 
 /// 인증 정보를 넣은 빌더의 표시.
-pub struct HasCredentials(Credentials);
+pub struct HasCredentials(Keys);
 
 /// 토큰 저장 방식을 아직 고르지 않은 빌더의 표시.
 #[derive(Debug, Clone, Copy)]
@@ -182,7 +213,7 @@ impl fmt::Debug for HasTokenStore {
 }
 
 /// 값을 검사하지 않고 받아 둔 설정. `build()`에서 검사한다 (KIS-CLIENT-14).
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 struct Settings {
     base_url: Option<String>,
     connect_timeout: Option<Duration>,
@@ -192,6 +223,30 @@ struct Settings {
     when_limited: WhenLimited,
     rate_limiter: Option<RateLimiter>,
     token_refresh_margin: Option<Duration>,
+}
+
+impl fmt::Debug for Settings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // 사용자가 준 주소에는 사용자 정보(비밀번호)가 들어 있을 수 있다. 검증을 통과한
+        // 주소만 보여 준다 (KIS-CLIENT-17).
+        let base_url = self
+            .base_url
+            .as_deref()
+            .map(|text| match BaseUrl::parse(text) {
+                Ok(url) => url.as_str().to_owned(),
+                Err(_) => "<잘못된 주소>".to_owned(),
+            });
+        f.debug_struct("Settings")
+            .field("base_url", &base_url)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("request_timeout", &self.request_timeout)
+            .field("retry", &self.retry)
+            .field("rate_limit", &self.rate_limit)
+            .field("when_limited", &self.when_limited)
+            .field("rate_limiter", &self.rate_limiter)
+            .field("token_refresh_margin", &self.token_refresh_margin)
+            .finish()
+    }
 }
 
 /// [`Kis`]를 만드는 빌더.
@@ -285,18 +340,44 @@ impl<M, S> KisBuilder<M, NoCredentials, S> {
 impl<M: Mode, S> KisBuilder<M, NoCredentials, S> {
     /// 인증 정보를 넣는다.
     ///
+    /// 빌더의 모드와 같은 환경의 인증 정보만 받는다. 모의투자 키를 실전 클라이언트에
+    /// 넣는 코드는 컴파일되지 않는다 (KIS-CLIENT-9).
+    ///
+    /// ```compile_fail
+    /// # use hoga_kis::{Credentials, Kis};
+    /// # fn run() -> hoga_kis::Result<()> {
+    /// let paper_keys = Credentials::paper("key", "secret")?;
+    /// let builder = Kis::builder().live().credentials(paper_keys);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// ```no_run
+    /// # use hoga_kis::{Credentials, Kis};
+    /// # fn run() -> hoga_kis::Result<()> {
+    /// let live_keys = Credentials::live("key", "secret")?;
+    /// let builder = Kis::builder().live().credentials(live_keys);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
     /// 인증 정보는 한 번만 넣을 수 있다.
     ///
     /// ```compile_fail
     /// # use hoga_kis::{Credentials, Kis};
-    /// # fn run(one: Credentials, two: Credentials) {
-    /// let builder = Kis::builder().credentials(one).credentials(two);
+    /// # fn run() -> hoga_kis::Result<()> {
+    /// let one = Credentials::paper("key", "secret")?;
+    /// let builder = Kis::builder().credentials(one.clone()).credentials(one);
+    /// # Ok(())
     /// # }
     /// ```
-    pub fn credentials(self, credentials: Credentials) -> KisBuilder<M, HasCredentials, S> {
+    pub fn credentials(
+        self,
+        credentials: Credentials<M::Environment>,
+    ) -> KisBuilder<M, HasCredentials, S> {
         KisBuilder {
             settings: self.settings,
-            credentials: HasCredentials(credentials),
+            credentials: HasCredentials(credentials.into_keys()),
             store: self.store,
             mode: PhantomData,
         }
@@ -310,10 +391,11 @@ impl<M: Mode, S> KisBuilder<M, NoCredentials, S> {
     ///
     /// # Errors
     ///
-    /// 변수가 없거나 값이 비어 있거나 공백 문자를 포함하면 [`ErrorKind::Configuration`].
-    /// 오류 메시지에는 변수 이름만 들어가고 값은 들어가지 않는다.
+    /// 변수가 없거나, 값이 비어 있거나, 공백·제어 문자·ASCII가 아닌 문자를 포함하면
+    /// [`ErrorKind::Configuration`]. 오류 메시지에는 변수 이름만 들어가고 값은 들어가지
+    /// 않는다.
     pub fn credentials_from_env(self) -> Result<KisBuilder<M, HasCredentials, S>> {
-        let credentials = Credentials::from_env(Environment::of::<M>())?;
+        let credentials = Credentials::<M::Environment>::from_env()?;
         Ok(self.credentials(credentials))
     }
 }
@@ -347,6 +429,8 @@ impl<M, C> KisBuilder<M, C, NoTokenStore> {
 
     /// 직접 구현한 저장소에 토큰을 둔다.
     ///
+    /// 프로그램의 다른 곳과 저장소를 함께 쓰려면 `Arc`로 감싸 넘긴다.
+    ///
     /// 저장 방식은 한 번만 고를 수 있다.
     ///
     /// ```compile_fail
@@ -367,7 +451,7 @@ impl<M, C, S> KisBuilder<M, C, S> {
     /// 접속 주소를 바꾼다. 기본값은 모드의 환경에 해당하는 공식 주소다.
     ///
     /// `https` 주소여야 하며, 루프백 주소에 한해 `http`를 받는다. 테스트용 서버에 붙을
-    /// 때 쓴다.
+    /// 때 쓴다. 다른 환경의 공식 주소는 받지 않는다(KIS-CLIENT-18).
     pub fn base_url(mut self, url: impl Into<String>) -> Self {
         self.settings.base_url = Some(url.into());
         self
@@ -432,14 +516,15 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
     ///
     /// # Errors
     ///
-    /// - 접속 주소, 시간 제한, 갱신 여유가 잘못됐거나 토큰 파일의 권한이 너무 넓으면
+    /// - 접속 주소, 시간 제한, 갱신 여유가 잘못됐거나, 토큰 파일의 권한이 너무 넓거나,
+    ///   같은 앱 키를 다른 시크릿으로 쓰는 클라이언트가 이미 있으면
     ///   [`ErrorKind::Configuration`]
     /// - 인증 정보가 틀리면 [`ErrorKind::Auth`]
     /// - 토큰 발급 제한(1분에 한 번)에 걸리면 [`ErrorKind::RateLimited`]
     /// - 연결하지 못했거나 시간 제한을 넘으면 [`ErrorKind::Transport`]
     pub async fn build(self) -> Result<Kis<M>> {
         let kis = self.assemble(Arc::new(SystemClock))?;
-        kis.inner.tokens.token().await?;
+        kis.inner.tokens.authorization().await?;
         if M::LIVE && M::ALLOWS_ORDERS {
             tracing::warn!(
                 token_key = %kis.inner.token_key,
@@ -453,16 +538,23 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
     fn assemble(self, clock: Arc<dyn Clock>) -> Result<Kis<M>> {
         let Self {
             settings,
-            credentials: HasCredentials(credentials),
+            credentials: HasCredentials(keys),
             store: HasTokenStore(store),
             mode: _,
         } = self;
-        let environment = Environment::of::<M>();
+        let site = Site::of::<M::Environment>();
 
         let base_url = match &settings.base_url {
             Some(url) => BaseUrl::parse(url)?,
-            None => BaseUrl::for_environment(environment)?,
+            None => BaseUrl::official(site)?,
         };
+        // 모드와 다른 환경의 서버로 요청이 나가지 않게 한다 (KIS-CLIENT-18).
+        if base_url.is_official(site.other()) {
+            return Err(Error::new(
+                ErrorKind::Configuration,
+                "접속 주소가 모드와 다른 환경의 공식 주소입니다",
+            ));
+        }
         let mut config = HttpConfig::new(base_url.clone());
         if let Some(timeout) = settings.connect_timeout {
             config.connect_timeout = timeout;
@@ -485,12 +577,12 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
             ));
         }
 
-        let token_key = credentials.token_key(environment)?;
+        let token_key = keys.token_key()?;
         let shared_key = SharedKey::new(&token_key, base_url.as_str());
         let limiter = match settings.rate_limiter {
             Some(limiter) => limiter,
             None => {
-                let default = environment.default_rate_limit();
+                let default = site.default_rate_limit();
                 let limit = settings.rate_limit.unwrap_or(default);
                 if limit.interval() < default.interval() {
                     tracing::warn!(
@@ -502,25 +594,25 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
                 RateLimiter::shared(shared_key.clone(), limit).when_limited(settings.when_limited)
             }
         };
+        // 발급은 [`WhenLimited`] 설정과 무관하게 차례를 기다린다. 토큰이 없으면 어떤
+        // 요청도 나갈 수 없기 때문이다.
+        let issue_limiter = Arc::new(limiter.clone().when_limited(WhenLimited::Wait));
         let limiter = Arc::new(limiter);
 
-        let issuer = HttpIssuer::new(
-            &config,
-            credentials.clone(),
-            limiter.clone(),
-            Arc::clone(&clock),
-        )?;
+        let issuer = HttpIssuer::new(&config, keys.clone(), Arc::clone(&clock))?;
         let tokens = Tokens::shared(
-            shared_key,
+            &shared_key,
+            &keys,
             Sources {
                 key: token_key.clone(),
                 store,
                 issuer: Arc::new(issuer),
+                limiter: issue_limiter,
                 clock,
                 refresh_margin,
             },
-        );
-        let transport = Transport::new(&config, credentials, Arc::new(tokens.clone()), limiter)?;
+        )?;
+        let transport = Transport::new(&config, keys, Arc::new(tokens.clone()), limiter)?;
 
         Ok(Kis {
             inner: Arc::new(Inner {

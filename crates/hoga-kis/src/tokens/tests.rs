@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use hoga_core::BrokerError;
+use hoga_core::{BrokerError, RateLimiter};
 
 use super::*;
 use crate::test_log::capture_log;
@@ -43,6 +43,8 @@ enum Plan {
     /// 이 이름의 토큰을 이 유효 기간으로 발급한다.
     Token(&'static str, Duration),
     Fail(Error),
+    /// 발급 도중 작업이 패닉한다.
+    Panic,
 }
 
 struct Step {
@@ -82,6 +84,7 @@ impl Step {
 
 fn issue_limited() -> Error {
     Error::new(ErrorKind::RateLimited, "토큰 발급이 거부되었습니다").with_broker(BrokerError::new(
+        "kis",
         "EGW00133",
         "잠시 후",
         Some(403),
@@ -90,6 +93,7 @@ fn issue_limited() -> Error {
 
 fn bad_secret() -> Error {
     Error::new(ErrorKind::Auth, "토큰 발급이 거부되었습니다").with_broker(BrokerError::new(
+        "kis",
         "EGW00105",
         "유효하지 않은 AppSecret입니다.",
         Some(403),
@@ -155,10 +159,9 @@ impl Issuer for FakeIssuer {
             }
             guard.finished = true;
             match step.plan {
-                Plan::Token(name, valid_for) => {
-                    Ok(StoredToken::new(name, self.clock.after(valid_for)))
-                }
+                Plan::Token(name, valid_for) => Ok(stored(name, self.clock.after(valid_for))),
                 Plan::Fail(error) => Err(error),
+                Plan::Panic => panic!("발급 작업이 패닉한다"),
             }
         })
     }
@@ -171,6 +174,8 @@ struct FakeStore {
     saves: AtomicUsize,
     fail_load: Mutex<Option<ErrorKind>>,
     fail_save: AtomicBool,
+    /// 읽기와 쓰기가 끝나지 않는다.
+    hang: AtomicBool,
 }
 
 impl FakeStore {
@@ -202,6 +207,9 @@ impl TokenStore for FakeStore {
     fn load<'a>(&'a self, _: &'a TokenKey) -> BoxFuture<'a, Result<Option<StoredToken>>> {
         Box::pin(async {
             self.loads.fetch_add(1, Ordering::SeqCst);
+            if self.hang.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
             if let Some(kind) = *self.fail_load.lock().unwrap() {
                 return Err(Error::new(kind, "읽지 못했습니다"));
             }
@@ -212,6 +220,9 @@ impl TokenStore for FakeStore {
     fn save<'a>(&'a self, _: &'a TokenKey, token: &'a StoredToken) -> BoxFuture<'a, Result<()>> {
         Box::pin(async {
             self.saves.fetch_add(1, Ordering::SeqCst);
+            if self.hang.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
             if self.fail_save.load(Ordering::SeqCst) {
                 return Err(Error::new(ErrorKind::Storage, "쓰지 못했습니다"));
             }
@@ -229,7 +240,21 @@ impl TokenStore for FakeStore {
 }
 
 fn token_key() -> TokenKey {
-    TokenKey::new("kis", "paper", "app-key").unwrap()
+    TokenKey::new("kis", "paper", &Secret::new("app-key")).unwrap()
+}
+
+fn stored(name: &str, expires_at: Timestamp) -> StoredToken {
+    StoredToken::new(name, expires_at).unwrap()
+}
+
+fn keys(app_secret: &str) -> Keys {
+    crate::Credentials::paper("app-key", app_secret)
+        .unwrap()
+        .into_keys()
+}
+
+fn shared(key: &SharedKey, sources: Sources) -> Tokens {
+    Tokens::shared(key, &keys("app-secret"), sources).unwrap()
 }
 
 fn sources(clock: &Arc<TestClock>, store: &Arc<FakeStore>, issuer: &Arc<FakeIssuer>) -> Sources {
@@ -237,6 +262,7 @@ fn sources(clock: &Arc<TestClock>, store: &Arc<FakeStore>, issuer: &Arc<FakeIssu
         key: token_key(),
         store: Arc::clone(store) as Arc<dyn TokenStore>,
         issuer: Arc::clone(issuer) as Arc<dyn Issuer>,
+        limiter: Arc::new(RateLimiter::unlimited()),
         clock: Arc::clone(clock) as Arc<dyn Clock>,
         refresh_margin: MARGIN,
     }
@@ -250,12 +276,19 @@ fn isolated(clock: &Arc<TestClock>, store: &Arc<FakeStore>, issuer: &Arc<FakeIss
 fn shared_key() -> SharedKey {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let unique = NEXT.fetch_add(1, Ordering::SeqCst);
-    let key = TokenKey::new("kis", "paper", &format!("tokens-{unique}")).unwrap();
+    let key = TokenKey::new("kis", "paper", &Secret::new(format!("tokens-{unique}"))).unwrap();
     SharedKey::new(&key, "https://example.invalid")
 }
 
 async fn expose(tokens: &Tokens) -> String {
-    tokens.token().await.unwrap().expose().to_owned()
+    let header = tokens.authorization().await.unwrap();
+    assert!(header.is_sensitive());
+    header
+        .to_str()
+        .unwrap()
+        .strip_prefix("Bearer ")
+        .unwrap()
+        .to_owned()
 }
 
 /// 다른 작업들이 더 나아갈 수 없을 때까지 돌린다. 시계는 흐르지 않는다.
@@ -292,7 +325,7 @@ async fn kis_auth_20_memory_comes_before_the_store_and_the_store_before_issuing(
 #[tokio::test(start_paused = true)]
 async fn kis_auth_21_a_token_is_usable_until_the_instant_it_expires() {
     let clock = TestClock::new();
-    let store = FakeStore::holding(StoredToken::new("stored", clock.after(MINUTE)));
+    let store = FakeStore::holding(stored("stored", clock.after(MINUTE)));
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
     // 갱신 여유를 0으로 두어 갱신이 끼어들지 않게 한다.
     let tokens = Tokens::isolated(Sources {
@@ -311,7 +344,7 @@ async fn kis_auth_21_a_token_is_usable_until_the_instant_it_expires() {
 #[tokio::test(start_paused = true)]
 async fn kis_auth_21_refresh_starts_when_less_than_the_margin_remains() {
     let clock = TestClock::new();
-    let store = FakeStore::holding(StoredToken::new(
+    let store = FakeStore::holding(stored(
         "stored",
         clock.after(MARGIN + Duration::from_secs(2)),
     ));
@@ -344,7 +377,7 @@ async fn kis_auth_22_ensuring_a_token_reports_bad_credentials() {
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret())]);
     let tokens = isolated(&clock, &store, &issuer);
 
-    let error = tokens.token().await.unwrap_err();
+    let error = tokens.authorization().await.unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Auth);
     assert_eq!(error.broker().unwrap().code(), "EGW00105");
@@ -387,7 +420,7 @@ async fn kis_auth_23_a_token_that_cannot_be_saved_is_still_used() {
 #[tokio::test(start_paused = true)]
 async fn kis_auth_24_an_unreadable_store_counts_as_empty() {
     let clock = TestClock::new();
-    let store = FakeStore::holding(StoredToken::new("stored", clock.after(DAY)));
+    let store = FakeStore::holding(stored("stored", clock.after(DAY)));
     *store.fail_load.lock().unwrap() = Some(ErrorKind::Storage);
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
     let tokens = isolated(&clock, &store, &issuer);
@@ -410,7 +443,7 @@ async fn kis_auth_24_a_permission_error_from_the_store_is_not_skipped() {
     let issuer = FakeIssuer::new(&clock, []);
     let tokens = isolated(&clock, &store, &issuer);
 
-    let error = tokens.token().await.unwrap_err();
+    let error = tokens.authorization().await.unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Configuration);
     assert_eq!(issuer.calls(), 0);
@@ -425,9 +458,9 @@ async fn kis_auth_15_a_failed_issue_blocks_the_next_one_for_61_seconds() {
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret()), token("issued", DAY)]);
     let tokens = isolated(&clock, &store, &issuer);
 
-    tokens.token().await.unwrap_err();
+    tokens.authorization().await.unwrap_err();
     tokio::time::advance(ISSUE_INTERVAL - Duration::from_millis(1)).await;
-    tokens.token().await.unwrap_err();
+    tokens.authorization().await.unwrap_err();
     assert_eq!(issuer.calls(), 1);
 
     tokio::time::advance(Duration::from_millis(1)).await;
@@ -468,11 +501,11 @@ async fn kis_auth_15_clients_built_separately_share_the_issue_interval() {
     let store = Arc::new(FakeStore::default());
     let first_issuer = FakeIssuer::new(&clock, [fail(bad_secret())]);
     let second_issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
-    let first = Tokens::shared(key.clone(), sources(&clock, &store, &first_issuer));
-    let second = Tokens::shared(key, sources(&clock, &store, &second_issuer));
+    let first = shared(&key, sources(&clock, &store, &first_issuer));
+    let second = shared(&key, sources(&clock, &store, &second_issuer));
 
-    first.token().await.unwrap_err();
-    let error = second.token().await.unwrap_err();
+    first.authorization().await.unwrap_err();
+    let error = second.authorization().await.unwrap_err();
     assert_eq!(error.broker().unwrap().code(), "EGW00105");
     assert_eq!(second_issuer.calls(), 0);
 
@@ -487,7 +520,7 @@ async fn kis_auth_15_clients_built_separately_share_the_issue_interval() {
 async fn kis_auth_26_an_issue_limit_error_says_once_a_minute_and_does_not_wait() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
-    let rejected = crate::auth::classify_issue_error(
+    let rejected = crate::issue::rejection(
         403,
         r#"{"error_description":"접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)","error_code":"EGW00133"}"#
             .as_bytes(),
@@ -496,7 +529,7 @@ async fn kis_auth_26_an_issue_limit_error_says_once_a_minute_and_does_not_wait()
     let tokens = isolated(&clock, &store, &issuer);
     let started = Instant::now();
 
-    let error = tokens.token().await.unwrap_err();
+    let error = tokens.authorization().await.unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::RateLimited);
     assert!(error.to_string().contains("1분에 한 번"), "{error}");
@@ -509,7 +542,7 @@ async fn kis_auth_26_an_issue_limit_error_says_once_a_minute_and_does_not_wait()
 #[tokio::test(start_paused = true)]
 async fn kis_auth_30_requests_use_the_old_token_while_a_refresh_is_running() {
     let clock = TestClock::new();
-    let store = FakeStore::holding(StoredToken::new("old", clock.after(MARGIN / 2)));
+    let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
     let issuer = FakeIssuer::new(&clock, [token("new", DAY).after(Duration::from_secs(5))]);
     let tokens = isolated(&clock, &store, &issuer);
     let started = Instant::now();
@@ -530,7 +563,7 @@ async fn kis_auth_30_requests_use_the_old_token_while_a_refresh_is_running() {
 #[tokio::test(start_paused = true)]
 async fn kis_auth_31_requests_wait_when_there_is_no_usable_token() {
     let clock = TestClock::new();
-    let store = FakeStore::holding(StoredToken::new("expired", clock.after(MINUTE)));
+    let store = FakeStore::holding(stored("expired", clock.after(MINUTE)));
     tokio::time::advance(MINUTE).await;
     let issuer = FakeIssuer::new(&clock, [token("new", DAY).after(Duration::from_secs(3))]);
     let tokens = isolated(&clock, &store, &issuer);
@@ -548,8 +581,8 @@ async fn kis_auth_32_concurrent_requests_share_one_issue_and_its_token() {
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY).after(Duration::from_secs(2))]);
     let other_issuer = FakeIssuer::new(&clock, []);
-    let one = Tokens::shared(key.clone(), sources(&clock, &store, &issuer));
-    let two = Tokens::shared(key, sources(&clock, &store, &other_issuer));
+    let one = shared(&key, sources(&clock, &store, &issuer));
+    let two = shared(&key, sources(&clock, &store, &other_issuer));
 
     let first = tokio::spawn({
         let one = one.clone();
@@ -579,7 +612,7 @@ async fn kis_auth_32_concurrent_requests_share_one_failure() {
     let tasks: Vec<_> = (0..4)
         .map(|_| {
             let tokens = tokens.clone();
-            tokio::spawn(async move { tokens.token().await.unwrap_err() })
+            tokio::spawn(async move { tokens.authorization().await.unwrap_err() })
         })
         .collect();
 
@@ -594,7 +627,7 @@ async fn kis_auth_32_concurrent_requests_share_one_failure() {
 #[tokio::test(start_paused = true)]
 async fn kis_auth_32_requests_arriving_together_start_only_one_refresh() {
     let clock = TestClock::new();
-    let store = FakeStore::holding(StoredToken::new("old", clock.after(MARGIN / 2)));
+    let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
     let issuer = FakeIssuer::new(&clock, [token("new", DAY).after(Duration::from_secs(2))]);
     let tokens = isolated(&clock, &store, &issuer);
     assert_eq!(expose(&tokens).await, "old");
@@ -613,14 +646,14 @@ async fn kis_auth_32_requests_arriving_together_start_only_one_refresh() {
 #[tokio::test(start_paused = true)]
 async fn kis_auth_33_a_fresher_token_in_the_store_is_used_instead_of_issuing() {
     let clock = TestClock::new();
-    let store = FakeStore::holding(StoredToken::new("old", clock.after(MARGIN / 2)));
+    let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
     let issuer = FakeIssuer::new(&clock, []);
     let tokens = isolated(&clock, &store, &issuer);
     assert_eq!(expose(&tokens).await, "old");
     settle().await;
 
     // 같은 키를 쓰는 다른 프로세스가 새 토큰을 저장했다.
-    store.put(StoredToken::new("theirs", clock.after(DAY)));
+    store.put(stored("theirs", clock.after(DAY)));
     tokio::time::advance(ISSUE_INTERVAL).await;
     assert_eq!(expose(&tokens).await, "old");
     settle().await;
@@ -633,11 +666,11 @@ async fn kis_auth_33_a_fresher_token_in_the_store_is_used_instead_of_issuing() {
 async fn kis_auth_33_a_stored_token_that_is_no_better_does_not_stop_the_issue() {
     let clock = TestClock::new();
     for stored_valid_for in [MARGIN / 2, MARGIN - Duration::from_secs(1)] {
-        let store = FakeStore::holding(StoredToken::new("old", clock.after(MARGIN / 2)));
+        let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
         let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
         let tokens = isolated(&clock, &store, &issuer);
         assert_eq!(expose(&tokens).await, "old");
-        store.put(StoredToken::new("theirs", clock.after(stored_valid_for)));
+        store.put(stored("theirs", clock.after(stored_valid_for)));
         assert_eq!(expose(&tokens).await, "old");
         settle().await;
 
@@ -674,7 +707,7 @@ async fn kis_auth_34_a_refresh_outlives_the_request_that_started_it() {
 #[tokio::test(start_paused = true)]
 async fn kis_auth_35_the_same_token_received_again_changes_nothing() {
     let clock = TestClock::new();
-    let store = FakeStore::holding(StoredToken::new("current", clock.after(MARGIN / 2)));
+    let store = FakeStore::holding(stored("current", clock.after(MARGIN / 2)));
     // 한국투자증권은 발급 6시간 안에는 같은 토큰과 같은 만료 시각을 돌려준다.
     let issuer = FakeIssuer::new(&clock, [token("copy", MARGIN / 2)]);
     let tokens = isolated(&clock, &store, &issuer);
@@ -692,7 +725,7 @@ async fn kis_auth_35_the_same_token_received_again_changes_nothing() {
 #[tokio::test(start_paused = true)]
 async fn kis_auth_36_a_failed_refresh_leaves_the_old_token_in_use() {
     let clock = TestClock::new();
-    let store = FakeStore::holding(StoredToken::new("old", clock.after(MARGIN / 2)));
+    let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
     let issuer = FakeIssuer::new(
         &clock,
         [
@@ -728,11 +761,11 @@ async fn kis_auth_37_without_a_token_the_last_issue_error_comes_back_at_once() {
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret())]);
     let tokens = isolated(&clock, &store, &issuer);
-    tokens.token().await.unwrap_err();
+    tokens.authorization().await.unwrap_err();
     let started = Instant::now();
 
     for _ in 0..3 {
-        let error = tokens.token().await.unwrap_err();
+        let error = tokens.authorization().await.unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Auth);
         assert_eq!(error.broker().unwrap().code(), "EGW00105");
     }
@@ -747,9 +780,9 @@ async fn kis_auth_37_a_token_saved_by_another_process_is_found_during_the_interv
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret())]);
     let tokens = isolated(&clock, &store, &issuer);
-    tokens.token().await.unwrap_err();
+    tokens.authorization().await.unwrap_err();
 
-    store.put(StoredToken::new("theirs", clock.after(DAY)));
+    store.put(stored("theirs", clock.after(DAY)));
 
     assert_eq!(expose(&tokens).await, "theirs");
     assert_eq!(issuer.calls(), 1);
@@ -759,7 +792,7 @@ async fn kis_auth_37_a_token_saved_by_another_process_is_found_during_the_interv
 async fn kis_auth_38_an_issue_limit_rejection_rereads_the_store_once() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
-    let theirs = StoredToken::new("theirs", clock.after(DAY));
+    let theirs = stored("theirs", clock.after(DAY));
     let issuer = FakeIssuer::new(
         &clock,
         [fail(issue_limited()).before_reply({
@@ -782,7 +815,7 @@ async fn kis_auth_38_other_rejections_do_not_reread_the_store() {
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret())]);
     let tokens = isolated(&clock, &store, &issuer);
 
-    tokens.token().await.unwrap_err();
+    tokens.authorization().await.unwrap_err();
 
     assert_eq!(store.loads(), 1);
 }
@@ -801,10 +834,10 @@ async fn kis_auth_39_dropping_every_client_stops_the_refresh_in_progress() {
     );
     let metrics = tokio::runtime::Handle::current().metrics();
     let idle_tasks = metrics.num_alive_tasks();
-    let tokens = Tokens::shared(key.clone(), sources(&clock, &store, &issuer));
+    let tokens = shared(&key, sources(&clock, &store, &issuer));
     let clone = tokens.clone();
 
-    let request = tokio::spawn(async move { clone.token().await.map(|_| ()) });
+    let request = tokio::spawn(async move { clone.authorization().await.map(|_| ()) });
     settle().await;
     assert_eq!(issuer.calls(), 1);
     request.abort();
@@ -822,8 +855,126 @@ async fn kis_auth_39_dropping_every_client_stops_the_refresh_in_progress() {
     assert_eq!(metrics.num_alive_tasks(), idle_tasks);
     assert_eq!(store.held(), None);
     // 상태가 해제됐으므로 같은 이름의 새 클라이언트는 61초를 기다리지 않는다.
-    let again = Tokens::shared(key, sources(&clock, &store, &issuer));
+    let again = shared(&key, sources(&clock, &store, &issuer));
     assert_eq!(expose(&again).await, "fresh");
+}
+
+// ---- 저장소와 제한기 ----
+
+/// 처음 몇 번은 차례를 주지 않고, 받은 요청의 구분을 남기는 제한기.
+struct ScriptedLimiter {
+    refusals: AtomicUsize,
+    classes: Mutex<Vec<RequestClass>>,
+}
+
+impl Limiter for ScriptedLimiter {
+    fn acquire(&self, class: RequestClass) -> BoxFuture<'_, Result<()>> {
+        self.classes.lock().unwrap().push(class);
+        let refuse = self
+            .refusals
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        Box::pin(async move {
+            if refuse {
+                Err(Error::new(ErrorKind::RateLimited, "차례가 없습니다"))
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_16_an_issue_counts_as_sent_only_after_the_limiter_lets_it_go() {
+    let clock = TestClock::new();
+    let store = Arc::new(FakeStore::default());
+    let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
+    let limiter = Arc::new(ScriptedLimiter {
+        refusals: AtomicUsize::new(1),
+        classes: Mutex::new(Vec::new()),
+    });
+    let tokens = Tokens::isolated(Sources {
+        limiter: Arc::clone(&limiter) as Arc<dyn Limiter>,
+        ..sources(&clock, &store, &issuer)
+    });
+
+    let refused = tokens.authorization().await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::RateLimited);
+    assert_eq!(issuer.calls(), 0);
+
+    // 보내지 않은 요청은 발급 간격을 막지 않는다.
+    assert_eq!(expose(&tokens).await, "issued");
+    assert_eq!(issuer.calls(), 1);
+    assert_eq!(
+        *limiter.classes.lock().unwrap(),
+        [RequestClass::Issue, RequestClass::Issue]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_53_a_store_that_does_not_answer_is_given_up_on() {
+    let clock = TestClock::new();
+    let store = Arc::new(FakeStore::default());
+    store.hang.store(true, Ordering::SeqCst);
+    let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+    let started = Instant::now();
+
+    assert_eq!(expose(&tokens).await, "issued");
+
+    // 읽기와 쓰기에서 시간 제한만큼 기다렸다.
+    assert_eq!(started.elapsed(), STORE_TIMEOUT * 2);
+    assert_eq!((store.loads(), store.saves()), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_57_an_issued_token_is_saved_before_anyone_hears_of_it() {
+    let clock = TestClock::new();
+    let store = Arc::new(FakeStore::default());
+    let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+
+    assert_eq!(expose(&tokens).await, "issued");
+
+    // 기다린 쪽이 토큰을 받은 때에는 저장이 이미 끝나 있다.
+    assert_eq!(store.held().as_deref(), Some("issued"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_55_a_stored_token_that_expires_too_far_ahead_is_not_used() {
+    let clock = TestClock::new();
+    let store = FakeStore::holding(stored("forged", clock.after(DAY * 30)));
+    let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+
+    assert_eq!(expose(&tokens).await, "issued");
+    assert_eq!(store.held().as_deref(), Some("issued"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_56_a_refresh_task_that_dies_does_not_block_later_requests() {
+    let clock = TestClock::new();
+    let store = Arc::new(FakeStore::default());
+    let issuer = FakeIssuer::new(
+        &clock,
+        [
+            Step {
+                delay: Duration::ZERO,
+                plan: Plan::Panic,
+                before_reply: None,
+            },
+            token("issued", DAY),
+        ],
+    );
+    let tokens = isolated(&clock, &store, &issuer);
+
+    let error = tokens.authorization().await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Other);
+    assert!(!tokens.state.lock().refreshing());
+
+    // 패닉한 요청도 나갔을 수 있으므로 발급 간격은 지킨다.
+    tokio::time::advance(ISSUE_INTERVAL).await;
+    assert_eq!(expose(&tokens).await, "issued");
 }
 
 // ---- 그 밖 ----
@@ -862,7 +1013,7 @@ fn tokens_and_its_future_are_send_and_sync() {
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, []);
     let tokens = isolated(&clock, &store, &issuer);
-    assert_send(&tokens.token());
+    assert_send(&tokens.authorization());
 }
 
 #[test]

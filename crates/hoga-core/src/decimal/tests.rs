@@ -43,9 +43,17 @@ fn core_type_21_price_and_quantity_reject_negative_and_too_large_values() {
         assert_eq!(quantity.kind(), ErrorKind::InvalidRequest, "{text}");
     }
     assert!(Price::new(decimal("-1")).is_err());
-    // 부호 비트가 켜진 0은 0이다.
-    let negative_zero = Decimal::from_parts(0, 0, 0, true, 0);
-    assert_eq!(Price::new(negative_zero).unwrap(), Price::ZERO);
+    // 음의 0은 만드는 방법과 무관하게 0이다.
+    for zero in [
+        Decimal::from_parts(0, 0, 0, true, 0),
+        -Decimal::ZERO,
+        decimal("-0.1").trunc(),
+        decimal("-0.00"),
+    ] {
+        assert_eq!(Price::new(zero).unwrap(), Price::ZERO, "{zero}");
+        assert_eq!(Quantity::new(zero).unwrap(), Quantity::ZERO, "{zero}");
+        assert!(!Price::new(zero).unwrap().as_decimal().is_sign_negative());
+    }
     assert!(Quantity::try_from(decimal("-1")).is_err());
 }
 
@@ -151,7 +159,8 @@ fn core_type_29_decimal_round_trips_through_the_conversions() {
     let value = decimal("12.5");
 
     assert_eq!(Price::new(value).unwrap().as_decimal(), value);
-    assert_eq!(Amount::try_from(value).unwrap().as_decimal(), value);
+    assert_eq!(Amount::from(value).as_decimal(), value);
+    assert_eq!(Amount::new(value).as_decimal(), value);
 }
 
 #[test]
@@ -192,11 +201,11 @@ fn core_type_31_price_minus_price_is_a_signed_change() {
 
 #[test]
 fn core_type_33_amount_arithmetic_reports_overflow_instead_of_panicking() {
-    let largest = Amount::new(Decimal::MAX).unwrap();
+    let largest = Amount::new(Decimal::MAX);
     let one = Amount::from(1_i32);
 
     assert_eq!(largest.checked_add(one), None);
-    assert_eq!(Amount::new(Decimal::MIN).unwrap().checked_sub(one), None);
+    assert_eq!(Amount::new(Decimal::MIN).checked_sub(one), None);
     assert_eq!(
         Amount::from(5_i32).checked_sub(Amount::from(8_i32)),
         Some(Amount::from(-3_i32))
@@ -204,13 +213,46 @@ fn core_type_33_amount_arithmetic_reports_overflow_instead_of_panicking() {
 }
 
 #[test]
+fn core_type_22_signed_types_accept_every_decimal_and_drop_the_sign_of_zero() {
+    for value in [Decimal::MAX, Decimal::MIN, decimal("-0.5")] {
+        assert_eq!(Amount::new(value).as_decimal(), value);
+        assert_eq!(PriceChange::from(value).as_decimal(), value);
+        assert_eq!(Percent::new(value).as_decimal(), value);
+    }
+    let negative_zero = -decimal("0.00");
+    assert_eq!(PriceChange::new(negative_zero).to_string(), "0.00");
+    assert_eq!(Percent::from(negative_zero).to_string(), "0.00");
+    assert_eq!("-0".parse::<PriceChange>().unwrap().to_string(), "0");
+}
+
+#[test]
+fn core_type_34_quantities_and_prices_have_checked_arithmetic() {
+    let ten = Quantity::from(10_u32);
+    let three = Quantity::from(3_u32);
+
+    assert_eq!(ten.checked_sub(three), Some(Quantity::from(7_u32)));
+    assert_eq!(three.checked_sub(ten), None);
+    assert_eq!(ten.checked_add(three), Some(Quantity::from(13_u32)));
+    let largest = Quantity::new(LIMIT).unwrap();
+    assert_eq!(largest.checked_add(Quantity::from(1_u32)), None);
+    assert_eq!(
+        Price::from(5_u32).checked_sub(Price::from(5_u32)),
+        Some(Price::ZERO)
+    );
+}
+
+#[test]
 fn the_types_are_small_copy_values() {
-    fn assert_copy<T: Copy + Send + Sync + Default>() {}
+    fn assert_copy<T: Copy + Send + Sync>() {}
+    fn assert_default<T: Default>() {}
 
     assert_copy::<Price>();
     assert_copy::<Quantity>();
     assert_copy::<Amount>();
     assert_copy::<PriceChange>();
     assert_copy::<Percent>();
-    assert_eq!(Price::default(), Price::ZERO);
+    // 0은 주문 가격으로 뜻이 있는 값이라(시장가), 가격과 수량에는 기본값이 없다.
+    assert_default::<Amount>();
+    assert_default::<PriceChange>();
+    assert_default::<Percent>();
 }

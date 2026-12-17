@@ -2,13 +2,13 @@
 //!
 //! 요청은 루프백의 가짜 서버로 보낸다.
 
-use hoga_core::{MemoryTokenStore, RateLimit, RateLimiter, TokenStore, WhenLimited};
+use hoga_core::{MemoryTokenStore, RateLimiter, RetryPolicy, TokenStore};
 use jiff::Timestamp;
 use serde::Deserialize;
 
 use super::*;
 use crate::http::test_server::{FakeServer, Reply};
-use crate::http::{BaseUrl, Query, Request, RetryPolicy, Transport};
+use crate::http::{BaseUrl, Query, Request, Transport};
 use crate::test_log::capture_log;
 use crate::tokens::{Sources, Tokens};
 
@@ -37,13 +37,18 @@ fn config(server: &FakeServer) -> HttpConfig {
     config
 }
 
-fn issuer_with(config: &HttpConfig, limiter: RateLimiter) -> HttpIssuer {
-    let credentials = Credentials::new(APP_KEY, APP_SECRET).unwrap();
-    HttpIssuer::new(config, credentials, Arc::new(limiter), Arc::new(FixedClock)).unwrap()
+fn keys() -> Keys {
+    crate::Credentials::paper(APP_KEY, APP_SECRET)
+        .unwrap()
+        .into_keys()
+}
+
+fn issuer_with(config: &HttpConfig) -> HttpIssuer {
+    HttpIssuer::new(config, keys(), Arc::new(FixedClock)).unwrap()
 }
 
 fn issuer(server: &FakeServer) -> HttpIssuer {
-    issuer_with(&config(server), RateLimiter::unlimited())
+    issuer_with(&config(server))
 }
 
 fn assert_no_secrets(text: &str) {
@@ -129,13 +134,11 @@ async fn kis_auth_14_a_timeout_is_not_followed_by_a_second_request() {
     // 조회의 재시도 설정은 발급 요청에 적용되지 않는다.
     config.retry = RetryPolicy::default();
 
-    let error = issuer_with(&config, RateLimiter::unlimited())
-        .issue()
-        .await
-        .unwrap_err();
+    let error = issuer_with(&config).issue().await.unwrap_err();
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     assert_eq!(error.kind(), ErrorKind::Transport);
+    assert!(error.is_timeout());
     assert!(error.to_string().contains("시간 제한"), "{error}");
     assert_eq!(server.requests().len(), 1);
 }
@@ -171,6 +174,63 @@ async fn issue_rejections_keep_the_broker_code_and_message() {
     assert_eq!(broker.http_status(), Some(403));
 }
 
+#[test]
+fn issue_errors_are_classified_by_the_common_table() {
+    let cases = [
+        ("EGW00103", "유효하지 않은 AppKey입니다.", ErrorKind::Auth),
+        ("EGW00104", "AppSecret은 필수입니다.", ErrorKind::Auth),
+        (
+            "EGW00105",
+            "유효하지 않은 AppSecret입니다.",
+            ErrorKind::Auth,
+        ),
+        (
+            "EGW00101",
+            "유효하지 않은 요청입니다.",
+            ErrorKind::InvalidRequest,
+        ),
+        (
+            "EGW00133",
+            "접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)",
+            ErrorKind::RateLimited,
+        ),
+        ("EGW99999", "처음 보는 오류", ErrorKind::Other),
+    ];
+
+    for (code, description, kind) in cases {
+        let body = format!(r#"{{"error_description":"{description}","error_code":"{code}"}}"#);
+
+        let error = rejection(403, body.as_bytes());
+
+        assert_eq!(error.kind(), kind, "{code}");
+        let broker = error.broker().unwrap();
+        assert_eq!(broker.code(), code);
+        assert_eq!(broker.message(), description);
+        assert_eq!(broker.http_status(), Some(403));
+    }
+    let limited = rejection(403, br#"{"error_code":"EGW00133","error_description":"x"}"#);
+    assert!(limited.to_string().contains("1분에 한 번"), "{limited}");
+}
+
+#[test]
+fn issue_errors_that_cannot_be_judged_are_classified_by_status() {
+    for (body, kind) in [
+        (&b""[..], ErrorKind::Transport),
+        (b"<html>Bad Gateway</html>", ErrorKind::Transport),
+        (b"{}", ErrorKind::Transport),
+        (br#"{"error_description":"no code"}"#, ErrorKind::Transport),
+        (
+            br#"{"rt_cd":"1","msg_cd":"EGW00201"}"#,
+            ErrorKind::RateLimited,
+        ),
+    ] {
+        let error = rejection(502, body);
+
+        assert_eq!(error.kind(), kind);
+        assert_eq!(error.http_status(), Some(502));
+    }
+}
+
 #[tokio::test]
 async fn an_issue_response_that_is_too_large_is_a_decode_error() {
     let server = FakeServer::start().await;
@@ -181,21 +241,6 @@ async fn an_issue_response_that_is_too_large_is_a_decode_error() {
 
     assert_eq!(error.kind(), ErrorKind::Decode);
     assert!(error.to_string().contains("너무 큽니다"), "{error}");
-}
-
-#[tokio::test]
-async fn kis_auth_16_the_issue_request_goes_through_the_limiter() {
-    let server = FakeServer::start().await;
-    server.script([Reply::json(200, ISSUED)]);
-    let limiter = RateLimiter::isolated(RateLimit::every(Duration::from_secs(60)).unwrap())
-        .when_limited(WhenLimited::Reject);
-    let issuer = issuer_with(&config(&server), limiter);
-
-    issuer.issue().await.unwrap();
-    let error = issuer.issue().await.unwrap_err();
-
-    assert_eq!(error.kind(), ErrorKind::RateLimited);
-    assert_eq!(server.requests().len(), 1, "거부된 요청은 나가지 않았다");
 }
 
 #[tokio::test]
@@ -245,29 +290,19 @@ async fn kis_auth_25_a_request_carries_the_token_that_was_issued_for_it() {
     let server = FakeServer::start().await;
     server.script([Reply::json(200, ISSUED), Reply::ok(), Reply::ok()]);
     let config = config(&server);
-    let credentials = Credentials::new(APP_KEY, APP_SECRET).unwrap();
     let limiter = Arc::new(RateLimiter::unlimited());
     let clock: Arc<dyn Clock> = Arc::new(FixedClock);
     let store = Arc::new(MemoryTokenStore::new());
-    let key = credentials
-        .token_key(crate::environment::Environment::Paper)
-        .unwrap();
+    let key = keys().token_key().unwrap();
     let tokens = Tokens::isolated(Sources {
         key: key.clone(),
         store: Arc::clone(&store) as Arc<dyn TokenStore>,
-        issuer: Arc::new(
-            HttpIssuer::new(
-                &config,
-                credentials.clone(),
-                limiter.clone(),
-                Arc::clone(&clock),
-            )
-            .unwrap(),
-        ),
+        issuer: Arc::new(HttpIssuer::new(&config, keys(), Arc::clone(&clock)).unwrap()),
+        limiter: limiter.clone(),
         clock,
         refresh_margin: crate::tokens::DEFAULT_REFRESH_MARGIN,
     });
-    let transport = Transport::new(&config, credentials, Arc::new(tokens), limiter).unwrap();
+    let transport = Transport::new(&config, keys(), Arc::new(tokens), limiter).unwrap();
     let quote = || Request::<Query>::get("/uapi/quote", "FHKST01010100");
 
     let first = transport.query::<Out>(quote()).await.unwrap();

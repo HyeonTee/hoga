@@ -1,4 +1,4 @@
-//! 토큰과 토큰 저장소 (KIS-AUTH-40 ~ KIS-AUTH-47, ADR-0008).
+//! 토큰과 토큰 저장소 (`docs/spec/core-token-store.md`, ADR-0008).
 
 mod file;
 mod memory;
@@ -6,6 +6,7 @@ mod memory;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 pub use file::FileTokenStore;
 use jiff::Timestamp;
@@ -18,8 +19,11 @@ use crate::secret::Secret;
 /// [`TokenStore`]가 돌려주는 future.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// 파일 이름에 쓰는 지문의 길이 (KIS-AUTH-42).
+/// 파일 이름에 쓰는 지문의 길이 (CORE-TOKEN-3).
 const SHORT_FINGERPRINT_LEN: usize = 16;
+
+/// 토큰의 최대 길이. 실측한 토큰은 350자 안팎이다.
+const MAX_TOKEN_LEN: usize = 8 * 1024;
 
 /// 토큰 한 벌을 가리키는 이름.
 ///
@@ -30,11 +34,20 @@ const SHORT_FINGERPRINT_LEN: usize = 16;
 /// 예: `kis-paper-ba7816bf8f01cfea`.
 ///
 /// ```
-/// use hoga_core::TokenKey;
+/// use hoga_core::{Secret, TokenKey};
 ///
-/// let key = TokenKey::new("kis", "paper", "abc")?;
+/// let key = TokenKey::new("kis", "paper", &Secret::new("abc"))?;
 /// assert_eq!(key.to_string(), "kis-paper-ba7816bf8f01cfea");
 /// # Ok::<(), hoga_core::Error>(())
+/// ```
+///
+/// 앱 키는 [`Secret`]으로만 받는다. 표기 자리에 앱 키를 넣는 실수는 컴파일되지 않는다.
+///
+/// ```compile_fail
+/// use hoga_core::{Secret, TokenKey};
+///
+/// let app_key = Secret::new("abc");
+/// let key = TokenKey::new("kis", &app_key, "paper");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TokenKey {
@@ -53,13 +66,15 @@ impl TokenKey {
     /// 증권사나 환경의 표기가 비어 있거나 영문 소문자와 숫자가 아닌 문자를 포함하면
     /// [`ErrorKind::Configuration`]. 이 표기는 파일 이름에 쓰이므로 경로를 벗어날 수
     /// 있는 문자를 받지 않는다.
-    pub fn new(broker: &str, environment: &str, app_key: &str) -> Result<Self> {
+    pub fn new(broker: &str, environment: &str, app_key: &Secret) -> Result<Self> {
         check_label("증권사", broker)?;
         check_label("환경", environment)?;
-        let fingerprint = Sha256::digest(app_key.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let digest = Sha256::digest(app_key.expose().as_bytes());
+        let mut fingerprint = String::with_capacity(digest.len() * 2);
+        for byte in digest {
+            fingerprint.push(hex_digit(byte >> 4));
+            fingerprint.push(hex_digit(byte & 0x0f));
+        }
         Ok(Self {
             broker: broker.to_owned(),
             environment: environment.to_owned(),
@@ -84,6 +99,11 @@ impl TokenKey {
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
     }
+}
+
+/// 4비트 값 하나를 소문자 16진수 숫자로 바꾼다. 할당하지 않는다.
+fn hex_digit(nibble: u8) -> char {
+    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
 }
 
 fn check_label(what: &str, label: &str) -> Result<()> {
@@ -113,8 +133,22 @@ impl fmt::Display for TokenKey {
 
 /// 접근 토큰과 그 만료 시각.
 ///
+/// 만들 때 토큰의 모양을 검증한다. 그 뒤로는 토큰이 비어 있지 않고, 8KiB를 넘지 않으며,
+/// 공백과 제어 문자가 없는 ASCII임을 타입이 보증한다. 그래서 HTTP 헤더에 그대로 쓸 수
+/// 있다.
+///
 /// `Debug`는 토큰을 출력하지 않는다. 토큰은 [`expose_token`](Self::expose_token)으로만
 /// 꺼낼 수 있다.
+///
+/// ```
+/// use hoga_core::StoredToken;
+/// use jiff::Timestamp;
+///
+/// let expires_at = Timestamp::from_second(1_797_572_111)?;
+/// assert!(StoredToken::new("eyJ0eXAi.body.sig", expires_at).is_ok());
+/// assert!(StoredToken::new("bad\ntoken", expires_at).is_err());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone)]
 pub struct StoredToken {
     token: Secret,
@@ -123,14 +157,32 @@ pub struct StoredToken {
 
 impl StoredToken {
     /// 저장소에서 읽은 값으로 토큰을 만든다.
-    pub fn new(token: impl Into<String>, expires_at: Timestamp) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// 토큰이 비어 있거나, 8KiB를 넘거나, 공백·제어 문자·ASCII가 아닌 문자를 포함하면
+    /// [`ErrorKind::Decode`]. 오류에는 토큰이 들어가지 않는다.
+    pub fn new(token: impl Into<String>, expires_at: Timestamp) -> Result<Self> {
         Self::from_secret(Secret::new(token), expires_at)
     }
 
     /// 이미 비밀값 타입으로 감싼 토큰으로 만든다. 토큰을 복사하지 않는다.
-    #[must_use]
-    pub fn from_secret(token: Secret, expires_at: Timestamp) -> Self {
-        Self { token, expires_at }
+    ///
+    /// # Errors
+    ///
+    /// [`new`](Self::new)와 같다.
+    pub fn from_secret(token: Secret, expires_at: Timestamp) -> Result<Self> {
+        let text = token.expose();
+        let valid = !text.is_empty()
+            && text.len() <= MAX_TOKEN_LEN
+            && text.bytes().all(|byte| byte.is_ascii_graphic());
+        if !valid {
+            return Err(Error::new(
+                ErrorKind::Decode,
+                "토큰이 비어 있거나, 너무 길거나, 쓸 수 없는 문자를 포함합니다",
+            ));
+        }
+        Ok(Self { token, expires_at })
     }
 
     /// 토큰을 꺼낸다. 저장소에 쓰는 용도로만 쓰고, 로그나 오류 메시지에 넣지 않는다.
@@ -166,6 +218,46 @@ pub trait TokenStore: Send + Sync + 'static {
     fn remove<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<()>>;
 }
 
+/// 저장소를 프로그램의 다른 곳과 함께 쓸 수 있게 한다.
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use hoga_core::{MemoryTokenStore, TokenStore};
+///
+/// fn takes(store: impl TokenStore) {}
+///
+/// let store = Arc::new(MemoryTokenStore::new());
+/// takes(Arc::clone(&store));
+/// ```
+impl<T: TokenStore + ?Sized> TokenStore for Arc<T> {
+    fn load<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<Option<StoredToken>>> {
+        (**self).load(key)
+    }
+
+    fn save<'a>(&'a self, key: &'a TokenKey, token: &'a StoredToken) -> BoxFuture<'a, Result<()>> {
+        (**self).save(key, token)
+    }
+
+    fn remove<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<()>> {
+        (**self).remove(key)
+    }
+}
+
+impl<T: TokenStore + ?Sized> TokenStore for Box<T> {
+    fn load<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<Option<StoredToken>>> {
+        (**self).load(key)
+    }
+
+    fn save<'a>(&'a self, key: &'a TokenKey, token: &'a StoredToken) -> BoxFuture<'a, Result<()>> {
+        (**self).save(key, token)
+    }
+
+    fn remove<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<()>> {
+        (**self).remove(key)
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
@@ -174,7 +266,11 @@ pub(crate) mod test_support {
     pub(crate) const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature";
 
     pub(crate) fn key(environment: &str) -> TokenKey {
-        TokenKey::new("kis", environment, APP_KEY).unwrap()
+        TokenKey::new("kis", environment, &Secret::new(APP_KEY)).unwrap()
+    }
+
+    pub(crate) fn stored(value: &str, expires_at: Timestamp) -> StoredToken {
+        StoredToken::new(value, expires_at).unwrap()
     }
 
     pub(crate) fn at(unix_seconds: i64) -> Timestamp {
@@ -188,7 +284,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kis_auth_40_key_is_made_of_broker_environment_and_fingerprint() {
+    fn core_token_1_key_is_made_of_broker_environment_and_fingerprint() {
         let key = key("paper");
 
         assert_eq!(key.broker(), "kis");
@@ -198,8 +294,8 @@ mod tests {
     }
 
     #[test]
-    fn kis_auth_40_fingerprint_is_the_sha256_of_the_app_key() {
-        let key = TokenKey::new("kis", "paper", "abc").unwrap();
+    fn core_token_1_fingerprint_is_the_sha256_of_the_app_key() {
+        let key = TokenKey::new("kis", "paper", &Secret::new("abc")).unwrap();
 
         assert_eq!(
             key.fingerprint(),
@@ -208,21 +304,21 @@ mod tests {
     }
 
     #[test]
-    fn kis_auth_40_paper_and_live_have_different_keys() {
+    fn core_token_1_paper_and_live_have_different_keys() {
         assert_ne!(key("paper"), key("live"));
         assert_eq!(key("live").environment(), "live");
     }
 
     #[test]
-    fn kis_auth_40_different_app_keys_have_different_keys() {
+    fn core_token_1_different_app_keys_have_different_keys() {
         assert_ne!(
             key("paper"),
-            TokenKey::new("kis", "paper", "another-app-key").unwrap()
+            TokenKey::new("kis", "paper", &Secret::new("another-app-key")).unwrap()
         );
     }
 
     #[test]
-    fn kis_auth_40_key_does_not_reveal_the_app_key() {
+    fn core_token_1_key_does_not_reveal_the_app_key() {
         let key = key("paper");
 
         let shown = format!("{key} {key:?}");
@@ -231,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn kis_auth_42_display_uses_the_first_16_characters_of_the_fingerprint() {
+    fn core_token_3_display_uses_the_first_16_characters_of_the_fingerprint() {
         let key = key("paper");
 
         let expected = format!("kis-paper-{}", &key.fingerprint()[..16]);
@@ -240,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn kis_auth_42_labels_that_could_leave_the_directory_are_rejected() {
+    fn core_token_3_labels_that_could_leave_the_directory_are_rejected() {
         for (broker, environment) in [
             ("", "paper"),
             ("kis", ""),
@@ -250,7 +346,7 @@ mod tests {
             ("KIS", "paper"),
             ("kis", "pa per"),
         ] {
-            let error = TokenKey::new(broker, environment, APP_KEY).unwrap_err();
+            let error = TokenKey::new(broker, environment, &Secret::new(APP_KEY)).unwrap_err();
             assert_eq!(
                 error.kind(),
                 ErrorKind::Configuration,
@@ -260,14 +356,37 @@ mod tests {
     }
 
     #[test]
-    fn kis_auth_5_stored_token_debug_does_not_show_the_token() {
-        let token = StoredToken::new(TOKEN, at(1_797_572_111));
+    fn core_token_9_stored_token_debug_does_not_show_the_token() {
+        let token = stored(TOKEN, at(1_797_572_111));
 
         let shown = format!("{token:?} {token:#?}");
 
         assert!(!shown.contains(TOKEN));
         assert!(!shown.contains("eyJ0"));
         assert_eq!(token.expose_token(), TOKEN);
+    }
+
+    #[test]
+    fn core_token_10_tokens_that_cannot_be_a_header_value_are_rejected() {
+        let long = "a".repeat(MAX_TOKEN_LEN + 1);
+        for bad in [
+            "",
+            " ",
+            "bad token",
+            "bad\ntoken",
+            "tab\t",
+            "\u{7f}",
+            "토큰",
+            &long,
+        ] {
+            let error = StoredToken::new(bad, at(1)).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Decode, "{bad:?}");
+            if bad.is_ascii() && bad.len() > 3 && bad.len() < 100 {
+                assert!(!format!("{error} {error:?}").contains(bad), "{bad:?}");
+            }
+        }
+        assert!(StoredToken::new("a".repeat(MAX_TOKEN_LEN), at(1)).is_ok());
+        assert!(StoredToken::new(TOKEN, at(1)).is_ok());
     }
 
     #[test]

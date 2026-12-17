@@ -1,14 +1,11 @@
 //! HTTP 계층의 설정 (KIS-HTTP-1, 2, 20, 50 ~ 53).
 
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
-use std::num::NonZeroU32;
 use std::time::Duration;
 
-use hoga_core::{Error, ErrorKind, Result};
+use hoga_core::{Error, ErrorKind, Result, RetryPolicy};
 use reqwest::Url;
 
-use crate::environment::Environment;
+use crate::environment::Site;
 
 const PAPER_BASE_URL: &str = "https://openapivts.koreainvestment.com:29443";
 const LIVE_BASE_URL: &str = "https://openapi.koreainvestment.com:9443";
@@ -26,11 +23,16 @@ pub(crate) struct BaseUrl(Url);
 
 impl BaseUrl {
     /// 환경의 공식 접속 주소 (KIS-HTTP-1).
-    pub(crate) fn for_environment(environment: Environment) -> Result<Self> {
-        Self::parse(match environment {
-            Environment::Paper => PAPER_BASE_URL,
-            Environment::Live => LIVE_BASE_URL,
+    pub(crate) fn official(site: Site) -> Result<Self> {
+        Self::parse(match site {
+            Site::Paper => PAPER_BASE_URL,
+            Site::Live => LIVE_BASE_URL,
         })
+    }
+
+    /// 이 주소가 그 환경의 공식 서버인지. 포트까지 같아야 한다.
+    pub(crate) fn is_official(&self, site: Site) -> bool {
+        Self::official(site).is_ok_and(|official| official == *self)
     }
 
     /// 주소의 표기. 같은 서버는 항상 같은 표기가 된다.
@@ -86,94 +88,6 @@ fn invalid(reason: &str) -> Error {
     )
 }
 
-/// 조회 요청의 재시도 정책.
-///
-/// 주문, 정정, 취소에는 적용되지 않는다. 그 요청들은 어떤 경우에도 다시 보내지 않는다.
-///
-/// 통신 실패와 호출 제한 거부에서만 재시도한다. 재시도 사이의 간격은 `base_delay`에서
-/// 시작해 시도마다 두 배가 되고 `max_delay`를 넘지 않으며, 간격마다 0~50%의 무작위
-/// 값을 더한다.
-///
-/// ```
-/// use std::num::NonZeroU32;
-/// use std::time::Duration;
-///
-/// use hoga_kis::RetryPolicy;
-///
-/// // 처음 한 번을 포함해 최대 5번, 200ms에서 시작해 2초까지.
-/// let policy = RetryPolicy::new(
-///     NonZeroU32::new(5).ok_or("0은 쓸 수 없다")?,
-///     Duration::from_millis(200),
-///     Duration::from_secs(2),
-/// );
-/// assert_eq!(policy.max_attempts().get(), 5);
-/// assert_eq!(RetryPolicy::none().max_attempts().get(), 1);
-/// # Ok::<(), &str>(())
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RetryPolicy {
-    max_attempts: NonZeroU32,
-    base_delay: Duration,
-    max_delay: Duration,
-}
-
-impl RetryPolicy {
-    /// 재시도하지 않는다.
-    #[must_use]
-    pub const fn none() -> Self {
-        Self {
-            max_attempts: NonZeroU32::MIN,
-            base_delay: Duration::ZERO,
-            max_delay: Duration::ZERO,
-        }
-    }
-
-    /// 처음 한 번을 포함해 최대 `max_attempts`번 보낸다.
-    #[must_use]
-    pub const fn new(max_attempts: NonZeroU32, base_delay: Duration, max_delay: Duration) -> Self {
-        Self {
-            max_attempts,
-            base_delay,
-            max_delay,
-        }
-    }
-
-    /// 처음 한 번을 포함한 최대 시도 횟수.
-    #[must_use]
-    pub const fn max_attempts(&self) -> NonZeroU32 {
-        self.max_attempts
-    }
-
-    /// `failed_attempts`번 실패한 뒤 다음 시도까지 기다릴 시간. 무작위 값을 더하기 전이다.
-    pub(crate) fn backoff(&self, failed_attempts: u32) -> Duration {
-        let doublings = failed_attempts.saturating_sub(1).min(31);
-        self.base_delay
-            .saturating_mul(1_u32 << doublings)
-            .min(self.max_delay)
-    }
-
-    /// [`backoff`](Self::backoff)에 0~50%의 무작위 값을 더한 시간 (KIS-HTTP-51).
-    pub(crate) fn delay(&self, failed_attempts: u32) -> Duration {
-        let backoff = self.backoff(failed_attempts);
-        // 표준 라이브러리의 해시 시드를 난수로 쓴다. 암호학적 품질은 필요 없고, 여러
-        // 클라이언트의 재시도가 같은 순간에 몰리지 않게 흩는 용도다.
-        let random = RandomState::new().build_hasher().finish();
-        let permille = u32::try_from(random % 501).unwrap_or(0);
-        backoff.saturating_add(backoff.saturating_mul(permille) / 1000)
-    }
-}
-
-impl Default for RetryPolicy {
-    /// 최대 3번(재시도 2번), 500ms에서 4초까지 (KIS-HTTP-52).
-    fn default() -> Self {
-        Self {
-            max_attempts: NonZeroU32::MIN.saturating_add(2),
-            base_delay: Duration::from_millis(500),
-            max_delay: Duration::from_secs(4),
-        }
-    }
-}
-
 /// HTTP 계층이 받는 설정. 만들 때 검증한다.
 #[derive(Debug, Clone)]
 pub(crate) struct HttpConfig {
@@ -220,8 +134,21 @@ mod tests {
 
     #[test]
     fn kis_http_1_each_environment_has_its_official_address() {
-        let paper = BaseUrl::for_environment(Environment::Paper).unwrap();
-        let live = BaseUrl::for_environment(Environment::Live).unwrap();
+        let paper = BaseUrl::official(Site::Paper).unwrap();
+        let live = BaseUrl::official(Site::Live).unwrap();
+
+        assert!(paper.is_official(Site::Paper));
+        assert!(!paper.is_official(Site::Live));
+        assert!(
+            BaseUrl::parse(LIVE_BASE_URL)
+                .unwrap()
+                .is_official(Site::Live)
+        );
+        assert!(
+            !BaseUrl::parse("https://openapi.koreainvestment.com")
+                .unwrap()
+                .is_official(Site::Live)
+        );
 
         assert_eq!(
             paper.join("/x", &[]).as_str(),
@@ -305,39 +232,5 @@ mod tests {
                 ErrorKind::Configuration
             );
         }
-    }
-
-    #[test]
-    fn kis_http_51_backoff_doubles_up_to_the_maximum() {
-        let policy = RetryPolicy::new(
-            NonZeroU32::new(10).unwrap(),
-            Duration::from_millis(500),
-            Duration::from_secs(4),
-        );
-
-        let backoffs: Vec<_> = (1..=6).map(|n| policy.backoff(n).as_millis()).collect();
-
-        assert_eq!(backoffs, [500, 1000, 2000, 4000, 4000, 4000]);
-        assert_eq!(policy.backoff(u32::MAX), Duration::from_secs(4));
-    }
-
-    #[test]
-    fn kis_http_51_jitter_adds_between_0_and_50_percent() {
-        let policy = RetryPolicy::default();
-
-        for _ in 0..200 {
-            let delay = policy.delay(1);
-            assert!(delay >= Duration::from_millis(500), "{delay:?}");
-            assert!(delay <= Duration::from_millis(750), "{delay:?}");
-        }
-    }
-
-    #[test]
-    fn kis_http_52_default_policy_is_three_attempts_from_500ms_to_4s() {
-        let policy = RetryPolicy::default();
-
-        assert_eq!(policy.max_attempts().get(), 3);
-        assert_eq!(policy.backoff(1), Duration::from_millis(500));
-        assert_eq!(policy.backoff(9), Duration::from_secs(4));
     }
 }

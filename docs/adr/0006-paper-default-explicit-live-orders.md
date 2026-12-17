@@ -30,6 +30,9 @@ hoga를 쓰는 프로그램의 버그는 실제 돈의 손실로 이어집니다
 - 모의투자를 제공하지 않는 증권사의 빌더는 모드가 정해지지 않은 상태로 시작하고, `.live()`를 호출하기 전에는 `build()`가 없습니다. 실전으로 조용히 넘어가지 않습니다.
 - hoga는 모드를 환경 변수나 설정 파일에서 읽지 않습니다. 설정으로 모드를 고르려면 사용자가 자신의 코드에서 분기합니다.
 - 모의투자와 실전의 인증 정보는 환경 변수 이름을 다르게 둡니다(예: `HOGA_KIS_PAPER_APP_KEY`, `HOGA_KIS_LIVE_APP_KEY`). `credentials_from_env()`는 빌더의 모드에 해당하는 변수만 읽습니다.
+- 인증 정보도 환경을 타입으로 가집니다. 모의투자 키는 `Credentials::paper`로, 실전 키는 `Credentials::live`로 만들며, 빌더는 자기 모드의 환경과 같은 인증 정보만 받습니다. 모의투자 키를 실전 클라이언트에 넣는 코드는 컴파일되지 않습니다. 환경을 고르지 않는 일반 생성자는 두지 않습니다.
+- 모드는 환경(`Mode::Environment`)과 주문 권한(`Mode::Orders`)을 연관 타입으로 한 번만 적습니다. "실전인지", "주문할 수 있는지", `OrdersAllowed` 구현 여부는 모두 이 둘에서 나오므로 서로 어긋날 수 없습니다.
+- 접속 주소를 바꿀 수 있지만, 모드와 다른 환경의 공식 주소는 `build()`가 거부합니다.
 - `LiveTrading` 클라이언트를 만들 때 `tracing`에 경고 수준의 기록을 남깁니다.
 - 모의투자에서 제공되지 않는 세부 기능은 타입으로 표현하지 않고 `Unsupported`로 드러냅니다(ADR-0003).
 
@@ -37,10 +40,18 @@ hoga를 쓰는 프로그램의 버그는 실제 돈의 손실로 이어집니다
 
 ```rust
 match config.mode {
-    Mode::Paper => run(Kis::builder().credentials_from_env()?.build().await?).await,
+    Mode::Paper => {
+        let kis = Kis::builder()
+            .credentials_from_env()?
+            .token_cache_dir(".hoga")?
+            .build().await?;
+        run(kis).await
+    }
     Mode::Live => {
         let kis = Kis::builder().live().allow_live_orders()
-            .credentials_from_env()?.build().await?;
+            .credentials_from_env()?
+            .token_cache_dir(".hoga")?
+            .build().await?;
         run(kis).await
     }
 }
@@ -52,6 +63,7 @@ match config.mode {
 - **환경만 타입으로 구분(`Kis<Paper>`, `Kis<Live>`)**: 모드가 둘이라 단순하지만, 실전 시세를 읽으려고 만든 클라이언트로 주문도 낼 수 있습니다.
 - **주문마다 확인 인자를 요구**: 가장 엄격하지만 모든 주문 호출이 번거로워지고, 결국 감싸는 함수로 우회하게 됩니다.
 - **환경 변수로 허용**: 운영에는 편하지만 셸에 남은 변수 하나로 실전 주문이 열립니다.
+- **인증 정보는 환경을 모르는 한 가지 타입**: 단순하지만, 모의투자 키를 실전 클라이언트에 넣는 실수가 증권사의 인증 오류로만 드러납니다. 실전 키를 모의투자에 넣는 실수는 실전 서버에 요청이 나간 뒤에야 드러납니다.
 
 ## 결과
 

@@ -8,7 +8,7 @@
 
 | 상태 | 요구 사항 |
 |---|---|
-| 구현됨 | KIS-CLIENT-1~8, 10~17, 20~24, 30~33 |
+| 구현됨 | KIS-CLIENT-1~18, 20~24, 30~33 |
 | 구현 전 | 기능 trait(`MarketData`, `Account`, `Trading`)의 구현. 각 기능의 명세에서 다룹니다 |
 
 ## 범위
@@ -29,20 +29,20 @@
 
 ## 공개 API
 
-모드 타입은 `hoga-core`에 있고 `hoga-kis`가 다시 내보냅니다.
+모드와 환경 타입은 `hoga-core`에 있고([core-mode](core-mode.md)) `hoga-kis`가 다시 내보냅니다. 빌더의 상태 표시(`NoCredentials` 등)는 `hoga_kis::builder` 모듈에 있습니다.
 
 ```rust
-// hoga-core
+// hoga-core (core-mode.md)
 pub enum Paper {}
 pub enum LiveReadOnly {}
 pub enum LiveTrading {}
-
-/// 세 모드만 구현한다. 밖에서 구현할 수 없다.
-pub trait Mode { /* ... */ }
-/// 주문, 정정, 취소를 할 수 있는 모드. `Paper`와 `LiveTrading`이 구현한다.
-pub trait OrdersAllowed: Mode {}
+pub trait Mode { type Environment: Environment; type Orders: OrderPermission; /* ... */ }
+pub trait OrdersAllowed: Mode<Orders = Permitted> {}
 
 // hoga-kis
+/// 환경이 타입에 들어 있는 인증 정보 (kis-auth.md).
+pub struct Credentials<E: Environment> { /* ... */ }
+
 #[derive(Clone)]
 pub struct Kis<M: Mode = Paper> { /* ... */ }
 
@@ -66,7 +66,7 @@ impl<S> KisBuilder<LiveReadOnly, NoCredentials, S> {
 }
 
 impl<M: Mode, S> KisBuilder<M, NoCredentials, S> {
-    pub fn credentials(self, credentials: Credentials) -> KisBuilder<M, HasCredentials, S>;
+    pub fn credentials(self, credentials: Credentials<M::Environment>) -> KisBuilder<M, HasCredentials, S>;
     pub fn credentials_from_env(self) -> Result<KisBuilder<M, HasCredentials, S>>;
 }
 
@@ -99,11 +99,12 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 - **KIS-CLIENT-1**: `Kis::builder()`의 모드는 `Paper`다. `.live()`를 호출하면 `LiveReadOnly`, 거기서 `.allow_live_orders()`를 호출하면 `LiveTrading`이 된다(ADR-0006).
 - **KIS-CLIENT-2**: `.allow_live_orders()`는 `LiveReadOnly` 빌더에만 있다. `Paper` 빌더에서 호출하는 코드는 컴파일되지 않는다.
 - **KIS-CLIENT-3**: `.live()`와 `.allow_live_orders()`는 인증 정보를 넣기 전의 빌더에만 있다. 인증 정보를 넣은 뒤 모드를 바꾸는 코드는 컴파일되지 않는다. 모의투자의 환경 변수에서 읽은 인증 정보로 실전 클라이언트를 만드는 일을 막기 위해서다.
-- **KIS-CLIENT-4**: 모드는 `Paper`, `LiveReadOnly`, `LiveTrading` 셋뿐이며 `Mode`를 hoga 밖에서 구현할 수 없다.
-- **KIS-CLIENT-5**: `Paper`의 환경은 모의투자, `LiveReadOnly`와 `LiveTrading`의 환경은 실전이다. 접속 주소의 기본값(KIS-HTTP-1), 읽는 환경 변수(KIS-AUTH-2), 토큰의 이름(KIS-AUTH-40), 호출 간격의 기본값(KIS-HTTP-57)은 환경을 따른다.
-- **KIS-CLIENT-6**: `OrdersAllowed`는 `Paper`와 `LiveTrading`만 구현한다. 주문, 정정, 취소는 이 trait을 요구하므로 `Kis<LiveReadOnly>`로 호출하는 코드는 컴파일되지 않는다.
+- **KIS-CLIENT-4**: 모드는 `Paper`, `LiveReadOnly`, `LiveTrading` 셋뿐이며 `Mode`를 hoga 밖에서 구현할 수 없다(CORE-MODE-1).
+- **KIS-CLIENT-5**: 모드의 환경(CORE-MODE-2)을 따라 접속 주소의 기본값(KIS-HTTP-1), 읽는 환경 변수(KIS-AUTH-2), 토큰의 이름(KIS-AUTH-40), 호출 간격의 기본값(KIS-HTTP-57)이 정해진다.
+- **KIS-CLIENT-6**: 주문, 정정, 취소 요청을 보내는 내부 경로는 `Kis<M: OrdersAllowed>`에만 있다(CORE-MODE-3). 그 경로를 쓰는 기능을 `Kis<LiveReadOnly>`로 호출하는 코드는 컴파일되지 않는다. 조회 경로는 모든 모드에 있다.
 - **KIS-CLIENT-7**: `Kis<LiveTrading>::read_only()`는 연결, 토큰, rate limiter를 함께 쓰는 `Kis<LiveReadOnly>`를 돌려준다. 요청을 보내지 않는다. `Paper`와 `LiveReadOnly`에는 이 메서드가 없다.
 - **KIS-CLIENT-8**: 만들어진 클라이언트의 모드를 `LiveTrading`으로 바꾸는 방법은 없다.
+- **KIS-CLIENT-9**: `credentials`는 빌더의 모드와 같은 환경의 인증 정보(`Credentials<M::Environment>`)만 받는다. 모의투자 키(`Credentials::paper`)를 실전 빌더에 넣거나 실전 키를 모의투자 빌더에 넣는 코드는 컴파일되지 않는다(ADR-0006).
 
 ### 빌더의 단계
 
@@ -114,7 +115,8 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 - **KIS-CLIENT-14**: 설정 메서드는 값을 검사하지 않고 받아 둔다. 잘못된 값은 `build()`에서 `Configuration` 오류가 된다. 접속 주소(KIS-HTTP-2), 0인 시간 제한(KIS-HTTP-20), 6시간 이상인 갱신 여유가 해당한다.
 - **KIS-CLIENT-15**: `rate_limit`으로 기본값보다 짧은 호출 간격을 주면 `build()`가 `tracing`에 경고를 남긴다(ADR-0009). 긴 간격은 경고 없이 받는다.
 - **KIS-CLIENT-16**: `rate_limiter`로 제한기를 직접 주면 그 제한기를 쓰고 등록부의 제한기를 쓰지 않는다. `rate_limit`과 `when_limited`의 값은 쓰이지 않는다. 테스트에서 제한기를 끄거나 격리하는 데 쓴다(ADR-0009).
-- **KIS-CLIENT-17**: 빌더와 클라이언트의 `Debug` 출력에는 앱 키, 시크릿, 토큰의 어떤 부분도 나타나지 않는다(KIS-AUTH-5).
+- **KIS-CLIENT-17**: 빌더와 클라이언트의 `Debug` 출력에는 앱 키, 시크릿, 토큰의 어떤 부분도 나타나지 않는다(KIS-AUTH-5). 빌더에 준 접속 주소는 KIS-HTTP-2의 검사를 통과한 경우에만 보여 주고, 아니면 `<잘못된 주소>`로 보여 준다. 주소에 들어 있을 수 있는 사용자 정보가 드러나지 않게 하기 위해서다.
+- **KIS-CLIENT-18**: 접속 주소가 모드와 다른 환경의 공식 주소(KIS-HTTP-1)이면 `build()`는 `Configuration` 오류를 돌려준다. 실전 클라이언트의 요청이 모의투자 서버로, 또는 그 반대로 나가지 않게 한다.
 
 ### `build()`
 
@@ -137,8 +139,9 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 |---|---|
 | 환경 변수가 없거나 형식이 틀림 | `Configuration` (`credentials_from_env`) |
 | 토큰 디렉터리의 권한이 너무 넓음 | `Configuration` (`token_cache_dir`) |
-| 접속 주소, 시간 제한, 갱신 여유가 잘못됨 | `Configuration` (`build`) |
+| 접속 주소, 시간 제한, 갱신 여유가 잘못됨, 다른 환경의 공식 주소 | `Configuration` (`build`) |
 | 토큰 파일의 권한이 너무 넓음 | `Configuration` (`build`) |
+| 같은 앱 키를 다른 시크릿으로 쓰는 클라이언트가 있음(KIS-AUTH-58) | `Configuration` (`build`) |
 | 인증 정보가 틀림 | `Auth` (`build`) |
 | 토큰 발급 제한 | `RateLimited` (`build`) |
 | 연결 실패, 시간 초과 | `Transport` (`build`) |
@@ -152,7 +155,7 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 
 ## 검증 방법
 
-컴파일되지 않아야 하는 것(KIS-CLIENT-2, 3, 7, 10~12)은 공개 문서의 `compile_fail` 예제로 확인합니다. 나머지는 루프백의 가짜 서버로 확인합니다.
+컴파일되지 않아야 하는 것(KIS-CLIENT-2, 3, 6, 7, 9, 10~12)은 공개 문서의 `compile_fail` 예제로 확인합니다. 짝을 이루는 컴파일되는 예제를 함께 두어, 예제가 엉뚱한 이유로 실패하지 않음을 보입니다. 나머지는 루프백의 가짜 서버로 확인합니다.
 
 `credentials_from_env`가 모드에 맞는 변수를 읽는 것은, 모드에서 환경을 정하는 부분과 환경에서 변수를 읽는 부분(KIS-AUTH-2의 시험)으로 나누어 확인합니다. 프로세스의 환경 변수를 바꾸는 시험은 `unsafe`가 필요해 하지 않습니다.
 

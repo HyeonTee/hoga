@@ -9,6 +9,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::*;
+use crate::secret::Secret;
 use crate::test_log::capture_log;
 use crate::token::TokenKey;
 
@@ -29,7 +30,8 @@ fn isolated() -> RateLimiter {
 fn key(label: &str) -> SharedKey {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let unique = NEXT.fetch_add(1, Ordering::SeqCst);
-    let token_key = TokenKey::new("kis", "paper", &format!("{label}-{unique}")).unwrap();
+    let token_key =
+        TokenKey::new("kis", "paper", &Secret::new(format!("{label}-{unique}"))).unwrap();
     SharedKey::new(&token_key, "https://example.invalid")
 }
 
@@ -38,7 +40,10 @@ fn registered(key: &SharedKey) -> bool {
 }
 
 fn is_idle(limiter: &RateLimiter) -> bool {
-    lock(&limiter.shared.as_ref().unwrap().state).is_idle()
+    match &limiter.spacing {
+        Spacing::Spaced(shared) => lock(&shared.state).is_idle(),
+        Spacing::Unlimited => true,
+    }
 }
 
 /// 다른 작업들이 더 나아갈 수 없을 때까지 돌린다. 시계는 흐르지 않는다.
@@ -450,7 +455,9 @@ async fn core_rate_20_same_key_shares_one_state() {
 
 #[tokio::test(start_paused = true)]
 async fn core_rate_21_any_differing_part_makes_an_independent_limiter() {
-    let token_key = |broker, environment, app_key| TokenKey::new(broker, environment, app_key);
+    let token_key = |broker, environment, app_key: &str| {
+        TokenKey::new(broker, environment, &Secret::new(app_key))
+    };
     let base = token_key("kis", "paper", "core-rate-21").unwrap();
     let url = "https://one.invalid";
     let keys = [
@@ -571,7 +578,7 @@ async fn core_rate_26_isolated_limiters_stay_out_of_the_registry() {
 #[test]
 fn core_rate_27_key_debug_output_has_no_app_key() {
     let app_key = "PSabcdefghijklmnopqrstuvwxyz012345";
-    let token_key = TokenKey::new("kis", "paper", app_key).unwrap();
+    let token_key = TokenKey::new("kis", "paper", &Secret::new(app_key)).unwrap();
 
     let text = format!(
         "{:?}",

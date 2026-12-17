@@ -8,7 +8,7 @@
 
 | 상태 | 요구 사항 |
 |---|---|
-| 구현됨 | CORE-TYPE-1~7, 10~12, 20~33 |
+| 구현됨 | CORE-TYPE-1~7, 10~13, 20~34 |
 | 구현 전 | 주문의 `Routing`(주문 명세와 함께), 가격을 호가 단위에 맞추는 함수(ADR-0005) |
 
 ## 범위
@@ -43,6 +43,7 @@ impl Symbol {
     pub fn code(&self) -> &str;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Venue { Krx, Nxt }
 
@@ -59,12 +60,26 @@ pub struct Percent { /* 부호 있음. 3.91은 3.91% */ }
 // 다섯 타입에 공통
 impl Price {
     pub const ZERO: Self;
-    pub fn new(value: Decimal) -> Result<Self>;
     pub fn as_decimal(&self) -> Decimal;
 }
 impl FromStr for Price { /* ... */ }
+
+// 범위가 있는 Price와 Quantity
+impl Price {
+    pub fn new(value: Decimal) -> Result<Self>;
+    pub fn checked_add(self, other: Self) -> Option<Self>;
+    pub fn checked_sub(self, other: Self) -> Option<Self>;
+}
 impl TryFrom<Decimal> for Price { /* ... */ }
-impl From<u32> for Price { /* Price와 Quantity. 나머지는 From<i32> */ }
+impl From<u32> for Price { /* ... */ }
+
+// 부호 있는 Amount, PriceChange, Percent. 모든 Decimal을 받으므로 실패하지 않는다.
+impl Amount {
+    pub fn new(value: Decimal) -> Self;
+}
+impl From<Decimal> for Amount { /* ... */ }
+impl From<i32> for Amount { /* i64, u32도 */ }
+impl Default for Amount { /* 0 */ }
 
 impl Mul<Quantity> for Price { type Output = Amount; }
 impl Sub for Price { type Output = PriceChange; }
@@ -76,7 +91,7 @@ impl Sub for Price { type Output = PriceChange; }
 
 - **CORE-TYPE-1**: `Symbol::kr`은 종목 코드가 1자 이상 12자 이하이고 ASCII 숫자와 영문 대문자로만 이루어졌을 때 종목을 만든다. 그 밖에는 `InvalidRequest` 오류다.
 - **CORE-TYPE-2**: 종목 코드는 받은 그대로 보관한다. 숫자로 바꾸지 않고, 앞의 0을 지우지 않으며, 대소문자를 바꾸지 않는다.
-- **CORE-TYPE-3**: `Symbol`은 거래소를 담지 않는다. 같은 시장의 같은 코드는 어디서 만들었든 같은 종목이다(`Eq`, `Hash`).
+- **CORE-TYPE-3**: `Symbol`은 거래소를 담지 않는다. 같은 시장의 같은 코드는 어디서 만들었든 같은 종목이다(`Eq`, `Hash`). 정렬은 시장, 종목 코드의 문자열 순서다.
 - **CORE-TYPE-4**: `Symbol`의 `Display`는 종목 코드만 출력한다. `Debug`는 시장과 코드를 출력한다.
 - **CORE-TYPE-5**: `Symbol`은 `Copy`다. 만들거나 복사할 때 힙을 쓰지 않는다.
 - **CORE-TYPE-6**: `Symbol`은 문자열로 직렬화되지 않는다. 직렬화 형식은 시장을 어떻게 적을지 정한 뒤에 제공한다.
@@ -87,26 +102,28 @@ impl Sub for Price { type Output = PriceChange; }
 - **CORE-TYPE-10**: `Venue`는 `Krx`와 `Nxt`다.
 - **CORE-TYPE-11**: `QuoteSource`는 한 거래소(`Venue(Venue)`)이거나 여러 거래소를 합친 것(`Consolidated`)이다. 기본값은 `Venue(Venue::Krx)`다(ADR-0004).
 - **CORE-TYPE-12**: `QuoteSource`에는 자동주문전송(SOR)에 해당하는 값이 없다. 주문의 라우팅과 시세의 범위는 서로 다른 타입이다.
+- **CORE-TYPE-13**: `Venue`는 정렬할 수 있다(`Ord`). 순서는 선언 순서이며 뜻은 없다. 지도의 키로 쓰기 위해서다.
 
 ### 십진 타입
 
 - **CORE-TYPE-20**: 다섯 타입의 값은 십진수로 정확히 보관한다. 부동소수점을 거치지 않는다.
 - **CORE-TYPE-21**: `Price`와 `Quantity`는 0 이상 100조(10¹⁴) 이하의 값만 받는다. 벗어나면 `InvalidRequest` 오류다.
-- **CORE-TYPE-22**: `Amount`, `PriceChange`, `Percent`는 음수를 받는다.
+- **CORE-TYPE-22**: `Amount`, `PriceChange`, `Percent`는 모든 십진수를 받으므로 `Decimal`에서 만드는 일은 실패하지 않는다(`new`는 값을 바로 돌려준다). 다섯 타입 모두 음의 0(`-0`)은 0으로 바꿔 보관하므로 `-0`으로 출력되지 않으며, `Price`와 `Quantity`도 음의 0을 거부하지 않는다.
 - **CORE-TYPE-23**: 문자열에서 만들 때는 부호(`-`만), 숫자, 소수점 하나로 이루어진 표기만 받는다. 빈 문자열, 공백, `+`, 지수 표기, 자릿수 구분자, 소수점만 있는 표기는 `InvalidRequest` 오류다.
 - **CORE-TYPE-24**: 소수 자릿수가 28자리를 넘는 표기는 반올림하지 않고 `InvalidRequest` 오류로 거부한다.
 - **CORE-TYPE-25**: `f64`와 `f32`에서 만드는 방법은 없다.
 - **CORE-TYPE-26**: `Display`는 값을 십진 표기로 출력한다. 받은 소수 자릿수를 유지한다(`178311.97`, `3.90`).
 - **CORE-TYPE-27**: 두 값의 비교는 수의 크기로 한다. `3.9`와 `3.90`은 같다.
 - **CORE-TYPE-28**: 직렬화하면 JSON 숫자가 아닌 문자열이 된다. 역직렬화는 문자열만 받으며 CORE-TYPE-23을 따른다.
-- **CORE-TYPE-29**: `rust_decimal::Decimal`이 공개 API에 나타나는 곳은 `new`, `as_decimal`, `TryFrom<Decimal>`뿐이다(ADR-0005).
+- **CORE-TYPE-29**: `rust_decimal::Decimal`이 공개 API에 나타나는 곳은 `new`, `as_decimal`, `TryFrom<Decimal>`, `From<Decimal>`뿐이다(ADR-0005). 사용자가 같은 판의 `rust_decimal`을 쓸 수 있도록 `hoga_core::rust_decimal`로 다시 내보낸다.
 
 ### 연산
 
-- **CORE-TYPE-30**: `Price × Quantity`는 `Amount`다. CORE-TYPE-21의 범위 덕분에 넘치지 않는다.
+- **CORE-TYPE-30**: `Price × Quantity`는 `Amount`다. CORE-TYPE-21의 범위 덕분에 넘치지 않는다. 곱의 유효 숫자가 28자리를 넘으면 `Decimal`의 규칙대로 반올림된다.
 - **CORE-TYPE-31**: `Price - Price`는 `PriceChange`다. 결과는 음수일 수 있다.
 - **CORE-TYPE-32**: 뜻이 없는 연산은 정의하지 않는다. `Price + Quantity`, `Price + Price`, `Quantity × Quantity`는 컴파일되지 않는다.
 - **CORE-TYPE-33**: `Amount`의 덧셈과 뺄셈은 `checked_add`와 `checked_sub`로 하며, 넘치면 `None`이다. 패닉하는 연산자는 제공하지 않는다.
+- **CORE-TYPE-34**: `Price`와 `Quantity`의 덧셈과 뺄셈도 `checked_add`와 `checked_sub`로 하며, 결과가 CORE-TYPE-21의 범위를 벗어나면(음수 포함) `None`이다.
 
 ## 오류
 

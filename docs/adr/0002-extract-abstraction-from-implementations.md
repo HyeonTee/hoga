@@ -16,11 +16,12 @@ hoga의 가치는 증권사가 달라도 같은 타입과 같은 스트림을 �
 **기반 타입은 지금 `hoga-core`에 만듭니다.** 증권사를 하나 더 구현해도 모양이 바뀌지 않는 것들입니다.
 
 - 오류 모델 (`Error`, `ErrorKind`, `BrokerError`; ADR-0010)
-- 비밀값과 계좌 식별자 (ADR-0011)
+- 비밀값과 계좌 식별자 (ADR-0011). 계좌 식별자(`AccountId`)는 계좌 기능을 구현할 때 만듭니다.
 - 십진 타입 (`Price`, `Quantity`, `Amount`, `PriceChange`; ADR-0005)
 - 종목과 거래소 (`Symbol`, `Venue`, `Routing`; ADR-0004)
 - 토큰 저장소 (`TokenStore`와 기본 구현; ADR-0008)
 - rate limiter (ADR-0009)
+- 모드와 환경 (ADR-0006), 조회의 재시도 정책 (ADR-0007)
 
 **trait의 시그니처와 응답 타입은 두 증권사를 구현한 뒤 추출합니다.** 증권사 하나만 보고는 모양을 확정할 수 없는 것들입니다.
 

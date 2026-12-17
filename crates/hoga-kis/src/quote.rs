@@ -7,10 +7,10 @@ use hoga_core::{
     Result, Symbol, Venue,
 };
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::client::Kis;
 use crate::http::{Query, Request};
+use crate::wire::{Object, Text};
 
 const PATH: &str = "/uapi/domestic-stock/v1/quotations/inquire-price";
 const TR_ID: &str = "FHKST01010100";
@@ -20,7 +20,7 @@ const TR_ID: &str = "FHKST01010100";
 /// 값은 한국투자증권이 보낸 그대로다. 응답에 시세의 기준 시각이 없어 여기에도 없다.
 ///
 /// `price - base_price`가 `change`와 같은지 hoga는 검사하지 않는다.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Quote {
     /// 조회한 종목.
@@ -107,8 +107,8 @@ impl<M: Mode> Kis<M> {
     pub async fn quote_on(&self, symbol: Symbol, source: impl Into<QuoteSource>) -> Result<Quote> {
         let source = source.into();
         let request = request(symbol, source)?;
-        let response = self.transport().query::<Wire>(request).await?;
-        response.value.into_quote(symbol, source)
+        let raw = self.query(request).await?;
+        raw.decode::<Wire<'_>>()?.into_quote(symbol, source)
     }
 }
 
@@ -142,33 +142,46 @@ fn request(symbol: Symbol, source: QuoteSource) -> Result<Request<Query>> {
 
 /// 응답의 본문. 판정에 쓰는 항목(`rt_cd` 등)은 HTTP 계층이 이미 보았다.
 #[derive(Deserialize)]
-struct Wire {
-    output: Option<Value>,
+struct Wire<'a> {
+    #[serde(borrow)]
+    output: Option<Object<Output<'a>>>,
 }
 
-/// `output`에서 읽는 항목. 모양이 달라도 여기서는 실패하지 않도록 값 그대로 받는다.
-/// 어느 항목이 틀렸는지 알려 주고, 종목이 없는 응답을 먼저 알아보기 위해서다.
+/// `output`에서 읽는 항목. 모양이 달라도 여기서는 실패하지 않는다. 어느 항목이 틀렸는지
+/// 알려 주고, 종목이 없는 응답을 먼저 알아보기 위해서다. 문자열은 본문에서 빌려 온다.
 #[derive(Deserialize)]
-struct Output {
-    stck_shrn_iscd: Option<Value>,
-    stck_prpr: Option<Value>,
-    prdy_vrss: Option<Value>,
-    prdy_ctrt: Option<Value>,
-    stck_oprc: Option<Value>,
-    stck_hgpr: Option<Value>,
-    stck_lwpr: Option<Value>,
-    stck_sdpr: Option<Value>,
-    stck_mxpr: Option<Value>,
-    stck_llam: Option<Value>,
-    acml_vol: Option<Value>,
-    acml_tr_pbmn: Option<Value>,
+struct Output<'a> {
+    #[serde(borrow)]
+    stck_shrn_iscd: Option<Text<'a>>,
+    #[serde(borrow)]
+    stck_prpr: Option<Text<'a>>,
+    #[serde(borrow)]
+    prdy_vrss: Option<Text<'a>>,
+    #[serde(borrow)]
+    prdy_ctrt: Option<Text<'a>>,
+    #[serde(borrow)]
+    stck_oprc: Option<Text<'a>>,
+    #[serde(borrow)]
+    stck_hgpr: Option<Text<'a>>,
+    #[serde(borrow)]
+    stck_lwpr: Option<Text<'a>>,
+    #[serde(borrow)]
+    stck_sdpr: Option<Text<'a>>,
+    #[serde(borrow)]
+    stck_mxpr: Option<Text<'a>>,
+    #[serde(borrow)]
+    stck_llam: Option<Text<'a>>,
+    #[serde(borrow)]
+    acml_vol: Option<Text<'a>>,
+    #[serde(borrow)]
+    acml_tr_pbmn: Option<Text<'a>>,
 }
 
-impl Wire {
+impl Wire<'_> {
     fn into_quote(self, symbol: Symbol, source: QuoteSource) -> Result<Quote> {
         let output = match self.output {
-            Some(output @ Value::Object(_)) => Output::deserialize(output).ok(),
-            Some(_) | None => None,
+            Some(Object::Present(output)) => Some(output),
+            Some(Object::NotObject) | None => None,
         };
         let Some(output) = output else {
             return Err(Error::new(
@@ -178,7 +191,7 @@ impl Wire {
         };
 
         // 없는 종목에도 성공으로 응답하며, 종목 코드 항목만 빠진다. 다른 항목보다 먼저 본다.
-        match output.stck_shrn_iscd.as_ref().and_then(Value::as_str) {
+        match output.stck_shrn_iscd.as_ref().and_then(Text::as_str) {
             None | Some("") => {
                 return Err(Error::new(
                     ErrorKind::NotFound,
@@ -213,10 +226,10 @@ impl Wire {
 }
 
 /// 항목 하나를 십진 타입으로 바꾼다. 오류에는 항목의 이름만 넣는다.
-fn field<T: FromStr>(name: &'static str, value: &Option<Value>) -> Result<T> {
+fn field<T: FromStr>(name: &'static str, value: &Option<Text<'_>>) -> Result<T> {
     value
         .as_ref()
-        .and_then(Value::as_str)
+        .and_then(Text::as_str)
         .and_then(|text| text.parse().ok())
         .ok_or_else(|| {
             Error::new(

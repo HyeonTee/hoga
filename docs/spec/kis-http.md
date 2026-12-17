@@ -8,8 +8,9 @@
 
 | 상태 | 요구 사항 |
 |---|---|
-| 구현됨 | KIS-HTTP-1~8, 10~13, 20~23, 30~37, 40~51, 53~57, 60~62, 빌더의 설정 메서드([kis-client](kis-client.md)) |
-| 초안 | KIS-HTTP-52 (기본값을 장중 측정 뒤 정함. 지금 값으로 구현되어 있음), KIS-HTTP-57의 실전 값 (실전 키로 측정한 뒤 정함) |
+| 구현됨 | KIS-HTTP-1~8, 10~13, 20~23, 30~38, 40~50, 53~57, 60~63, 빌더의 설정 메서드([kis-client](kis-client.md)) |
+| 옮김 | KIS-HTTP-51, 52 → [core-retry](core-retry.md)의 CORE-RETRY-1~3 |
+| 초안 | KIS-HTTP-57의 실전 값 (실전 키로 측정한 뒤 정함) |
 
 ## 범위
 
@@ -33,22 +34,14 @@
 ## 공개 API
 
 ```rust
-impl<M> KisBuilder<M> {
+impl<M, C, S> KisBuilder<M, C, S> {
     /// 연결을 맺는 데 허용하는 시간. 기본값 10초.
     pub fn connect_timeout(self, timeout: Duration) -> Self;
     /// 요청 한 번을 보내고 응답을 다 받는 데 허용하는 시간. 기본값 30초.
     pub fn request_timeout(self, timeout: Duration) -> Self;
-    /// 조회 요청의 재시도 정책. 주문, 정정, 취소에는 적용되지 않는다.
+    /// 조회 요청의 재시도 정책(`hoga_core::RetryPolicy`, core-retry.md).
+    /// 주문, 정정, 취소에는 적용되지 않는다.
     pub fn retry(self, policy: RetryPolicy) -> Self;
-}
-
-pub struct RetryPolicy { /* 비공개 */ }
-
-impl RetryPolicy {
-    /// 재시도하지 않는다.
-    pub fn none() -> Self;
-    /// 처음 한 번을 포함해 최대 `max_attempts`번 보낸다.
-    pub fn new(max_attempts: NonZeroU32, base_delay: Duration, max_delay: Duration) -> Self;
 }
 ```
 
@@ -57,24 +50,35 @@ impl RetryPolicy {
 요청은 타입으로 조회와 변경을 구분합니다.
 
 ```rust
-pub(crate) struct Request<K> { /* 방법, 경로, tr_id, 파라미터 */ }
-
+/// 종류마다 담는 내용(조회는 쿼리 파라미터, 변경은 JSON 본문), 우선순위, HTTP 메서드가 정해져 있다.
+pub(crate) trait Kind { type Payload; const CLASS: RequestClass; const METHOD: &'static str; }
 pub(crate) enum Query {}
 pub(crate) enum Mutation {}
 
+pub(crate) struct Request<K: Kind> { /* 경로, tr_id, K::Payload */ }
+
 impl Transport {
-    /// 재시도할 수 있다.
-    pub(crate) async fn query<T>(&self, request: Request<Query>) -> Result<Response<T>>;
+    /// 재시도할 수 있다. 해석은 호출한 쪽이 `Raw::decode`로 한다.
+    pub(crate) async fn query_raw(&self, request: Request<Query>) -> Result<Raw>;
     /// 한 번만 보낸다.
     pub(crate) async fn mutate<T>(&self, request: Request<Mutation>) -> Result<Response<T>>;
 }
 
-/// 요청에 붙일 토큰을 주는 곳. kis-auth의 구현이 붙는다.
-pub(crate) trait TokenSource { /* 지금 쓸 수 있는 토큰을 돌려준다 */ }
+/// 성공으로 판정된 응답의 본문. 본문을 빌려 쓰는 타입으로 해석할 수 있다.
+pub(crate) struct Raw { /* 경로, 본문, tr_cont */ }
+
+/// 요청에 붙일 `authorization` 헤더 값을 주는 곳. kis-auth의 구현이 붙는다.
+pub(crate) trait TokenSource { /* 지금 쓸 수 있는 토큰의 헤더 값을 돌려준다 */ }
 /// 요청을 보내도 되는 때를 정하는 곳. 제한기가 붙는다.
-pub(crate) trait Limiter { /* 조회인지 변경인지를 받아 차례가 올 때까지 기다린다 */ }
+pub(crate) trait Limiter { /* 조회, 변경, 발급의 구분을 받아 차례가 올 때까지 기다린다 */ }
 // `hoga-core`의 `RateLimiter`가 `Limiter`를 구현한다. 시험은 다른 구현을 끼운다.
 ```
+
+클라이언트(`Kis<M>`)는 모든 모드에 조회 경로를, `M: OrdersAllowed`인 모드에만 변경 경로를 둡니다(KIS-CLIENT-6).
+
+변경 경로 안에서 실패는 `MutationFailure`(`NotPlaced` 또는 `OutcomeUnknown`)로 다룹니다. 이 타입은 `From<Error>`를 구현하지 않으므로, 오류를 `?`로 그냥 넘기는 코드는 컴파일되지 않고 오류마다 주문이 나갔는지를 정해야 합니다(ADR-0007).
+
+응답은 판정할 때 한 번, 해석할 때 한 번 읽습니다. 두 번 모두 필요한 항목만 읽고 나머지는 건너뛰며, 문자열은 본문에서 빌려 와 항목마다 할당하지 않습니다. 증권사가 항목의 타입을 바꿔 보내도 해석 전체가 실패하지 않도록 항목은 "문자열이거나 아님"으로 받습니다.
 
 조회와 변경은 서로 다른 HTTP 클라이언트로 보냅니다. 조회용은 연결을 재사용하고, 변경용은 연결을 보관하지 않아 요청마다 새 연결을 맺습니다. HTTP 라이브러리가 끊긴 연결을 만나 요청을 스스로 다시 보내는 것은 재사용한 연결에서만 일어나므로, 변경용 클라이언트에서는 그 경로가 생기지 않습니다(ADR-0014).
 
@@ -103,7 +107,7 @@ pub(crate) trait Limiter { /* 조회인지 변경인지를 받아 차례가 올 
 - **KIS-HTTP-20**: 연결 시간 제한의 기본값은 10초, 요청 시간 제한의 기본값은 30초다. 0은 `Configuration` 오류다.
 - **KIS-HTTP-21**: 요청 시간 제한은 시도 한 번에 적용된다. 요청을 보내기 시작한 때부터 응답 본문을 다 받을 때까지다.
 - **KIS-HTTP-22**: rate limiter에서 기다린 시간과 토큰을 얻느라 기다린 시간은 요청 시간 제한에 포함되지 않는다.
-- **KIS-HTTP-23**: 응답 본문이 16MiB를 넘으면 읽기를 멈추고 `Decode` 오류를 돌려준다. 변경 요청이면 KIS-HTTP-46을 따른다.
+- **KIS-HTTP-23**: 응답 본문이 16MiB를 넘으면 읽기를 멈추고 `Decode` 오류를 돌려준다. `content-length`가 한도를 넘으면 읽기 전에 멈춘다. 변경 요청이면 KIS-HTTP-46을 따른다. 토큰 발급 응답은 같은 방식으로 64KiB까지 읽는다.
 
 ### 응답 판정
 
@@ -111,10 +115,11 @@ pub(crate) trait Limiter { /* 조회인지 변경인지를 받아 차례가 올 
 - **KIS-HTTP-31**: 본문이 JSON 객체이고 `rt_cd`가 `"0"`이 아닌 문자열이면 증권사 오류다. HTTP 상태와 무관하다. `msg_cd`를 코드로, `msg1`을 메시지로 보존한다.
 - **KIS-HTTP-32**: 본문이 JSON 객체이고 `rt_cd`가 없으며 문자열 `error_code`가 있으면 증권사 오류다. `error_code`를 코드로, `error_description`을 메시지로 보존한다.
 - **KIS-HTTP-33**: 증권사 오류의 분류는 아래 "오류" 절의 표를 따른다. 표에 없는 코드는 `Other`다.
-- **KIS-HTTP-34**: 위 세 경우에 해당하지 않으면 HTTP 상태로 분류한다. 200은 `Decode`, 401과 403은 `Auth`, 429는 `RateLimited`, 500번대는 `Transport`, 그 밖은 `Other`다.
+- **KIS-HTTP-34**: 위 세 경우에 해당하지 않으면 HTTP 상태로 분류한다. 200은 `Decode`, 401과 403은 `Auth`, 429는 `RateLimited`, 500번대는 `Transport`, 그 밖은 `Other`다. 오류에는 HTTP 상태 코드가 남는다(`Error::http_status`).
 - **KIS-HTTP-35**: 성공 응답의 내용을 호출한 쪽의 타입으로 해석하지 못하면 `Decode` 오류다. 오류에는 요청 경로와 실패한 필드의 위치만 담고 본문은 담지 않는다.
 - **KIS-HTTP-36**: 성공 응답의 `tr_cont` 헤더 값을 호출한 쪽에 함께 돌려준다.
 - **KIS-HTTP-37**: 이 계층은 성공 응답의 내용이 비어 있는지 판단하지 않는다. 없는 종목을 조회해도 성공으로 응답하는 API가 있으므로, 각 기능의 명세가 "결과 없음"을 판정하는 방법을 정한다.
+- **KIS-HTTP-38**: 증권사 오류(KIS-HTTP-31, 32)에는 증권사 이름 `kis`가 함께 남는다(`BrokerError::broker`).
 
 ### 조회와 변경
 
@@ -135,9 +140,8 @@ pub(crate) trait Limiter { /* 조회인지 변경인지를 받아 차례가 올 
 
 ### 조회의 재시도
 
-- **KIS-HTTP-50**: 조회 요청은 `Transport` 오류와 `RateLimited` 오류에서 재시도한다. 그 밖의 분류에서는 재시도하지 않는다.
-- **KIS-HTTP-51**: 재시도 사이의 간격은 `base_delay`에서 시작해 시도마다 두 배가 되고 `max_delay`를 넘지 않는다. 간격마다 0~50%의 무작위 값을 더한다.
-- **KIS-HTTP-52**: 기본 정책은 최대 3번(재시도 2번), 간격 500ms에서 4초까지다.
+- **KIS-HTTP-50**: 조회 요청은 `Error::is_retryable`이 참인 오류(`Transport`, `RateLimited`)에서 재시도한다. 그 밖의 분류에서는 재시도하지 않는다. 횟수와 간격은 `RetryPolicy`(CORE-RETRY-1~3)를 따른다.
+- **KIS-HTTP-51, KIS-HTTP-52**: 재시도 간격과 기본 정책은 증권사와 무관하므로 [core-retry](core-retry.md)로 옮겼다. 이 식별자는 다시 쓰지 않는다.
 - **KIS-HTTP-53**: 마지막 시도까지 실패하면 마지막 시도의 오류를 돌려준다. 재시도한 횟수는 `tracing`에 기록된다.
 
 kis-auth의 KIS-AUTH-51(토큰 무효일 때 조회를 한 번 다시 보냄)은 이 정책과 별개이며 횟수에 포함되지 않습니다.
@@ -147,6 +151,7 @@ kis-auth의 KIS-AUTH-51(토큰 무효일 때 조회를 한 번 다시 보냄)은
 - **KIS-HTTP-60**: 요청마다 `tracing` span을 만든다. 담는 것은 HTTP 방법, 경로(쿼리 문자열 제외), `tr_id`, 조회·변경 구분, 시도 번호, HTTP 상태, `rt_cd`, `msg_cd`, `gt_uid`, 걸린 시간이다.
 - **KIS-HTTP-61**: 요청과 응답의 헤더, 본문, 쿼리 문자열은 어떤 기록 수준에서도 남기지 않는다.
 - **KIS-HTTP-62**: 오류는 URL의 쿼리 문자열, 헤더, 본문을 담지 않는다. HTTP 라이브러리의 오류를 원인으로 붙일 때는 URL을 떼어 낸다.
+- **KIS-HTTP-63**: 통신 실패(`Transport`)가 시간 제한 때문이면 `Error::is_timeout`이, 연결을 맺지 못해서이면 `Error::is_connect`가 참이다.
 
 ## 오류
 
@@ -189,6 +194,7 @@ kis-auth의 KIS-AUTH-51(토큰 무효일 때 조회를 한 번 다시 보냄)은
 - **변경 요청의 연결 비용**: KIS-HTTP-11 때문에 변경 요청마다 TLS 연결을 새로 맺습니다. 그만큼 느려지지만, 끊긴 연결로 주문을 보내 결과 불명이 되거나 HTTP 라이브러리가 요청을 다시 보내는 일을 막습니다. 연결을 재사용하는 설정은 제공하지 않습니다. 모의투자 서버에서 잰 새 연결의 비용은 중앙값 25ms입니다([증권사 사실](../brokers/kis.md)).
 - **변경 요청의 작업 생성 비용**: KIS-HTTP-49 때문에 변경 요청마다 작업을 하나 만들고 결과를 채널로 받습니다. 이 둘만 따로 잰 비용은 요청 하나에 약 250ns입니다(2026-12-17, Apple Silicon, tokio 1.x, 20만 회 평균). 새 연결의 비용 25ms의 10만분의 1입니다.
 - **런타임 종료**: 사용자의 런타임이 종료되면 KIS-HTTP-49의 작업도 함께 중단됩니다. 프로세스 종료와 같은 경우입니다.
+- **판정을 위한 두 번 읽기**: 응답은 판정과 해석에서 두 번 읽습니다. 한 번으로 합치려면 기능마다 판정 항목을 함께 읽어야 해서 판정 규칙이 흩어집니다. 읽기는 할당 없이 건너뛰므로 비용은 본문을 한 번 훑는 정도입니다.
 
 ## 검증 방법
 

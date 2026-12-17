@@ -11,13 +11,6 @@
 //! `KIS-QUOTE-N`을 가리키며 다른 명세도 같은 방식이다.
 
 #![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "주문 기능이 붙기 전이라 변경 요청을 보내는 쪽을 쓰는 곳이 테스트뿐이다"
-    )
-)]
-#![cfg_attr(
     test,
     allow(
         clippy::unwrap_used,
@@ -27,7 +20,6 @@
     )
 )]
 
-mod auth;
 mod client;
 mod credentials;
 mod environment;
@@ -37,14 +29,22 @@ mod quote;
 #[cfg(test)]
 mod test_log;
 mod tokens;
+mod wire;
 
-pub use client::{HasCredentials, HasTokenStore, Kis, KisBuilder, NoCredentials, NoTokenStore};
+pub use client::{Kis, KisBuilder};
 pub use credentials::Credentials;
 pub use hoga_core::{
     Amount, BoxFuture, BrokerError, Error, ErrorKind, FileTokenStore, LiveReadOnly, LiveTrading,
     Market, MemoryTokenStore, Mode, OrdersAllowed, Paper, Percent, Price, PriceChange, Priority,
-    Quantity, QuoteSource, RateLimit, RateLimiter, Result, Secret, SharedKey, SharedRegistry,
-    StoredToken, Symbol, TokenKey, TokenStore, Venue, WhenLimited,
+    Quantity, QuoteSource, RateLimit, RateLimiter, Result, RetryPolicy, Secret, StoredToken,
+    Symbol, TokenKey, TokenStore, Venue, WhenLimited, jiff, mode, rust_decimal,
 };
-pub use http::RetryPolicy;
 pub use quote::Quote;
+
+/// 빌더의 상태를 나타내는 타입.
+///
+/// [`KisBuilder`]의 타입 매개변수로 쓰인다. 직접 만들 일은 없고, 빌더를 함수 사이에
+/// 넘길 때 타입을 적는 데 쓴다.
+pub mod builder {
+    pub use crate::client::{HasCredentials, HasTokenStore, NoCredentials, NoTokenStore};
+}

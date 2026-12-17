@@ -1,18 +1,28 @@
 //! 토큰 발급 요청을 보내는 곳 (KIS-AUTH-10, KIS-AUTH-14).
+//!
+//! 호출 제한기와 발급 간격은 이 모듈의 일이 아니다. 부르는 쪽(`tokens`)이 차례를 받은
+//! 뒤에 [`Issuer::issue`]를 부른다.
+
+mod parse;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hoga_core::broker::ErrorExt;
 use hoga_core::{BoxFuture, Error, ErrorKind, Result, StoredToken};
+pub(crate) use parse::latest_expiry;
+use parse::parse_issue_response;
 use reqwest::header;
 use serde::Serialize;
 
-use crate::auth::{classify_issue_error, parse_issue_response};
-use crate::credentials::Credentials;
-use crate::http::{self, HttpConfig, Limiter, RequestClass};
+use crate::credentials::Keys;
+use crate::http::{self, HttpConfig, Judgement};
 use crate::tokens::{Clock, Issuer};
 
 const ISSUE_PATH: &str = "/oauth2/tokenP";
+
+/// 한국투자증권이 발급 제한으로 거부할 때의 코드.
+pub(crate) const ISSUE_LIMITED: &str = "EGW00133";
 
 /// 발급 응답에서 읽는 본문의 최대 크기. 실측한 응답은 500바이트 안팎이다.
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -30,19 +40,13 @@ pub(crate) struct HttpIssuer {
     /// 보내는 것은 재사용한 연결에서만 일어난다 (KIS-AUTH-14).
     client: reqwest::Client,
     url: reqwest::Url,
-    credentials: Credentials,
+    keys: Keys,
     request_timeout: Duration,
-    limiter: Arc<dyn Limiter>,
     clock: Arc<dyn Clock>,
 }
 
 impl HttpIssuer {
-    pub(crate) fn new(
-        config: &HttpConfig,
-        credentials: Credentials,
-        limiter: Arc<dyn Limiter>,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Self> {
+    pub(crate) fn new(config: &HttpConfig, keys: Keys, clock: Arc<dyn Clock>) -> Result<Self> {
         config.validate()?;
         let client = http::client_builder(config)?
             .pool_max_idle_per_host(0)
@@ -51,9 +55,8 @@ impl HttpIssuer {
         Ok(Self {
             client,
             url: config.base_url.join(ISSUE_PATH, &[]),
-            credentials,
+            keys,
             request_timeout: config.request_timeout,
-            limiter,
             clock,
         })
     }
@@ -61,8 +64,8 @@ impl HttpIssuer {
     async fn issue_once(&self) -> Result<StoredToken> {
         let body = serde_json::to_vec(&IssueRequest {
             grant_type: "client_credentials",
-            appkey: self.credentials.app_key(),
-            appsecret: self.credentials.app_secret(),
+            appkey: self.keys.app_key(),
+            appsecret: self.keys.app_secret(),
         })
         .map_err(|_| {
             Error::new(
@@ -70,9 +73,6 @@ impl HttpIssuer {
                 "토큰 발급 요청을 만들 수 없습니다",
             )
         })?;
-        // 발급 요청도 호출 제한기를 거친다 (ADR-0009). 토큰이 없으면 다른 요청도 나갈 수
-        // 없으므로 먼저 나가는 쪽으로 기다린다.
-        self.limiter.acquire(RequestClass::Mutation).await?;
 
         let mut response = self
             .client
@@ -86,33 +86,34 @@ impl HttpIssuer {
             .map_err(|error| http::transport_error("토큰 발급 요청에 실패했습니다", error))?;
 
         let status = response.status().as_u16();
-        let mut body = Vec::new();
-        loop {
-            match response.chunk().await {
-                Ok(Some(chunk)) => {
-                    if body.len().saturating_add(chunk.len()) > MAX_BODY_BYTES {
-                        return Err(Error::new(
-                            ErrorKind::Decode,
-                            format!("토큰 발급 응답이 너무 큽니다 (HTTP {status})"),
-                        ));
-                    }
-                    body.extend_from_slice(&chunk);
-                }
-                Ok(None) => break,
-                Err(error) => {
-                    return Err(http::transport_error(
-                        "토큰 발급 응답을 받는 중에 실패했습니다",
-                        error,
-                    ));
-                }
-            }
-        }
-
+        let body = http::read_body(&mut response, MAX_BODY_BYTES).await?;
         if status == 200 {
             parse_issue_response(&body, self.clock.now())
         } else {
-            Err(classify_issue_error(status, &body))
+            Err(rejection(status, &body))
         }
+    }
+}
+
+/// 200이 아닌 발급 응답을 오류로 바꾼다. 다른 요청과 같은 표로 분류한다 (KIS-HTTP-33).
+pub(crate) fn rejection(status: u16, body: &[u8]) -> Error {
+    match http::judge(status, body) {
+        // 발급 제한은 무엇을 기다려야 하는지 알려 준다 (KIS-AUTH-26).
+        Judgement::Rejected(error) => match error.broker() {
+            Some(broker) if broker.code() == ISSUE_LIMITED => Error::new(
+                error.kind(),
+                "토큰 발급이 거부되었습니다. 발급은 1분에 한 번으로 제한됩니다",
+            )
+            .with_broker(broker.clone()),
+            Some(_) | None => error,
+        },
+        Judgement::Unjudged(error) => error,
+        // 성공은 HTTP 200에서만 나오므로 여기에 오지 않는다.
+        Judgement::Success => Error::new(
+            ErrorKind::Decode,
+            format!("토큰 발급 응답을 판정할 수 없습니다 (HTTP {status})"),
+        )
+        .with_http_status(status),
     }
 }
 

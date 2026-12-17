@@ -10,7 +10,8 @@
 
 | 상태 | 요구 사항 |
 |---|---|
-| 구현됨 | KIS-AUTH-1~5, 10~16, 20~26, 30~48, 토큰 발급 오류의 분류 |
+| 구현됨 | KIS-AUTH-1~5, 10~16, 20~26, 30~40, 48, 53~58, 토큰 발급 오류의 분류 |
+| 옮김 | KIS-AUTH-41~47 → [core-token-store](core-token-store.md)의 CORE-TOKEN-2~8 |
 | 초안 | KIS-AUTH-50~52 (만료된 토큰의 오류 코드를 실측한 뒤 확정함) |
 
 ## 범위
@@ -28,65 +29,52 @@
 - 빌더의 모드 전환과 `Trading` 구현 여부. 클라이언트 명세에서 다룹니다.
 - 요청의 시간 제한, 연결 관리, rate limiter. 각각의 명세에서 다룹니다.
 
-`TokenStore`, `TokenKey`, `StoredToken`, 두 저장소 구현, 오류 타입은 `hoga-core`에 있고 `hoga-kis`가 다시 내보냅니다(ADR-0002, ADR-0016). `Credentials`와 빌더는 `hoga-kis`에 있습니다.
+`TokenStore`, `TokenKey`, `StoredToken`, 두 저장소 구현, 오류 타입은 `hoga-core`에 있고 `hoga-kis`가 다시 내보냅니다(ADR-0002, ADR-0016). 그 동작은 [core-token-store](core-token-store.md)가 정합니다. `Credentials`와 빌더는 `hoga-kis`에 있습니다.
 
 ## 공개 API
 
 ```rust
-/// 앱 키와 시크릿. Debug는 값을 출력하지 않는다.
-pub struct Credentials { /* 비공개 */ }
+/// 앱 키와 시크릿. 어느 환경의 키인지가 타입에 들어 있다. Debug는 값을 출력하지 않는다.
+pub struct Credentials<E: Environment> { /* 비공개 */ }
 
-impl Credentials {
-    pub fn new(app_key: impl Into<String>, app_secret: impl Into<String>) -> Result<Self>;
+impl Credentials<PaperEnvironment> {
+    pub fn paper(app_key: impl Into<String>, app_secret: impl Into<String>) -> Result<Self>;
 }
 
-impl<M> KisBuilder<M> {
-    pub fn credentials(self, credentials: Credentials) -> Self;
+impl Credentials<LiveEnvironment> {
+    pub fn live(app_key: impl Into<String>, app_secret: impl Into<String>) -> Result<Self>;
+}
+
+impl<M: Mode, S> KisBuilder<M, NoCredentials, S> {
+    /// 모드와 같은 환경의 인증 정보만 받는다.
+    pub fn credentials(self, credentials: Credentials<M::Environment>) -> KisBuilder<M, HasCredentials, S>;
     /// 빌더의 모드에 해당하는 환경 변수에서 읽는다.
-    pub fn credentials_from_env(self) -> Result<Self>;
+    pub fn credentials_from_env(self) -> Result<KisBuilder<M, HasCredentials, S>>;
+}
+
+impl<M, C, S> KisBuilder<M, C, S> {
     /// 만료 몇 분 전부터 갱신을 시도할지. 기본값 10분.
     pub fn token_refresh_margin(self, margin: Duration) -> Self;
 }
 
 /// 토큰 저장 방식은 셋 중 하나를 반드시 고른다. 고르기 전의 빌더에는 `build()`가 없다.
-impl<M> KisBuilder<M, NoTokenStore> {
+impl<M, C> KisBuilder<M, C, NoTokenStore> {
     /// 메모리에만 둔다. 프로세스를 1분 안에 다시 띄우면 발급 제한에 걸린다.
-    pub fn token_in_memory(self) -> KisBuilder<M, HasTokenStore>;
+    pub fn token_in_memory(self) -> KisBuilder<M, C, HasTokenStore>;
     /// 지정한 디렉터리에 파일로 둔다.
-    pub fn token_cache_dir(self, dir: impl Into<PathBuf>) -> Result<KisBuilder<M, HasTokenStore>>;
-    /// 직접 구현한 저장소를 쓴다.
-    pub fn token_store(self, store: impl TokenStore) -> KisBuilder<M, HasTokenStore>;
-}
-
-/// 토큰 한 벌을 가리키는 이름. 비밀값을 담지 않는다.
-pub struct TokenKey { /* 증권사, 환경, 앱 키의 지문 */ }
-
-pub struct StoredToken { /* 토큰(비밀값), 만료 시각(jiff::Timestamp) */ }
-
-pub trait TokenStore: Send + Sync + 'static {
-    fn load<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<Option<StoredToken>>>;
-    fn save<'a>(&'a self, key: &'a TokenKey, token: &'a StoredToken) -> BoxFuture<'a, Result<()>>;
-    fn remove<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<()>>;
-}
-
-pub struct MemoryTokenStore { /* 비공개 */ }
-pub struct FileTokenStore { /* 비공개 */ }
-
-impl FileTokenStore {
-    /// 토큰 파일을 둘 디렉터리를 받는다.
-    pub fn new(dir: impl Into<PathBuf>) -> Result<Self>;
+    pub fn token_cache_dir(self, dir: impl Into<PathBuf>) -> Result<KisBuilder<M, C, HasTokenStore>>;
+    /// 직접 구현한 저장소를 쓴다. `Arc`로 감싼 저장소도 받는다.
+    pub fn token_store(self, store: impl TokenStore) -> KisBuilder<M, C, HasTokenStore>;
 }
 ```
 
-빌더의 전체 모습은 [kis-client](kis-client.md)에 있습니다. 인증 정보도 같은 방식으로, 넣기 전에는 `build()`가 없습니다.
-
-`TokenStore`는 `dyn`으로 보관하므로 future를 박싱해 돌려줍니다. 호출이 하루에 몇 번뿐이라 박싱 비용은 문제가 되지 않습니다.
+빌더의 전체 모습은 [kis-client](kis-client.md)에, 토큰 저장소의 타입은 [core-token-store](core-token-store.md)에 있습니다. 인증 정보도 토큰 저장 방식과 같은 방식으로, 넣기 전에는 `build()`가 없습니다.
 
 ## 요구 사항
 
 ### 인증 정보
 
-- **KIS-AUTH-1**: `Credentials::new`는 앱 키나 시크릿이 비어 있거나 공백 문자를 포함하면 `Configuration` 오류를 돌려준다. 길이와 문자 종류는 검사하지 않는다.
+- **KIS-AUTH-1**: `Credentials::paper`와 `Credentials::live`는 앱 키나 시크릿이 비어 있거나, 공백 문자를 포함하거나, 보이는 ASCII 문자(`!`~`~`)가 아닌 문자를 포함하면 `Configuration` 오류를 돌려준다. 길이는 검사하지 않는다. 검사를 통과한 값은 항상 HTTP 헤더 값이 되므로, 요청에 붙일 헤더 값은 만들 때 한 번 만들고 디버그 출력에서 가려지게 표시한다(ADR-0011).
 - **KIS-AUTH-2**: `credentials_from_env`는 빌더의 모드에 해당하는 변수만 읽는다. `Paper`는 `HOGA_KIS_PAPER_APP_KEY`와 `HOGA_KIS_PAPER_APP_SECRET`을, `LiveReadOnly`와 `LiveTrading`은 `HOGA_KIS_LIVE_APP_KEY`와 `HOGA_KIS_LIVE_APP_SECRET`을 읽는다.
 - **KIS-AUTH-3**: 필요한 변수가 없거나 KIS-AUTH-1을 통과하지 못하면 `credentials_from_env`는 `Configuration` 오류를 돌려준다. 오류 메시지에는 변수 이름이 들어가고 값은 들어가지 않는다.
 - **KIS-AUTH-4**: hoga는 `.env` 파일을 읽지 않는다. 프로세스의 환경 변수만 읽는다.
@@ -97,11 +85,10 @@ impl FileTokenStore {
 - **KIS-AUTH-10**: 발급 요청은 `POST /oauth2/tokenP`이며, 본문은 `grant_type`(`client_credentials`), `appkey`, `appsecret`을 담은 JSON이다. 접속 주소는 모드의 환경을 따른다.
 - **KIS-AUTH-11**: 응답의 `access_token`을 토큰으로, `access_token_token_expired`를 만료 시각으로 쓴다. `expires_in`은 읽지 않는다.
 - **KIS-AUTH-12**: `access_token_token_expired`는 `YYYY-MM-DD HH:MM:SS` 형식의 한국 표준시(UTC+9)로 해석해 `jiff::Timestamp`로 바꾼다(ADR-0015).
-- **KIS-AUTH-13**: HTTP 200 응답에 `access_token`이 없거나 비어 있으면, 또는 만료 시각이 없거나 해석할 수 없거나 현재 시각보다 이르면 `Decode` 오류이며 그 토큰은 쓰지 않는다.
+- **KIS-AUTH-13**: HTTP 200 응답에 `access_token`이 없거나 비어 있거나 HTTP 헤더에 쓸 수 없는 문자(CORE-TOKEN-10)를 포함하면, 또는 만료 시각이 없거나 해석할 수 없거나 현재 시각보다 이르면 `Decode` 오류이며 그 토큰은 쓰지 않는다.
 - **KIS-AUTH-14**: hoga는 발급 요청을 자동으로 다시 보내지 않는다. 시간 초과도 마찬가지다. 발급 요청은 매번 새 연결로 나가므로 HTTP 라이브러리도 그 요청을 다시 보내지 않는다(KIS-HTTP-43과 같은 이유).
 - **KIS-AUTH-15**: 한 프로세스 안에서 같은 `TokenKey`에 대한 발급 요청은 직전 발급 요청을 보낸 뒤 61초가 지나야 다시 보낼 수 있다. 직전 요청의 성공 여부와 무관하다. 이 상태는 같은 `TokenKey`와 같은 접속 주소로 만든 모든 클라이언트가 공유한다(ADR-0009의 등록부).
-
-- **KIS-AUTH-16**: 발급 요청은 보내기 직전에 rate limiter를 거치며, 주문과 같은 순서로 차례를 기다린다(ADR-0009). 제한기가 거부하면 요청은 나가지 않는다.
+- **KIS-AUTH-16**: 발급 요청은 보내기 직전에 rate limiter를 거치며, 주문과 같은 순서로 차례를 기다린다(ADR-0009). `when_limited`의 설정과 무관하게 차례가 올 때까지 기다린다. 토큰이 없으면 어떤 요청도 나갈 수 없기 때문이다. 제한기가 오류를 돌려주면 요청은 나가지 않으며, 나가지 않은 요청은 KIS-AUTH-15의 "보낸 발급 요청"으로 세지 않는다.
 
 ### 토큰을 얻는 순서
 
@@ -109,9 +96,9 @@ impl FileTokenStore {
 - **KIS-AUTH-21**: "쓸 수 있는 토큰"은 만료 시각이 현재 시각보다 늦은 토큰이다. "갱신할 토큰"은 쓸 수 있지만 만료까지 남은 시간이 갱신 여유(`token_refresh_margin`)보다 짧은 토큰이다.
 - **KIS-AUTH-22**: `build()`는 쓸 수 있는 토큰을 얻은 뒤에 클라이언트를 돌려준다. 얻지 못하면 그 오류를 돌려준다. 잘못된 인증 정보는 첫 요청이 아니라 `build()`에서 드러난다.
 - **KIS-AUTH-23**: 발급에 성공하면 토큰을 메모리에 두고 저장소에 저장한다. 저장에 실패해도 그 토큰으로 요청을 계속하며, 실패를 `tracing`에 경고로 남긴다.
-- **KIS-AUTH-24**: 저장소에서 읽기에 실패하면 토큰이 없는 것으로 보고 다음 단계로 가며, 실패를 `tracing`에 경고로 남긴다. KIS-AUTH-43의 권한 오류는 예외다.
+- **KIS-AUTH-24**: 저장소에서 읽기에 실패하면 토큰이 없는 것으로 보고 다음 단계로 가며, 실패를 `tracing`에 경고로 남긴다. 저장소의 권한 오류(`Configuration`, CORE-TOKEN-4)는 예외로, 그 오류를 돌려준다.
+- **KIS-AUTH-25**: 모든 API 요청은 `authorization: Bearer <토큰>` 헤더와 함께 `appkey`, `appsecret` 헤더를 붙인다. `authorization` 헤더 값은 토큰을 메모리에 둘 때 한 번 만들어 두고 디버그 출력에서 가려지게 표시한다.
 - **KIS-AUTH-26**: `build()`의 발급 요청이 `EGW00133`(발급 제한)으로 거부되고 KIS-AUTH-38로도 토큰을 얻지 못하면, `build()`는 기다리지 않고 `RateLimited` 오류를 돌려준다. 오류 메시지에는 발급이 1분에 한 번으로 제한된다는 내용이 들어간다.
-- **KIS-AUTH-25**: 모든 API 요청은 `authorization: Bearer <토큰>` 헤더와 함께 `appkey`, `appsecret` 헤더를 붙인다.
 
 ### 갱신
 
@@ -126,6 +113,15 @@ impl FileTokenStore {
 - **KIS-AUTH-38**: 발급 요청이 `EGW00133`(발급 제한)으로 거부되면 저장소를 한 번 다시 읽는다. 쓸 수 있는 토큰이 있으면 그것을 쓴다. 같은 키를 쓰는 다른 프로세스가 방금 발급받은 경우다.
 - **KIS-AUTH-39**: 같은 발급 상태를 쓰는 클라이언트와 그 복제본이 모두 해제되면 진행 중인 갱신도 끝난다. 남아서 도는 작업이 없다.
 
+### 믿지 않는 입력과 막힌 저장소
+
+- **KIS-AUTH-53**: 저장소의 읽기와 쓰기는 각각 10초 안에 끝나야 한다. 넘으면 `Storage` 오류로 보고 KIS-AUTH-23, KIS-AUTH-24를 따른다. 응답하지 않는 저장소가 토큰을 기다리는 요청을 끝없이 붙잡지 않게 한다.
+- **KIS-AUTH-54**: 발급 응답의 만료 시각이 현재 시각에서 25시간보다 멀면 25시간 뒤로 줄여서 쓴다. 한국투자증권의 토큰은 24시간 유효하며, 한 시간은 시계 차이를 위한 여유다.
+- **KIS-AUTH-55**: 저장소에서 읽은 토큰의 만료 시각이 현재 시각에서 25시간보다 멀면 쓰지 않고 토큰이 없는 것으로 본다. 그 사실을 `tracing`에 경고로 남긴다.
+- **KIS-AUTH-56**: 토큰을 얻는 작업이 결과를 알리지 못하고 사라지면(패닉, 런타임 종료), 기다리던 요청은 `Other` 오류를 받고 다음 요청은 새 작업을 시작한다. 사라진 작업이 자리를 계속 차지하지 않는다.
+- **KIS-AUTH-57**: 새로 발급받은 토큰은 저장소에 저장한 뒤(또는 KIS-AUTH-53의 시간 제한을 넘긴 뒤)에 기다리는 요청에 알린다. 알린 직후 프로세스가 끝나도 토큰이 남게 하기 위해서다.
+- **KIS-AUTH-58**: 같은 `TokenKey`와 같은 접속 주소의 발급 상태를 다른 시크릿으로 만든 클라이언트가 살아 있으면, 새 클라이언트의 `build()`는 `Configuration` 오류를 돌려준다. 오류에는 시크릿이 들어가지 않는다. 섞어 쓰면 한쪽의 요청이 모두 거부되고 그쪽의 발급 실패가 다른 쪽의 발급을 61초 동안 막기 때문이다.
+
 ### 증권사가 토큰을 거부할 때
 
 - **KIS-AUTH-50**: API 응답이 토큰 무효(`EGW00121`)이면 그 토큰을 메모리와 저장소에서 지운다.
@@ -134,14 +130,8 @@ impl FileTokenStore {
 
 ### 저장소
 
-- **KIS-AUTH-40**: `TokenKey`는 증권사(`kis`), 환경(`paper` 또는 `live`), 앱 키의 SHA-256 지문으로 이루어진다. `LiveReadOnly`와 `LiveTrading`은 같은 환경이며 토큰을 함께 쓴다.
-- **KIS-AUTH-41**: 저장되는 내용은 토큰, 만료 시각, 형식 버전뿐이다. 앱 키와 시크릿은 어떤 형태로도 저장하지 않는다.
-- **KIS-AUTH-42**: `FileTokenStore`는 `TokenKey`마다 파일 하나를 쓴다. 파일 이름은 증권사, 환경, 지문의 앞 16자로 만든다. 증권사와 환경의 표기는 영문 소문자와 숫자만 받으며, 그 밖의 문자가 있으면 `TokenKey`를 만들 때 `Configuration` 오류다. 파일 이름이 디렉터리를 벗어나지 않게 하기 위해서다.
-- **KIS-AUTH-43**: 유닉스 계열에서 토큰 파일은 권한 `0600`으로 만든다. 이미 있는 파일을 소유자 외의 사용자가 읽거나 쓸 수 있으면 읽지 않고 `Configuration` 오류를 돌려준다. 이 오류는 `build()`를 실패시킨다.
-- **KIS-AUTH-44**: 디렉터리가 없으면 권한 `0700`으로 만든다. 이미 있는 디렉터리를 소유자 외의 사용자가 쓸 수 있으면 `FileTokenStore::new`가 `Configuration` 오류를 돌려준다.
-- **KIS-AUTH-45**: 저장은 같은 디렉터리의 임시 파일에 쓴 뒤 이름을 바꾸는 방식으로 한다. 쓰는 도중 프로세스가 중단되어도 기존 파일은 온전하다.
-- **KIS-AUTH-46**: 파일의 내용을 해석할 수 없거나 형식 버전을 모르면 토큰이 없는 것으로 본다(KIS-AUTH-24). 다음 저장에서 덮어쓴다.
-- **KIS-AUTH-47**: `MemoryTokenStore`는 디스크에 아무것도 쓰지 않는다.
+- **KIS-AUTH-40**: 한국투자증권의 `TokenKey`(CORE-TOKEN-1)는 증권사 표기 `kis`, 환경 표기 `paper` 또는 `live`, 앱 키로 만든다. `LiveReadOnly`와 `LiveTrading`은 같은 환경이며 토큰을 함께 쓴다.
+- **KIS-AUTH-41 ~ KIS-AUTH-47**: 증권사와 무관한 저장소의 동작이라 [core-token-store](core-token-store.md)의 CORE-TOKEN-2~8로 옮겼다. 이 식별자는 다시 쓰지 않는다. 저장소에서 권한 오류(CORE-TOKEN-4)가 나면 `build()`가 실패한다.
 - **KIS-AUTH-48**: 저장 방식을 고르지 않은 빌더로 `build()`를 호출하는 코드는 컴파일되지 않는다. hoga는 저장 방식과 파일 경로의 기본값을 정하지 않는다(ADR-0008).
 
 ## 내부 구조
@@ -149,9 +139,12 @@ impl FileTokenStore {
 공개 API가 아니며 구현의 뼈대를 적어 둡니다.
 
 - 토큰을 얻는 일(저장소 읽기, 발급 요청, 저장)은 요청과 별개의 작업에서 합니다. 그래서 그 일을 시작하게 만든 요청이 버려져도 끝까지 진행되고(KIS-AUTH-34), 기다리는 요청들은 그 작업의 결과를 함께 받습니다(KIS-AUTH-32).
-- 메모리의 토큰, 직전 발급 시각과 오류, 진행 중인 작업은 `hoga-core`의 등록부(`SharedRegistry`)로 공유합니다. 이름은 호출 제한기와 같은 `SharedKey`입니다.
+- 메모리의 토큰, 직전 발급 시각과 오류, 진행 중인 작업은 `hoga-core`의 등록부(`hoga_core::broker::SharedRegistry`)로 공유합니다. 이름은 호출 제한기와 같은 `SharedKey`입니다. 상태를 쓰는 쪽이 모두 해제되면 등록부의 항목도 저절로 지워집니다.
 - 작업은 공유 상태를 약한 참조로만 들고, 상태는 해제될 때 작업을 중단시킵니다(KIS-AUTH-39).
-- 발급 요청을 보내는 곳과 시계는 내부 trait(`Issuer`, `Clock`)으로 끼웁니다. 시험은 가짜 발급기와 멈춘 시계로 만료와 61초 제한을 기다리지 않고 확인합니다.
+- 진행 중인 작업의 자리는 작업에 넘기는 값(`Slot`)이 해제될 때 비워집니다. 작업이 패닉하거나 실행되지 못하고 버려져도 그렇습니다(KIS-AUTH-56). 자리를 비우지 못한 경우에도 작업이 끝났는지(`is_finished`)를 보고 새 작업을 띄웁니다.
+- 발급 시각은 제한기의 차례를 받은 뒤, 보내기 직전에 남깁니다(KIS-AUTH-16).
+- 발급 응답의 거부는 다른 요청과 같은 판정 표(KIS-HTTP-30~34)로 분류합니다. 본문을 읽는 부분도 같은 함수를 씁니다.
+- 발급 요청을 보내는 곳, 제한기, 시계는 내부 trait(`Issuer`, `Limiter`, `Clock`)으로 끼웁니다. 시험은 가짜 발급기와 멈춘 시계로 만료와 61초 제한을 기다리지 않고 확인합니다. 요청마다 동적 디스패치와 future 하나의 할당이 생기지만 요청 한 번의 왕복(수십 ms)에 비하면 무시할 만합니다.
 
 ## 오류
 
@@ -159,10 +152,10 @@ impl FileTokenStore {
 
 | 분류 | 뜻 |
 |---|---|
-| `Configuration` | hoga의 설정이 잘못됨. 인증 정보가 없거나 형식이 틀린 경우, 토큰 파일이나 디렉터리의 권한이 너무 넓은 경우. 요청을 보내기 전에 드러남 |
-| `Storage` | 토큰 저장소를 읽거나 쓰지 못함 |
+| `Configuration` | hoga의 설정이 잘못됨. 인증 정보가 없거나 형식이 틀린 경우, 토큰 파일이나 디렉터리의 권한이 너무 넓은 경우, 같은 앱 키를 다른 시크릿으로 쓰는 경우(KIS-AUTH-58). 요청을 보내기 전에 드러남 |
+| `Storage` | 토큰 저장소를 읽거나 쓰지 못함. 시간 제한을 넘은 경우를 포함(KIS-AUTH-53) |
 
-토큰 발급 요청의 오류입니다. 응답은 HTTP 403이고 본문에 `error_code`와 `error_description`이 있습니다.
+토큰 발급 요청의 오류입니다. 응답은 HTTP 403이고 본문에 `error_code`와 `error_description`이 있습니다. 분류는 모든 요청에 공통인 표(KIS-HTTP-33)를 따르며, 판정할 수 없는 응답은 HTTP 상태로 분류합니다(KIS-HTTP-34).
 
 | 응답 | 분류 | 재시도 가능 |
 |---|---|---|
@@ -173,7 +166,8 @@ impl FileTokenStore {
 | `EGW00133` 발급 제한 (1분에 1회) | `RateLimited` | 예 |
 | 그 밖의 `error_code` | `Other` | 아니오 |
 | 연결 실패, 시간 초과 | `Transport` | 예 |
-| 본문을 해석할 수 없음, KIS-AUTH-13 | `Decode` | 아니오 |
+| 200이 아닌데 판정할 수 없는 본문 | HTTP 상태에 따름(KIS-HTTP-34) | 분류에 따름 |
+| HTTP 200인데 해석할 수 없음, KIS-AUTH-13 | `Decode` | 아니오 |
 
 API 요청에서 인증과 관련된 오류입니다. 응답은 HTTP 500이고 본문에 `rt_cd`, `msg_cd`, `msg1`이 있습니다.
 
@@ -192,8 +186,8 @@ API 요청에서 인증과 관련된 오류입니다. 응답은 HTTP 500이고 �
 - **같은 키를 쓰는 여러 프로세스**: 파일 저장소를 함께 쓰면 토큰을 공유합니다(KIS-AUTH-33, KIS-AUTH-38). 두 프로세스가 같은 순간에 발급을 요청하면 한쪽은 `EGW00133`을 받고 저장소에서 상대의 토큰을 읽습니다. 상대가 아직 저장하기 전이면 그 요청은 실패합니다.
 - **저장소를 함께 쓰지 않는 여러 프로세스**: 서로의 발급을 알 수 없어 `EGW00133`으로 실패할 수 있습니다. 메모리 저장을 고른 프로그램을 1분 안에 다시 띄우는 경우도 같습니다(KIS-AUTH-26). `token_in_memory()`의 문서에 이 사실을 적습니다.
 - **같은 키로 만든 여러 클라이언트**: 한 프로세스 안에서는 발급 상태를 공유하므로 발급 요청이 겹치지 않습니다(KIS-AUTH-15, KIS-AUTH-32). 저장 방식을 서로 다르게 골랐다면 발급받은 토큰은 발급을 수행한 클라이언트의 저장소에만 저장됩니다.
-- **권한 모델이 다른 운영체제**: KIS-AUTH-43과 KIS-AUTH-44의 권한 검사와 설정을 하지 않습니다. 문서에 이 사실을 적습니다.
-- **동시 저장**: 두 프로세스가 같은 파일을 동시에 저장하면 나중에 이름을 바꾼 쪽이 남습니다. 어느 쪽이든 온전한 파일입니다.
+- **저장소와 파일의 경계 조건**: [core-token-store](core-token-store.md)에 있습니다.
+- **오래 기다린 요청의 토큰**: 토큰을 받은 뒤 제한기에서 오래 기다린 요청은 그사이 만료된 토큰을 들고 나갈 수 있습니다. 갱신 여유(기본 10분)가 제한기의 대기보다 길면 일어나지 않으며, 일어나면 KIS-AUTH-50~52가 처리합니다.
 
 ## 열린 질문
 

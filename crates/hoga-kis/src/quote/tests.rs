@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use hoga_core::{LiveReadOnly, LiveTrading, Paper, RateLimiter};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::RetryPolicy;
@@ -69,11 +69,10 @@ fn samsung() -> Symbol {
 }
 
 fn retrying(max_attempts: u32) -> RetryPolicy {
-    RetryPolicy::new(
-        NonZeroU32::new(max_attempts).unwrap(),
-        Duration::from_millis(1),
-        Duration::from_millis(1),
-    )
+    RetryPolicy::default()
+        .with_max_attempts(NonZeroU32::new(max_attempts).unwrap())
+        .with_base_delay(Duration::from_millis(1))
+        .with_max_delay(Duration::from_millis(1))
 }
 
 /// 토큰을 받은 클라이언트. 호출 제한은 꺼 둔다.
@@ -547,7 +546,7 @@ async fn kis_quote_22_not_found_is_not_retried() {
 
 #[test]
 fn kis_quote_23_a_quote_is_a_plain_value() {
-    fn assert_value<T: Clone + std::fmt::Debug + PartialEq + Send + Sync>() {}
+    fn assert_value<T: Clone + std::fmt::Debug + Eq + Send + Sync>() {}
 
     assert_value::<Quote>();
 }

@@ -1,9 +1,23 @@
 //! 요청의 표현. 조회와 변경을 타입으로 구분한다 (KIS-HTTP-40).
 
-use std::marker::PhantomData;
-
+use hoga_core::broker::ErrorExt;
 use hoga_core::{Error, ErrorKind, Result};
 use serde::Serialize;
+
+use super::RequestClass;
+
+/// 요청의 종류. [`Query`]와 [`Mutation`]만 구현한다.
+///
+/// 종류마다 담는 내용, 우선순위, HTTP 메서드가 정해져 있다. 조회의 쿼리 파라미터를 변경
+/// 요청에 붙이거나 그 반대로 하는 코드는 컴파일되지 않는다.
+pub(crate) trait Kind {
+    /// 요청에 담는 내용.
+    type Payload: std::fmt::Debug + Send;
+    /// 제한기와 기록에 쓰는 구분.
+    const CLASS: RequestClass;
+    /// HTTP 메서드의 이름.
+    const METHOD: &'static str;
+}
 
 /// 조회 요청의 표시. 값이 없는 타입이다.
 #[derive(Debug)]
@@ -13,59 +27,55 @@ pub(crate) enum Query {}
 #[derive(Debug)]
 pub(crate) enum Mutation {}
 
+impl Kind for Query {
+    /// `GET`의 쿼리 문자열로 보내는 파라미터.
+    type Payload = Vec<(&'static str, String)>;
+    const CLASS: RequestClass = RequestClass::Query;
+    const METHOD: &'static str = "GET";
+}
+
+impl Kind for Mutation {
+    /// `POST`의 본문으로 보내는 JSON.
+    type Payload = Vec<u8>;
+    const CLASS: RequestClass = RequestClass::Mutation;
+    const METHOD: &'static str = "POST";
+}
+
 /// 요청 하나.
 ///
 /// `K`는 [`Query`]이거나 [`Mutation`]이다. 재시도하는 경로는 `Request<Query>`만 받으므로
 /// 변경 요청을 그 경로에 넘기는 코드는 컴파일되지 않는다.
 #[derive(Debug)]
-pub(crate) struct Request<K> {
-    pub(super) parts: Parts,
-    kind: PhantomData<fn() -> K>,
-}
-
-/// 조회와 변경에 공통인 내용.
-#[derive(Debug, Clone)]
-pub(super) struct Parts {
+pub(crate) struct Request<K: Kind> {
     pub(super) path: &'static str,
     pub(super) tr_id: &'static str,
-    pub(super) payload: Payload,
-}
-
-#[derive(Debug, Clone)]
-pub(super) enum Payload {
-    /// `GET`의 쿼리 문자열로 보내는 파라미터.
-    Query(Vec<(&'static str, String)>),
-    /// `POST`의 본문으로 보내는 JSON.
-    Body(Vec<u8>),
+    pub(super) payload: K::Payload,
 }
 
 impl Request<Query> {
     /// `GET` 조회 요청을 만든다.
     pub(crate) fn get(path: &'static str, tr_id: &'static str) -> Self {
         Self {
-            parts: Parts {
-                path,
-                tr_id,
-                payload: Payload::Query(Vec::new()),
-            },
-            kind: PhantomData,
+            path,
+            tr_id,
+            payload: Vec::new(),
         }
     }
 
     /// 쿼리 파라미터를 더한다.
     #[must_use]
     pub(crate) fn param(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        match &mut self.parts.payload {
-            Payload::Query(params) => params.push((name, value.into())),
-            // 조회 요청은 `get`으로만 만들어지므로 본문을 가진 조회는 없다.
-            Payload::Body(_) => {}
-        }
+        self.payload.push((name, value.into()));
         self
     }
 }
 
 impl Request<Mutation> {
     /// `POST` 변경 요청을 만든다. 파라미터는 JSON 본문으로 보낸다.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "주문 기능이 붙기 전이라 쓰는 곳이 테스트뿐이다")
+    )]
     pub(crate) fn post(
         path: &'static str,
         tr_id: &'static str,
@@ -76,15 +86,12 @@ impl Request<Mutation> {
                 ErrorKind::InvalidRequest,
                 "요청 본문을 JSON으로 바꿀 수 없습니다",
             )
-            .with_order_not_placed()
+            .order_not_placed()
         })?;
         Ok(Self {
-            parts: Parts {
-                path,
-                tr_id,
-                payload: Payload::Body(body),
-            },
-            kind: PhantomData,
+            path,
+            tr_id,
+            payload: body,
         })
     }
 }

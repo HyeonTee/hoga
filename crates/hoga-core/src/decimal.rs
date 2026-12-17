@@ -35,40 +35,118 @@ fn parse(text: &str) -> Option<Decimal> {
     Decimal::from_str_exact(text).ok()
 }
 
-macro_rules! decimal_type {
-    (
-        $(#[$doc:meta])*
-        $name:ident, $what:literal, $check:expr, $rule:literal, from: [$($int:ty),+]
-    ) => {
-        $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-        pub struct $name(Decimal);
+/// 0이면 부호를 지운다. 소수 자릿수는 그대로 둔다 (`-0.00`은 `0.00`).
+fn normalize(mut value: Decimal) -> Decimal {
+    if value.is_zero() {
+        value.set_sign_positive(true);
+    }
+    value
+}
 
+/// 다섯 타입에 공통인 부분.
+macro_rules! decimal_common {
+    ($name:ident, $what:literal) => {
         impl $name {
             /// 0.
             pub const ZERO: Self = Self(Decimal::ZERO);
-
-            /// 십진수에서 만든다.
-            ///
-            /// # Errors
-            ///
-            /// 값이 허용 범위를 벗어나면 [`ErrorKind::InvalidRequest`].
-            pub fn new(value: Decimal) -> Result<Self> {
-                let check: fn(&Decimal) -> bool = $check;
-                if check(&value) {
-                    Ok(Self(value))
-                } else {
-                    Err(Error::new(
-                        ErrorKind::InvalidRequest,
-                        concat!($what, "의 값이 허용 범위를 벗어났습니다. ", $rule),
-                    ))
-                }
-            }
 
             /// 값을 십진수로 꺼낸다. hoga가 정의하지 않은 계산에 쓴다.
             #[must_use]
             pub fn as_decimal(&self) -> Decimal {
                 self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Display::fmt(&self.0, f)
+            }
+        }
+
+        impl Serialize for $name {
+            /// JSON 숫자가 아닌 문자열로 내보낸다. 숫자를 부동소수점으로 읽는 도구에서
+            /// 값이 바뀌지 않게 하기 위해서다.
+            fn serialize<S: Serializer>(
+                &self,
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error> {
+                serializer.collect_str(&self.0)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(
+                deserializer: D,
+            ) -> std::result::Result<Self, D::Error> {
+                struct Visitor;
+
+                impl serde::de::Visitor<'_> for Visitor {
+                    type Value = $name;
+
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str(concat!($what, "을(를) 나타내는 십진 문자열"))
+                    }
+
+                    fn visit_str<E: serde::de::Error>(
+                        self,
+                        text: &str,
+                    ) -> std::result::Result<$name, E> {
+                        // 받은 값은 오류에 넣지 않는다.
+                        text.parse()
+                            .map_err(|_| E::custom(concat!($what, "의 표기가 올바르지 않습니다")))
+                    }
+                }
+
+                deserializer.deserialize_str(Visitor)
+            }
+        }
+    };
+}
+
+fn not_decimal(what: &'static str) -> Error {
+    Error::new(
+        ErrorKind::InvalidRequest,
+        format!("{what}의 표기가 십진수가 아닙니다"),
+    )
+}
+
+/// 0 이상 100조 이하만 받는 타입. 만들 때 범위를 검사하므로 생성이 실패할 수 있다.
+macro_rules! bounded_decimal {
+    (
+        $(#[$doc:meta])*
+        $name:ident, $what:literal, from: [$($int:ty),+]
+    ) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(Decimal);
+
+        impl $name {
+            /// 십진수에서 만든다. 0 이상 100조 이하여야 한다.
+            ///
+            /// # Errors
+            ///
+            /// 값이 범위를 벗어나면 [`ErrorKind::InvalidRequest`].
+            pub fn new(value: Decimal) -> Result<Self> {
+                let value = normalize(value);
+                if value.is_sign_negative() || value > LIMIT {
+                    return Err(Error::new(
+                        ErrorKind::InvalidRequest,
+                        concat!($what, "의 값이 허용 범위를 벗어났습니다. 0 이상 100조 이하여야 합니다"),
+                    ));
+                }
+                Ok(Self(value))
+            }
+
+            /// 두 값을 더한다. 100조를 넘으면 `None`이다.
+            #[must_use]
+            pub fn checked_add(self, other: Self) -> Option<Self> {
+                self.0.checked_add(other.0).and_then(|sum| Self::new(sum).ok())
+            }
+
+            /// 값을 뺀다. 결과가 음수면 `None`이다.
+            #[must_use]
+            pub fn checked_sub(self, other: Self) -> Option<Self> {
+                self.0.checked_sub(other.0).and_then(|difference| Self::new(difference).ok())
             }
         }
 
@@ -79,13 +157,7 @@ macro_rules! decimal_type {
             ///
             /// 오류 메시지에는 받은 문자열이 들어가지 않는다.
             fn from_str(text: &str) -> Result<Self> {
-                let value = parse(text).ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::InvalidRequest,
-                        concat!($what, "의 표기가 십진수가 아닙니다"),
-                    )
-                })?;
-                Self::new(value)
+                Self::new(parse(text).ok_or_else(|| not_decimal($what))?)
             }
         }
 
@@ -100,58 +172,64 @@ macro_rules! decimal_type {
         $(
             impl From<$int> for $name {
                 fn from(value: $int) -> Self {
+                    // 이 정수 타입의 값은 모두 범위 안이다.
                     Self(Decimal::from(value))
                 }
             }
         )+
 
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                fmt::Display::fmt(&self.0, f)
-            }
-        }
-
-        impl Serialize for $name {
-            /// JSON 숫자가 아닌 문자열로 내보낸다. 숫자를 부동소수점으로 읽는 도구에서
-            /// 값이 바뀌지 않게 하기 위해서다.
-            fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-                serializer.collect_str(&self.0)
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-                struct Visitor;
-
-                impl serde::de::Visitor<'_> for Visitor {
-                    type Value = $name;
-
-                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                        f.write_str(concat!($what, "을(를) 나타내는 십진 문자열"))
-                    }
-
-                    fn visit_str<E: serde::de::Error>(self, text: &str) -> std::result::Result<$name, E> {
-                        // 받은 값은 오류에 넣지 않는다.
-                        text.parse().map_err(|_| E::custom(concat!($what, "의 표기가 올바르지 않습니다")))
-                    }
-                }
-
-                deserializer.deserialize_str(Visitor)
-            }
-        }
+        decimal_common!($name, $what);
     };
 }
 
-fn in_unsigned_range(value: &Decimal) -> bool {
-    // `Decimal`은 0의 부호를 지우므로 음의 0은 여기서 음수가 아니다.
-    !value.is_sign_negative() && *value <= LIMIT
+/// 음수를 받는 타입. 모든 십진수가 유효하므로 생성이 실패하지 않는다.
+macro_rules! signed_decimal {
+    (
+        $(#[$doc:meta])*
+        $name:ident, $what:literal, from: [$($int:ty),+]
+    ) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+        pub struct $name(Decimal);
+
+        impl $name {
+            /// 십진수에서 만든다. 모든 값을 받는다.
+            #[must_use]
+            pub fn new(value: Decimal) -> Self {
+                Self(normalize(value))
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = Error;
+
+            /// 십진 표기에서 만든다. 부호(`-`), 숫자, 소수점 하나만 받는다.
+            ///
+            /// 오류 메시지에는 받은 문자열이 들어가지 않는다.
+            fn from_str(text: &str) -> Result<Self> {
+                Ok(Self::new(parse(text).ok_or_else(|| not_decimal($what))?))
+            }
+        }
+
+        impl From<Decimal> for $name {
+            fn from(value: Decimal) -> Self {
+                Self::new(value)
+            }
+        }
+
+        $(
+            impl From<$int> for $name {
+                fn from(value: $int) -> Self {
+                    Self(Decimal::from(value))
+                }
+            }
+        )+
+
+        decimal_common!($name, $what);
+    };
 }
 
-fn any(_: &Decimal) -> bool {
-    true
-}
-
-decimal_type! {
+bounded_decimal! {
     /// 가격. 0 이상 100조 이하다.
     ///
     /// ```
@@ -181,10 +259,10 @@ decimal_type! {
     ///
     /// let price = Price::from(180800.0_f64);
     /// ```
-    Price, "가격", in_unsigned_range, "0 이상 100조 이하여야 합니다", from: [u32]
+    Price, "가격", from: [u32]
 }
 
-decimal_type! {
+bounded_decimal! {
     /// 수량. 0 이상 100조 이하다.
     ///
     /// ```
@@ -194,10 +272,10 @@ decimal_type! {
     /// assert!(volume > Quantity::from(1_u32));
     /// # Ok::<(), hoga_core::Error>(())
     /// ```
-    Quantity, "수량", in_unsigned_range, "0 이상 100조 이하여야 합니다", from: [u32]
+    Quantity, "수량", from: [u32]
 }
 
-decimal_type! {
+signed_decimal! {
     /// 금액. 손익처럼 음수가 될 수 있다.
     ///
     /// ```
@@ -207,10 +285,10 @@ decimal_type! {
     /// let total = profit.checked_add(Amount::from(2_000_i64));
     /// assert_eq!(total, Some(Amount::from(500_i64)));
     /// ```
-    Amount, "금액", any, "", from: [i32, i64, u32]
+    Amount, "금액", from: [i32, i64, u32]
 }
 
-decimal_type! {
+signed_decimal! {
     /// 두 가격의 차. 전일 대비처럼 음수가 될 수 있다.
     ///
     /// ```
@@ -220,10 +298,10 @@ decimal_type! {
     /// assert!(change < PriceChange::ZERO);
     /// # Ok::<(), hoga_core::Error>(())
     /// ```
-    PriceChange, "가격 차이", any, "", from: [i32, i64, u32]
+    PriceChange, "가격 차이", from: [i32, i64, u32]
 }
 
-decimal_type! {
+signed_decimal! {
     /// 백분율. `3.91`은 3.91%이며 0.0391이 아니다.
     ///
     /// ```
@@ -233,16 +311,17 @@ decimal_type! {
     /// assert_eq!(rate.to_string(), "-0.55");
     /// # Ok::<(), hoga_core::Error>(())
     /// ```
-    Percent, "백분율", any, "", from: [i32, i64, u32]
+    Percent, "백분율", from: [i32, i64, u32]
 }
 
 impl Mul<Quantity> for Price {
     type Output = Amount;
 
+    /// 두 값이 100조 이하라 곱은 넘치지 않는다. 곱의 유효 숫자가 28자리를 넘으면 마지막
+    /// 자리에서 반올림한다 (CORE-TYPE-30).
     fn mul(self, quantity: Quantity) -> Amount {
-        // 두 값이 100조 이하라 넘치지 않는다. 넘친다면 불변식이 깨진 것이며, 그때도
-        // 패닉하지 않는다.
-        Amount(self.0.checked_mul(quantity.0).unwrap_or(Decimal::MAX))
+        // 범위 덕분에 `None`이 될 수 없지만, 되더라도 패닉하지 않는다.
+        Amount::new(self.0.checked_mul(quantity.0).unwrap_or(Decimal::MAX))
     }
 }
 
@@ -258,7 +337,8 @@ impl Sub for Price {
     type Output = PriceChange;
 
     fn sub(self, other: Self) -> PriceChange {
-        PriceChange(self.0.checked_sub(other.0).unwrap_or(Decimal::MIN))
+        // 두 값이 0 이상 100조 이하라 차는 넘치지 않는다.
+        PriceChange::new(self.0.checked_sub(other.0).unwrap_or(Decimal::MIN))
     }
 }
 
@@ -266,13 +346,13 @@ impl Amount {
     /// 두 금액을 더한다. 표현할 수 있는 범위를 넘으면 `None`이다.
     #[must_use]
     pub fn checked_add(self, other: Self) -> Option<Self> {
-        self.0.checked_add(other.0).map(Self)
+        self.0.checked_add(other.0).map(Self::new)
     }
 
     /// 금액을 뺀다. 표현할 수 있는 범위를 넘으면 `None`이다.
     #[must_use]
     pub fn checked_sub(self, other: Self) -> Option<Self> {
-        self.0.checked_sub(other.0).map(Self)
+        self.0.checked_sub(other.0).map(Self::new)
     }
 }
 

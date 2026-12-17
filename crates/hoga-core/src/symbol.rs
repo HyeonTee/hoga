@@ -1,6 +1,5 @@
 //! 종목과 거래소 (ADR-0004, `docs/spec/core-types.md`).
 
-use std::cmp::Ordering;
 use std::fmt;
 
 use crate::error::{Error, ErrorKind, Result};
@@ -33,12 +32,14 @@ pub enum Market {
 /// assert!(Symbol::kr("삼성전자").is_err());
 /// # Ok::<(), hoga_core::Error>(())
 /// ```
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+// 필드 순서가 정렬 순서다. 코드 뒤를 0으로 채우므로 바이트 배열의 비교가 문자열의
+// 비교와 같다.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Symbol {
     market: Market,
-    len: u8,
     /// 앞의 `len`바이트가 종목 코드이고 나머지는 0이다.
     code: [u8; MAX_CODE_LEN],
+    len: u8,
 }
 
 impl Symbol {
@@ -89,18 +90,6 @@ impl Symbol {
     }
 }
 
-impl PartialOrd for Symbol {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Symbol {
-    fn cmp(&self, other: &Self) -> Ordering {
-        (self.market, self.code()).cmp(&(other.market, other.code()))
-    }
-}
-
 impl fmt::Display for Symbol {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.code())
@@ -117,7 +106,7 @@ impl fmt::Debug for Symbol {
 }
 
 /// 주문이 체결되는 거래소.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Venue {
     /// 한국거래소.
@@ -226,6 +215,18 @@ mod tests {
 
         let codes: Vec<_> = symbols.iter().map(Symbol::code).collect();
         assert_eq!(codes, ["0000J0", "0059", "005930", "035420"]);
+    }
+
+    #[test]
+    fn core_type_13_venues_can_be_map_keys() {
+        let mut venues = std::collections::BTreeMap::new();
+        venues.insert(Venue::Nxt, 2);
+        venues.insert(Venue::Krx, 1);
+
+        assert_eq!(
+            venues.keys().copied().collect::<Vec<_>>(),
+            [Venue::Krx, Venue::Nxt]
+        );
     }
 
     #[test]

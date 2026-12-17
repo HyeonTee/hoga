@@ -2,13 +2,15 @@
 //!
 //! 이 모듈은 받은 상태 코드와 본문을 해석하기만 한다.
 
+use hoga_core::broker::ErrorExt;
 use hoga_core::{BrokerError, Error, ErrorKind};
 use serde::Deserialize;
-use serde_json::Value;
+
+use crate::wire::Text;
 
 /// 응답 하나를 판정한 결과.
 #[derive(Debug)]
-pub(super) enum Judgement {
+pub(crate) enum Judgement {
     /// 성공 (KIS-HTTP-30).
     Success,
     /// 증권사가 오류로 응답함 (KIS-HTTP-31, 32). 요청은 처리되지 않았다.
@@ -17,23 +19,30 @@ pub(super) enum Judgement {
     Unjudged(Error),
 }
 
-/// 판정에 쓰는 항목. 타입이 예상과 달라도 해석이 실패하지 않도록 값 그대로 받는다.
+/// 판정에 쓰는 항목. 타입이 예상과 달라도 해석이 실패하지 않는다. 문자열은 본문에서
+/// 빌려 온다.
 #[derive(Deserialize)]
-struct Envelope {
-    rt_cd: Option<Value>,
-    msg_cd: Option<Value>,
-    msg1: Option<Value>,
-    error_code: Option<Value>,
-    error_description: Option<Value>,
+struct Envelope<'a> {
+    #[serde(borrow)]
+    rt_cd: Option<Text<'a>>,
+    #[serde(borrow)]
+    msg_cd: Option<Text<'a>>,
+    #[serde(borrow)]
+    msg1: Option<Text<'a>>,
+    #[serde(borrow)]
+    error_code: Option<Text<'a>>,
+    #[serde(borrow)]
+    error_description: Option<Text<'a>>,
 }
 
-pub(super) fn judge(http_status: u16, body: &[u8]) -> Judgement {
+/// 응답 하나를 판정한다. 조회, 변경, 토큰 발급이 모두 이 표를 쓴다.
+pub(crate) fn judge(http_status: u16, body: &[u8]) -> Judgement {
     let Some(envelope) = parse_object(body) else {
         return unjudged(http_status);
     };
 
-    match (&envelope.rt_cd, &envelope.error_code) {
-        (Some(Value::String(rt_cd)), _) if rt_cd == "0" => {
+    match (as_str(&envelope.rt_cd), as_str(&envelope.error_code)) {
+        (Some("0"), _) => {
             // 본문이 성공 모양이어도 HTTP 상태가 200이 아니면 성공이 아니다.
             if http_status == 200 {
                 Judgement::Success
@@ -41,18 +50,22 @@ pub(super) fn judge(http_status: u16, body: &[u8]) -> Judgement {
                 unjudged(http_status)
             }
         }
-        (Some(Value::String(_)), _) => rejected(http_status, &envelope.msg_cd, &envelope.msg1),
-        (None, Some(Value::String(_))) => rejected(
+        (Some(_), _) => rejected(http_status, &envelope.msg_cd, &envelope.msg1),
+        (None, Some(_)) if envelope.rt_cd.is_none() => rejected(
             http_status,
             &envelope.error_code,
             &envelope.error_description,
         ),
-        _ => unjudged(http_status),
+        (None, _) => unjudged(http_status),
     }
 }
 
+fn as_str<'b>(value: &'b Option<Text<'_>>) -> Option<&'b str> {
+    value.as_ref().and_then(Text::as_str)
+}
+
 /// 본문이 JSON 객체일 때만 판정 항목을 돌려준다.
-fn parse_object(body: &[u8]) -> Option<Envelope> {
+fn parse_object(body: &[u8]) -> Option<Envelope<'_>> {
     // 배열도 구조체로 해석될 수 있으므로 객체로 시작하는지 먼저 본다.
     let first = body.iter().find(|byte| !byte.is_ascii_whitespace())?;
     if *first != b'{' {
@@ -61,20 +74,17 @@ fn parse_object(body: &[u8]) -> Option<Envelope> {
     serde_json::from_slice(body).ok()
 }
 
-fn rejected(http_status: u16, code: &Option<Value>, message: &Option<Value>) -> Judgement {
-    let code = text(code);
+fn rejected(http_status: u16, code: &Option<Text<'_>>, message: &Option<Text<'_>>) -> Judgement {
+    let code = as_str(code).unwrap_or_default();
     let kind = classify(code);
     Judgement::Rejected(
         Error::new(kind, "증권사가 요청을 거부했습니다").with_broker(BrokerError::new(
+            "kis",
             code,
-            text(message),
+            as_str(message).unwrap_or_default(),
             Some(http_status),
         )),
     )
-}
-
-fn text(value: &Option<Value>) -> &str {
-    value.as_ref().and_then(Value::as_str).unwrap_or_default()
 }
 
 fn unjudged(http_status: u16) -> Judgement {
@@ -85,10 +95,13 @@ fn unjudged(http_status: u16) -> Judgement {
         500..=599 => ErrorKind::Transport,
         _ => ErrorKind::Other,
     };
-    Judgement::Unjudged(Error::new(
-        kind,
-        format!("증권사 응답을 판정할 수 없습니다 (HTTP {http_status})"),
-    ))
+    Judgement::Unjudged(
+        Error::new(
+            kind,
+            format!("증권사 응답을 판정할 수 없습니다 (HTTP {http_status})"),
+        )
+        .with_http_status(http_status),
+    )
 }
 
 /// 모든 요청에 공통인 증권사 오류 코드의 분류 (KIS-HTTP-33). 표에 없으면 `Other`다.
@@ -149,6 +162,8 @@ mod tests {
         assert_eq!(limited.kind(), ErrorKind::RateLimited);
         let broker = limited.broker().unwrap();
         assert_eq!(broker.code(), "EGW00201");
+        assert_eq!(broker.broker(), "kis");
+        assert_eq!(limited.http_status(), Some(500));
         assert_eq!(broker.message(), "초당 거래건수를 초과하였습니다.");
         assert_eq!(broker.http_status(), Some(500));
 
@@ -224,6 +239,7 @@ mod tests {
             let error = unjudged_error(status, "");
             assert_eq!(error.kind(), kind, "{status}");
             assert!(error.broker().is_none());
+            assert_eq!(error.http_status(), Some(status));
             assert!(error.to_string().contains(&status.to_string()));
         }
     }

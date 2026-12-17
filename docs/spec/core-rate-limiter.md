@@ -33,7 +33,7 @@
 
 ```rust
 /// 요청 사이에 두는 최소 간격.
-pub struct RateLimit { /* 0이 아닌 간격 */ }
+pub struct RateLimit { /* 0보다 길고 1시간 이하인 간격 */ }
 
 impl RateLimit {
     pub fn every(interval: Duration) -> Result<Self>;
@@ -49,6 +49,7 @@ pub enum Priority { Normal, Urgent }
 #[non_exhaustive]
 pub enum WhenLimited { Wait, Reject }
 
+// hoga_core::broker. 증권사 크레이트를 구현할 때 쓴다.
 /// 제한기 하나를 가리키는 이름. 증권사, 환경, 앱 키의 지문, 접속 주소.
 pub struct SharedKey { /* 증권사, 환경, 앱 키의 지문, 접속 주소 */ }
 
@@ -73,20 +74,30 @@ impl RateLimiter {
 }
 ```
 
-`SharedKey`와 등록부(`SharedRegistry<T>`)는 제한기만의 것이 아닙니다. 같은 키를 쓰는 클라이언트가 함께 써야 하는 다른 상태(토큰 발급 상태, [kis-auth](kis-auth.md))도 같은 이름과 같은 방식으로 공유합니다(ADR-0009).
+`SharedKey`와 등록부(`SharedRegistry<T>`)는 제한기만의 것이 아닙니다. 같은 키를 쓰는 클라이언트가 함께 써야 하는 다른 상태(토큰 발급 상태, [kis-auth](kis-auth.md))도 같은 이름과 같은 방식으로 공유합니다(ADR-0009). 둘 다 증권사 크레이트를 구현할 때만 쓰므로 `hoga_core::broker` 모듈에 있고, 증권사 크레이트는 다시 내보내지 않습니다.
 
 ```rust
+// hoga_core::broker
 pub struct SharedRegistry<T> { /* 이름에서 상태로 가는 약한 참조 */ }
 
 impl<T> SharedRegistry<T> {
     pub fn new() -> Self;
     /// 살아 있는 상태가 있으면 그것을, 없으면 새로 만들어 등록한 것을 돌려준다.
-    pub fn get_or_insert_with(&self, key: &SharedKey, make: impl FnOnce() -> T) -> Arc<T>;
-    /// 해제된 상태의 항목을 지운다. 상태의 `Drop`에서 부른다.
-    pub fn forget(&self, key: &SharedKey);
+    /// 프로세스 전역 `static`으로 둔 등록부에서만 부를 수 있다.
+    pub fn get_or_insert_with(&'static self, key: &SharedKey, make: impl FnOnce() -> T) -> Arc<Registered<T>>;
     pub fn contains(&self, key: &SharedKey) -> bool;
 }
+
+/// 등록부에 든 상태. `Deref`로 안의 값을 쓴다. 해제되면 등록부에서 자기 항목을 지운다.
+pub struct Registered<T> { /* ... */ }
+
+impl<T> Registered<T> {
+    /// 어느 등록부에도 들지 않은 상태.
+    pub fn unregistered(value: T) -> Arc<Self>;
+}
 ```
+
+항목을 지우는 일은 상태가 해제될 때 저절로 일어나므로, 상태를 만드는 쪽이 따로 정리 함수를 부르지 않습니다.
 
 `Priority::Urgent`는 주문, 정정, 취소에 씁니다. 증권사 크레이트가 요청의 종류를 우선순위로 옮깁니다.
 
@@ -101,7 +112,7 @@ impl<T> SharedRegistry<T> {
 - **CORE-RATE-3**: 쓰지 않은 시간은 쌓이지 않는다. 오래 쉰 뒤에도 차례는 한 번에 하나씩, 간격을 두고 나간다.
 - **CORE-RATE-4**: `acquire`는 기다린 시간을 돌려준다. 기다리지 않았으면 0이다.
 - **CORE-RATE-5**: `acquire`가 기다렸으면 기다린 시간과 우선순위를 `tracing`의 `debug` 이벤트로 남긴다.
-- **CORE-RATE-6**: `RateLimit::every`는 간격이 0이면 `Configuration` 오류를 돌려준다.
+- **CORE-RATE-6**: `RateLimit::every`는 간격이 0이거나 1시간보다 길면 `Configuration` 오류를 돌려준다. 다음 차례의 시각을 계산하다 넘치는 일이 없게 하기 위해서다. 그래도 넘치는 계산은 패닉하지 않고 먼 미래로 맞춘다.
 - **CORE-RATE-7**: `RateLimiter::unlimited()`의 `acquire`는 항상 기다리지 않고 차례를 받는다.
 - **CORE-RATE-8**: 차례를 받은 뒤의 일은 제한기가 알지 못한다. 요청이 얼마나 걸리든, 실패하든, 다음 차례의 시각은 바뀌지 않는다.
 
@@ -133,7 +144,7 @@ impl<T> SharedRegistry<T> {
 
 | 상황 | 분류 |
 |---|---|
-| `RateLimit::every`에 0인 간격 | `Configuration` |
+| `RateLimit::every`에 0이거나 1시간보다 긴 간격 | `Configuration` |
 | `Reject` 설정에서 바로 차례를 받을 수 없음 | `RateLimited` |
 
 `Wait` 설정의 `acquire`는 오류를 돌려주지 않습니다. `acquire`의 오류에는 "주문이 확실히 접수되지 않음" 표시가 없습니다. 그 표시는 요청을 보내는 계층이 붙입니다(KIS-HTTP-44).
@@ -144,6 +155,8 @@ impl<T> SharedRegistry<T> {
 - **시계**: 간격은 tokio의 단조 시계로 잽니다. 시스템 시각이 바뀌어도 영향이 없습니다. tokio 런타임의 시간 기능이 켜져 있어야 하며(ADR-0012), 꺼진 런타임에서 기다려야 하는 `acquire`는 tokio가 패닉합니다.
 - **서로 다른 런타임**: 한 프로세스의 여러 런타임이 같은 이름의 제한기를 써도 상태는 하나입니다.
 - **줄의 길이**: 기다리는 요청의 수에는 제한이 없습니다. 요청마다 기다리는 시간은 앞에 선 요청의 수에 간격을 곱한 만큼입니다.
+- **줄에서 빠지기**: 기다리던 요청이 버려지면 자기 자리를 지웁니다. 줄의 번호는 늘어나기만 하므로 이진 탐색으로 찾으며, 줄의 맨 앞이었을 때만 다음 요청을 깨웁니다.
+- **맨 앞의 요청이 멈춘 경우**: 차례는 줄의 맨 앞에 선 요청이 깨어나 가져가야 나갑니다. 맨 앞의 요청을 기다리는 작업이 오래 실행되지 않으면(예: 바쁜 런타임) 뒤의 요청도 그만큼 늦어집니다. 버려진 요청은 곧바로 빠지므로 이 지연은 실행이 밀린 경우에만 생깁니다.
 - **간격이 다른 두 클라이언트**: CORE-RATE-25에 따라 긴 쪽으로 맞춰집니다. 간격을 짧게 준 클라이언트는 자신이 고른 것보다 느려집니다. 안전한 쪽으로 틀리기 위한 선택입니다.
 - **증권사의 처리 지연**: 제한기는 보내는 시각의 간격만 지킵니다. 증권사가 요청을 늦게 처리해 뒤의 요청과 겹쳐 세면 거부가 나올 수 있습니다([kis](../brokers/kis.md)). 이 경우의 재시도는 요청을 보내는 계층이 합니다.
 

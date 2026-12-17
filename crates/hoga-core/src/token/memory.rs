@@ -1,4 +1,4 @@
-//! 메모리 저장소 (KIS-AUTH-47).
+//! 메모리 저장소 (CORE-TOKEN-8).
 
 use std::collections::HashMap;
 use std::future::ready;
@@ -9,8 +9,8 @@ use crate::error::Result;
 
 /// 토큰을 메모리에만 두는 저장소. 디스크에 아무것도 쓰지 않는다.
 ///
-/// 프로세스가 끝나면 토큰이 사라진다. 증권사는 토큰 발급 횟수를 제한하므로(한국투자증권은
-/// 1분에 한 번), 프로그램을 짧은 간격으로 다시 실행하면 발급이 거부된다. 그런 경우에는
+/// 프로세스가 끝나면 토큰이 사라진다. 증권사는 토큰 발급 횟수를 제한하므로(예: 1분에
+/// 한 번), 프로그램을 짧은 간격으로 다시 실행하면 발급이 거부될 수 있다. 그런 경우에는
 /// [`FileTokenStore`](super::FileTokenStore)를 쓴다.
 #[derive(Debug, Default)]
 pub struct MemoryTokenStore {
@@ -53,16 +53,13 @@ mod tests {
     use crate::token::test_support::*;
 
     #[tokio::test]
-    async fn kis_auth_47_round_trips_a_token_in_memory() {
+    async fn core_token_8_round_trips_a_token_in_memory() {
         let store = MemoryTokenStore::new();
         let key = key("paper");
 
         assert!(store.load(&key).await.unwrap().is_none());
 
-        store
-            .save(&key, &StoredToken::new(TOKEN, at(100)))
-            .await
-            .unwrap();
+        store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
         let loaded = store.load(&key).await.unwrap().unwrap();
 
         assert_eq!(loaded.expose_token(), TOKEN);
@@ -74,14 +71,8 @@ mod tests {
         let store = MemoryTokenStore::new();
         let key = key("paper");
 
-        store
-            .save(&key, &StoredToken::new("old", at(100)))
-            .await
-            .unwrap();
-        store
-            .save(&key, &StoredToken::new("new", at(200)))
-            .await
-            .unwrap();
+        store.save(&key, &stored("old", at(100))).await.unwrap();
+        store.save(&key, &stored("new", at(200))).await.unwrap();
 
         let loaded = store.load(&key).await.unwrap().unwrap();
         assert_eq!(loaded.expose_token(), "new");
@@ -89,11 +80,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn kis_auth_40_paper_and_live_tokens_do_not_mix() {
+    async fn core_token_1_paper_and_live_tokens_do_not_mix() {
         let store = MemoryTokenStore::new();
 
         store
-            .save(&key("paper"), &StoredToken::new("paper", at(100)))
+            .save(&key("paper"), &stored("paper", at(100)))
             .await
             .unwrap();
 
@@ -104,10 +95,7 @@ mod tests {
     async fn remove_deletes_the_token_and_tolerates_a_missing_one() {
         let store = MemoryTokenStore::new();
         let key = key("paper");
-        store
-            .save(&key, &StoredToken::new(TOKEN, at(100)))
-            .await
-            .unwrap();
+        store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
 
         store.remove(&key).await.unwrap();
         store.remove(&key).await.unwrap();

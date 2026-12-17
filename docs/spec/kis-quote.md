@@ -98,7 +98,7 @@ pub struct Quote {
 - **KIS-QUOTE-20**: 증권사가 오류로 응답하면 [kis-http](kis-http.md)의 분류를 그대로 돌려준다.
 - **KIS-QUOTE-21**: KIS-QUOTE-14는 KIS-QUOTE-16보다 먼저 본다. 종목 코드가 없는 응답은 다른 항목의 모양과 무관하게 `NotFound`다.
 - **KIS-QUOTE-22**: `NotFound`는 다시 시도하지 않는다(`is_retryable()`이 거짓).
-- **KIS-QUOTE-23**: `Quote`는 `Clone`, `Debug`, `PartialEq`다. `#[non_exhaustive]`라 항목을 추가해도 호환성이 깨지지 않는다.
+- **KIS-QUOTE-23**: `Quote`는 `Clone`, `Debug`, `PartialEq`, `Eq`다. `#[non_exhaustive]`라 항목을 추가해도 호환성이 깨지지 않는다. 그 대가로 hoga 밖에서는 `Quote`를 직접 만들 수 없다.
 
 ## 오류
 

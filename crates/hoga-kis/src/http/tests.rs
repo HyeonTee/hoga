@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hoga_core::{RateLimit, WhenLimited};
+use reqwest::header::HeaderValue;
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 
@@ -37,15 +38,15 @@ struct Output {
 struct FixedToken;
 
 impl TokenSource for FixedToken {
-    fn token(&self) -> BoxFuture<'_, Result<Secret>> {
-        Box::pin(async { Ok(Secret::new(TOKEN)) })
+    fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>> {
+        Box::pin(async { bearer(TOKEN) })
     }
 }
 
 struct NoToken;
 
 impl TokenSource for NoToken {
-    fn token(&self) -> BoxFuture<'_, Result<Secret>> {
+    fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>> {
         Box::pin(async { Err(Error::new(ErrorKind::Auth, "토큰을 얻지 못했습니다")) })
     }
 }
@@ -60,7 +61,9 @@ impl Limiter for CountingLimiter {
     fn acquire(&self, class: RequestClass) -> BoxFuture<'_, Result<()>> {
         match class {
             RequestClass::Query => self.queries.fetch_add(1, Ordering::SeqCst),
-            RequestClass::Mutation => self.mutations.fetch_add(1, Ordering::SeqCst),
+            RequestClass::Mutation | RequestClass::Issue => {
+                self.mutations.fetch_add(1, Ordering::SeqCst)
+            }
         };
         Box::pin(async { Ok(()) })
     }
@@ -117,11 +120,10 @@ impl Setup {
     }
 
     fn retry(mut self, max_attempts: u32) -> Self {
-        self.config.retry = RetryPolicy::new(
-            NonZeroU32::new(max_attempts).unwrap(),
-            Duration::from_millis(5),
-            Duration::from_millis(10),
-        );
+        self.config.retry = RetryPolicy::default()
+            .with_max_attempts(NonZeroU32::new(max_attempts).unwrap())
+            .with_base_delay(Duration::from_millis(5))
+            .with_max_delay(Duration::from_millis(10));
         self
     }
 
@@ -141,9 +143,14 @@ impl Setup {
     }
 
     fn build(self) -> Transport {
-        let credentials = Credentials::new(APP_KEY, APP_SECRET).unwrap();
-        Transport::new(&self.config, credentials, self.tokens, self.limiter).unwrap()
+        Transport::new(&self.config, keys(), self.tokens, self.limiter).unwrap()
     }
+}
+
+fn keys() -> Keys {
+    crate::Credentials::paper(APP_KEY, APP_SECRET)
+        .unwrap()
+        .into_keys()
 }
 
 fn transport(server: &FakeServer) -> Transport {
@@ -335,9 +342,7 @@ async fn kis_http_13_dropping_the_transport_closes_its_connections() {
 async fn kis_http_20_transport_rejects_zero_timeouts() {
     let server = FakeServer::start().await;
     let setup = Setup::new(&server.url()).request_timeout(Duration::ZERO);
-    let credentials = Credentials::new(APP_KEY, APP_SECRET).unwrap();
-
-    let result = Transport::new(&setup.config, credentials, setup.tokens, setup.limiter);
+    let result = Transport::new(&setup.config, keys(), setup.tokens, setup.limiter);
 
     assert_eq!(result.err().unwrap().kind(), ErrorKind::Configuration);
 }
@@ -538,7 +543,8 @@ async fn kis_http_41_every_attempt_goes_through_the_limiter() {
 #[tokio::test]
 async fn kis_http_42_a_waiting_mutation_goes_out_before_waiting_queries() {
     let server = FakeServer::start().await;
-    let interval = Duration::from_millis(60);
+    // 간격을 넉넉히 두어 느린 기계에서도 조회 둘이 먼저 줄을 서게 한다.
+    let interval = Duration::from_millis(200);
     let limiter = RateLimiter::isolated(RateLimit::every(interval).unwrap());
     let transport = Setup::new(&server.url()).limiter(Arc::new(limiter)).build();
     // 첫 차례를 써서 뒤의 요청이 모두 제한기에서 기다리게 한다.
@@ -550,7 +556,7 @@ async fn kis_http_42_a_waiting_mutation_goes_out_before_waiting_queries() {
             tokio::spawn(async move { transport.query::<Out>(quote()).await.map(|_| ()) })
         })
         .collect();
-    tokio::time::sleep(interval / 6).await;
+    tokio::time::sleep(interval / 3).await;
     transport.mutate::<Out>(order()).await.unwrap();
     for query in queries {
         query.await.unwrap().unwrap();
@@ -950,6 +956,27 @@ async fn kis_http_61_headers_bodies_and_query_strings_are_never_recorded() {
     assert_no_secrets(&text);
     assert!(!text.contains("FID_COND_MRKT_DIV_CODE"), "{text}");
     assert!(!text.contains("ORD_QTY"), "{text}");
+}
+
+#[tokio::test]
+async fn kis_http_63_transport_errors_say_whether_they_timed_out_or_never_connected() {
+    let server = FakeServer::start().await;
+    server.script([Reply::Stall, Reply::Close]);
+    let stalled = Setup::new(&server.url())
+        .request_timeout(Duration::from_millis(100))
+        .build();
+    let refused = Setup::new(&closed_address().await).build();
+
+    let timed_out = stalled.query::<Out>(quote()).await.unwrap_err();
+    let dropped = stalled.query::<Out>(quote()).await.unwrap_err();
+    let not_connected = refused.query::<Out>(quote()).await.unwrap_err();
+
+    assert!(timed_out.is_timeout() && !timed_out.is_connect());
+    assert!(!dropped.is_timeout() && !dropped.is_connect());
+    assert!(not_connected.is_connect() && !not_connected.is_timeout());
+    for error in [timed_out, dropped, not_connected] {
+        assert_eq!(error.kind(), ErrorKind::Transport);
+    }
 }
 
 #[tokio::test]
