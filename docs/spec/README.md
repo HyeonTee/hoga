@@ -57,4 +57,6 @@
 | [kis-auth.md](kis-auth.md) | 초안 |
 | [kis-http.md](kis-http.md) | 초안 |
 | [kis-client.md](kis-client.md) | 초안 |
+| [kis-quote.md](kis-quote.md) | 초안 |
+| [core-types.md](core-types.md) | 초안 |
 | [core-rate-limiter.md](core-rate-limiter.md) | 초안 |

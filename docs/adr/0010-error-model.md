@@ -25,6 +25,7 @@
 | `Auth` | 인증 정보가 틀렸거나 권한이 없음 |
 | `RateLimited` | 증권사가 호출 제한으로 거부함 |
 | `InvalidRequest` | 요청 내용이 잘못됨 (hoga의 사전 검사 또는 증권사의 거부) |
+| `NotFound` | 요청의 형식은 맞지만 가리킨 대상이 없음 (없는 종목, 없는 주문 번호) |
 | `OrderRejected` | 증권사가 주문을 거부함 (잔고 부족, 가격 제한 등) |
 | `OrderOutcomeUnknown` | 주문을 보냈으나 결과를 알 수 없음 |
 | `MarketClosed` | 장 운영 시간이 아님 |

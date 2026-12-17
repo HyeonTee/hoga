@@ -49,10 +49,6 @@ pub struct Kis<M: Mode = Paper> {
 }
 
 struct Inner {
-    #[expect(
-        dead_code,
-        reason = "기능 trait을 구현하기 전이라 요청을 보내는 곳이 없다. 연결은 이 값이 들고 있다"
-    )]
     transport: Transport,
     tokens: Tokens,
     token_key: TokenKey,
@@ -130,6 +126,13 @@ impl Kis<LiveTrading> {
             inner: Arc::clone(&self.inner),
             mode: PhantomData,
         }
+    }
+}
+
+impl<M: Mode> Kis<M> {
+    /// 요청을 보내는 곳. 기능을 구현하는 모듈이 쓴다.
+    pub(crate) fn transport(&self) -> &Transport {
+        &self.inner.transport
     }
 }
 
@@ -547,4 +550,4 @@ where
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

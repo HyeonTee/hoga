@@ -155,6 +155,8 @@ pub enum ErrorKind {
     RateLimited,
     /// 요청 내용이 잘못됐다.
     InvalidRequest,
+    /// 가리킨 대상이 없다. 없는 종목, 없는 주문 번호가 해당한다. 요청의 형식은 맞다.
+    NotFound,
     /// 증권사가 주문을 거부했다. 주문은 접수되지 않았다.
     OrderRejected,
     /// 주문을 보냈으나 결과를 알 수 없다. 접수되었을 수도 있다.
@@ -228,6 +230,7 @@ mod tests {
             ErrorKind::Auth,
             ErrorKind::RateLimited,
             ErrorKind::InvalidRequest,
+            ErrorKind::NotFound,
             ErrorKind::OrderRejected,
             ErrorKind::OrderOutcomeUnknown,
             ErrorKind::MarketClosed,

@@ -122,8 +122,8 @@ async fn main() -> hoga::Result<()> {
         .await?;
 
     // 조회 (MarketData). Symbol은 종목만 가리키고 거래소는 담지 않음
-    let samsung = Symbol::kr("005930");
-    let quote = broker.quote(&samsung).await?;
+    let samsung = Symbol::kr("005930")?;
+    let quote = broker.quote(samsung).await?;
     println!("{samsung} 현재가 {}", quote.price);
 
     // 실시간 체결 (Realtime): 증권사가 달라도 같은 이벤트 타입

@@ -19,18 +19,22 @@
     )
 )]
 
+mod decimal;
 mod error;
 mod mode;
 mod rate;
 mod secret;
 mod shared;
+mod symbol;
 #[cfg(test)]
 mod test_log;
 mod token;
 
+pub use decimal::{Amount, Percent, Price, PriceChange, Quantity};
 pub use error::{BrokerError, Error, ErrorKind, Result};
 pub use mode::{LiveReadOnly, LiveTrading, Mode, OrdersAllowed, Paper};
 pub use rate::{Priority, RateLimit, RateLimiter, WhenLimited};
 pub use secret::Secret;
 pub use shared::{SharedKey, SharedRegistry};
+pub use symbol::{Market, QuoteSource, Symbol, Venue};
 pub use token::{BoxFuture, FileTokenStore, MemoryTokenStore, StoredToken, TokenKey, TokenStore};

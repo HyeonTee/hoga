@@ -19,7 +19,7 @@ const BAD_SECRET: &str =
 const ISSUE_LIMITED: &str = r#"{"error_description":"접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)","error_code":"EGW00133"}"#;
 
 /// 지금부터 하루 뒤에 만료되는 토큰의 발급 응답.
-fn issued() -> Reply {
+pub(crate) fn issued() -> Reply {
     let tomorrow = jiff::Timestamp::now() + Duration::from_secs(24 * 60 * 60);
     let local = jiff::tz::offset(9).to_datetime(tomorrow);
     let expires = format!(
@@ -46,7 +46,7 @@ fn credentials() -> Credentials {
     Credentials::new(format!("PSclient-test-app-key-{unique}"), APP_SECRET).unwrap()
 }
 
-fn paper(server: &FakeServer) -> KisBuilder<Paper, HasCredentials, NoTokenStore> {
+pub(crate) fn paper(server: &FakeServer) -> KisBuilder<Paper, HasCredentials, NoTokenStore> {
     Kis::builder()
         .credentials(credentials())
         .base_url(server.url())
