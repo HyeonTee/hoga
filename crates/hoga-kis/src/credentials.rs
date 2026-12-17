@@ -44,13 +44,6 @@ impl Credentials {
     }
 
     /// 환경에 해당하는 환경 변수에서 읽는다. `.env` 파일은 읽지 않는다 (KIS-AUTH-4).
-    #[cfg_attr(
-        test,
-        expect(
-            dead_code,
-            reason = "빌더가 붙기 전에는 쓰는 곳이 없다. 변수를 고르고 검증하는 부분은 from_lookup으로 시험한다"
-        )
-    )]
     pub(crate) fn from_env(environment: Environment) -> Result<Self> {
         Self::from_lookup(environment, |name| std::env::var(name))
     }

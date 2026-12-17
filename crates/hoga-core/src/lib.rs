@@ -20,6 +20,7 @@
 )]
 
 mod error;
+mod mode;
 mod rate;
 mod secret;
 mod shared;
@@ -28,6 +29,7 @@ mod test_log;
 mod token;
 
 pub use error::{BrokerError, Error, ErrorKind, Result};
+pub use mode::{LiveReadOnly, LiveTrading, Mode, OrdersAllowed, Paper};
 pub use rate::{Priority, RateLimit, RateLimiter, WhenLimited};
 pub use secret::Secret;
 pub use shared::{SharedKey, SharedRegistry};

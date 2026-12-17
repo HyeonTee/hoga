@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use hoga_core::RateLimit;
+use hoga_core::{Mode, RateLimit};
 
 /// 한국투자증권이 따로 운영하는 두 환경. 키, 접속 주소, 토큰이 환경마다 다르다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -14,6 +14,11 @@ pub(crate) enum Environment {
 }
 
 impl Environment {
+    /// 모드가 쓰는 환경 (KIS-CLIENT-5).
+    pub(crate) const fn of<M: Mode>() -> Self {
+        if M::LIVE { Self::Live } else { Self::Paper }
+    }
+
     /// 토큰 이름과 파일 이름에 쓰는 표기.
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
@@ -56,6 +61,15 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn kis_client_5_each_mode_maps_to_its_environment() {
+        use hoga_core::{LiveReadOnly, LiveTrading, Paper};
+
+        assert_eq!(Environment::of::<Paper>(), Environment::Paper);
+        assert_eq!(Environment::of::<LiveReadOnly>(), Environment::Live);
+        assert_eq!(Environment::of::<LiveTrading>(), Environment::Live);
+    }
 
     #[test]
     fn kis_http_57_default_intervals_follow_the_fact_sheet() {

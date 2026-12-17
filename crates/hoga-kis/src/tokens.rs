@@ -167,7 +167,7 @@ impl fmt::Debug for Tokens {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let state = self.state.lock();
         f.debug_struct("Tokens")
-            .field("key", &self.sources.key)
+            .field("key", &format_args!("{}", self.sources.key))
             .field(
                 "expires_at",
                 &state.token.as_ref().map(StoredToken::expires_at),

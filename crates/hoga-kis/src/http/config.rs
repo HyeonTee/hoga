@@ -33,6 +33,11 @@ impl BaseUrl {
         })
     }
 
+    /// 주소의 표기. 같은 서버는 항상 같은 표기가 된다.
+    pub(crate) fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
     /// 사용자가 준 접속 주소를 검증한다 (KIS-HTTP-2).
     pub(crate) fn parse(text: &str) -> Result<Self> {
         let url = Url::parse(text).map_err(|_| invalid("주소 형식이 아닙니다"))?;
