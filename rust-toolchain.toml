@@ -1,0 +1,5 @@
+# 로컬과 CI가 같은 컴파일러를 쓴다. 판을 올릴 때는 이 파일을 고친다.
+[toolchain]
+channel = "1.92.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
