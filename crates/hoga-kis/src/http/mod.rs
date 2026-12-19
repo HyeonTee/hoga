@@ -23,7 +23,7 @@ use hoga_core::{BoxFuture, Error, ErrorKind, Priority, RateLimiter, Result, Retr
 pub(crate) use request::{Kind, Mutation, Query, Request};
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url};
-pub(crate) use response::{Judgement, judge};
+pub(crate) use response::{Judgement, is_token_rejected, judge};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::oneshot;
@@ -44,6 +44,10 @@ const CONTENT_TYPE: &str = "application/json; charset=utf-8";
 pub(crate) trait TokenSource: Send + Sync + 'static {
     /// 지금 쓸 수 있는 토큰으로 만든 `Authorization` 헤더 값. 디버그 출력에서 가려진다.
     fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>>;
+
+    /// 증권사가 이 헤더 값의 토큰을 거부했음을 알린다 (KIS-AUTH-50). 그 토큰을 다시
+    /// 내주지 않게 한다.
+    fn rejected<'a>(&'a self, authorization: &'a HeaderValue) -> BoxFuture<'a, ()>;
 }
 
 /// 요청을 보내도 되는 때를 정하는 곳 (ADR-0009).
@@ -183,6 +187,15 @@ struct Inner {
     limiter: Arc<dyn Limiter>,
 }
 
+/// 토큰 거부 뒤에 새 토큰으로 다시 보낼 기회 (KIS-AUTH-51).
+#[derive(Clone, Copy)]
+enum FreshToken {
+    /// 아직 쓰지 않았다.
+    Available,
+    /// 이미 한 번 다시 보냈다.
+    Used,
+}
+
 /// 요청과 응답을 한 번 주고받은 결과.
 enum Exchange {
     /// 성공으로 판정된 응답.
@@ -253,9 +266,15 @@ impl Transport {
         let url = self.inner.base_url.join(path, &payload);
         let max_attempts = self.inner.retry.max_attempts().get();
         let mut attempt = 1_u32;
+        // 토큰 거부 뒤의 재전송은 조회 한 번에 한 번뿐이다 (KIS-AUTH-51).
+        let mut fresh_token = FreshToken::Available;
         loop {
             let span = request_span::<Query>(path, tr_id, attempt);
-            let result = self.inner.query_once(&url, tr_id).instrument(span).await;
+            let result = self
+                .inner
+                .query_once(&url, tr_id, &mut fresh_token)
+                .instrument(span)
+                .await;
             match result {
                 Err(error) if error.is_retryable() && attempt < max_attempts => {
                     let delay = self.inner.retry.delay(attempt);
@@ -319,11 +338,11 @@ impl Transport {
         let span = request_span::<Mutation>(path, tr_id, 1);
 
         // 여기까지는 버려져도 아무것도 나가지 않는다.
-        let prepared = async {
+        let (prepared, authorization) = async {
             let authorization = self.inner.tokens.authorization().await?;
-            let http_request = self.inner.build_mutation(request, authorization);
+            let http_request = self.inner.build_mutation(request, authorization.clone());
             self.inner.limiter.acquire(RequestClass::Mutation).await?;
-            Ok::<_, Error>(http_request)
+            Ok::<_, Error>((http_request, authorization))
         }
         .instrument(span.clone())
         .await
@@ -343,6 +362,13 @@ impl Transport {
         runtime.spawn(
             async move {
                 let exchange = inner.exchange(&inner.mutations, prepared).await;
+                // 변경 요청은 다시 보내지 않는다. 다음 요청이 새 토큰으로 나가게만 한다
+                // (KIS-AUTH-52). 기다리는 쪽이 없어도 한다.
+                if let Exchange::Rejected(error) = &exchange
+                    && is_token_rejected(error)
+                {
+                    inner.token_rejected(&authorization, error).await;
+                }
                 let outcome = Outcome::of(&exchange);
                 if sender.send(exchange).is_err() {
                     tracing::warn!(
@@ -380,22 +406,42 @@ impl Transport {
 }
 
 impl Inner {
-    /// 조회를 한 번 시도한다.
+    /// 조회를 한 번 시도한다. 증권사가 토큰을 거부하면 새 토큰으로 한 번 더 보낸다
+    /// (KIS-AUTH-51).
     async fn query_once(
         &self,
         url: &Url,
         tr_id: &'static str,
+        fresh_token: &mut FreshToken,
     ) -> Result<(Vec<u8>, Option<String>)> {
-        let authorization = self.tokens.authorization().await?;
-        let request = self.build_query(url, tr_id, authorization);
-        // 재시도도 매번 제한기를 다시 거친다 (KIS-HTTP-41).
-        self.limiter.acquire(RequestClass::Query).await?;
-        match self.exchange(&self.queries, request).await {
-            Exchange::Success { body, tr_cont } => Ok((body, tr_cont)),
-            Exchange::Rejected(error)
-            | Exchange::NotConnected(error)
-            | Exchange::Undetermined(error) => Err(error),
+        loop {
+            let authorization = self.tokens.authorization().await?;
+            let request = self.build_query(url, tr_id, authorization.clone());
+            // 재시도와 재전송도 매번 제한기를 다시 거친다 (KIS-HTTP-41).
+            self.limiter.acquire(RequestClass::Query).await?;
+            match self.exchange(&self.queries, request).await {
+                Exchange::Success { body, tr_cont } => return Ok((body, tr_cont)),
+                Exchange::Rejected(error) if is_token_rejected(&error) => {
+                    self.token_rejected(&authorization, &error).await;
+                    match fresh_token {
+                        FreshToken::Available => *fresh_token = FreshToken::Used,
+                        FreshToken::Used => return Err(error),
+                    }
+                }
+                Exchange::Rejected(error)
+                | Exchange::NotConnected(error)
+                | Exchange::Undetermined(error) => return Err(error),
+            }
         }
+    }
+
+    /// 증권사가 거부한 토큰을 버리게 한다 (KIS-AUTH-50).
+    async fn token_rejected(&self, authorization: &HeaderValue, error: &Error) {
+        tracing::warn!(
+            msg_cd = error.broker().map(hoga_core::BrokerError::code),
+            "증권사가 토큰을 거부했습니다. 그 토큰을 버립니다"
+        );
+        self.tokens.rejected(authorization).await;
     }
 
     /// 보낼 조회 요청을 만든다. 네트워크를 쓰지 않으며 실패하지 않는다.

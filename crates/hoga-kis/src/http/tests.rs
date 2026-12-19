@@ -41,6 +41,191 @@ impl TokenSource for FixedToken {
     fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>> {
         Box::pin(async { bearer(TOKEN) })
     }
+
+    fn rejected<'a>(&'a self, _: &'a HeaderValue) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// 거부당할 때마다 다음 토큰을 내주는 곳. 거부된 토큰을 적어 둔다.
+struct RotatingTokens {
+    current: AtomicUsize,
+    rejected: std::sync::Mutex<Vec<String>>,
+}
+
+impl RotatingTokens {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            current: AtomicUsize::new(1),
+            rejected: std::sync::Mutex::default(),
+        })
+    }
+
+    fn dropped(&self) -> Vec<String> {
+        self.rejected.lock().unwrap().clone()
+    }
+}
+
+impl TokenSource for Arc<RotatingTokens> {
+    fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>> {
+        Box::pin(async { bearer(&format!("token-{}", self.current.load(Ordering::SeqCst))) })
+    }
+
+    fn rejected<'a>(&'a self, authorization: &'a HeaderValue) -> BoxFuture<'a, ()> {
+        Box::pin(async {
+            let token = authorization.to_str().unwrap().to_owned();
+            self.rejected.lock().unwrap().push(token);
+            self.current.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+}
+
+const EXPIRED: &str = r#"{"rt_cd":"1","msg_cd":"EGW00123","msg1":"기간이 만료된 token 입니다."}"#;
+const INVALID: &str = r#"{"rt_cd":"1","msg_cd":"EGW00121","msg1":"유효하지 않은 token 입니다."}"#;
+
+fn sent_tokens(server: &FakeServer) -> Vec<String> {
+    server
+        .requests()
+        .iter()
+        .map(|request| request.header("authorization").unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn kis_auth_51_a_query_rejected_for_its_token_is_resent_once_with_a_new_token() {
+    for rejection in [EXPIRED, INVALID] {
+        let server = FakeServer::start().await;
+        server.script([Reply::json(500, rejection), Reply::ok()]);
+        let tokens = RotatingTokens::new();
+        // 재시도를 꺼도 이 재전송은 나간다.
+        let transport = Setup::new(&server.url())
+            .tokens(Arc::clone(&tokens))
+            .build();
+
+        let response = transport.query::<Out>(quote()).await.unwrap();
+
+        assert_eq!(response.value.output.n, 1);
+        assert_eq!(sent_tokens(&server), ["Bearer token-1", "Bearer token-2"]);
+        assert_eq!(tokens.dropped(), ["Bearer token-1"]);
+    }
+}
+
+#[tokio::test]
+async fn kis_auth_51_a_second_token_rejection_is_an_auth_error() {
+    let server = FakeServer::start().await;
+    server.script([
+        Reply::json(500, EXPIRED),
+        Reply::json(500, INVALID),
+        Reply::ok(),
+    ]);
+    let tokens = RotatingTokens::new();
+    let transport = Setup::new(&server.url())
+        .tokens(Arc::clone(&tokens))
+        .retry(5)
+        .build();
+
+    let error = transport.query::<Out>(quote()).await.unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Auth);
+    assert_eq!(error.broker().unwrap().code(), "EGW00121");
+    assert_eq!(server.requests().len(), 2);
+    // 두 번째로 거부된 토큰도 버린다 (KIS-AUTH-50).
+    assert_eq!(tokens.dropped(), ["Bearer token-1", "Bearer token-2"]);
+}
+
+#[tokio::test]
+async fn kis_auth_51_the_resend_happens_once_per_query_even_across_retries() {
+    let server = FakeServer::start().await;
+    server.script([
+        Reply::json(500, EXPIRED),
+        Reply::json(500, LIMITED),
+        Reply::json(500, EXPIRED),
+        Reply::ok(),
+    ]);
+    let tokens = RotatingTokens::new();
+    let transport = Setup::new(&server.url())
+        .tokens(Arc::clone(&tokens))
+        .retry(5)
+        .build();
+
+    let error = transport.query::<Out>(quote()).await.unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Auth);
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn kis_auth_51_the_error_of_a_failed_reissue_comes_back() {
+    struct OnceThenNothing(AtomicUsize);
+    impl TokenSource for OnceThenNothing {
+        fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>> {
+            Box::pin(async {
+                if self.0.load(Ordering::SeqCst) == 0 {
+                    bearer(TOKEN)
+                } else {
+                    Err(Error::new(ErrorKind::RateLimited, "발급이 막혀 있습니다"))
+                }
+            })
+        }
+        fn rejected<'a>(&'a self, _: &'a HeaderValue) -> BoxFuture<'a, ()> {
+            Box::pin(async {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            })
+        }
+    }
+    let server = FakeServer::start().await;
+    server.script([Reply::json(500, EXPIRED), Reply::ok()]);
+    let transport = Setup::new(&server.url())
+        .tokens(OnceThenNothing(AtomicUsize::new(0)))
+        .build();
+
+    let error = transport.query::<Out>(quote()).await.unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::RateLimited);
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn kis_auth_52_a_mutation_rejected_for_its_token_is_not_resent() {
+    let server = FakeServer::start().await;
+    server.script([Reply::json(500, EXPIRED), Reply::ok()]);
+    let tokens = RotatingTokens::new();
+    let transport = Setup::new(&server.url())
+        .tokens(Arc::clone(&tokens))
+        .retry(5)
+        .build();
+
+    let error = transport.mutate::<Out>(order()).await.unwrap_err();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(error.kind(), ErrorKind::Auth);
+    assert!(error.order_definitely_not_placed());
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(tokens.dropped(), ["Bearer token-1"]);
+
+    // 다음 요청은 새 토큰으로 나간다.
+    transport.mutate::<Out>(order()).await.unwrap();
+    assert_eq!(sent_tokens(&server), ["Bearer token-1", "Bearer token-2"]);
+}
+
+#[tokio::test]
+async fn kis_auth_52_the_token_is_dropped_even_when_nobody_waits_for_the_mutation() {
+    let server = FakeServer::start().await;
+    server.script([Reply::json(500, EXPIRED).after(Duration::from_millis(100))]);
+    let tokens = RotatingTokens::new();
+    let transport = Setup::new(&server.url())
+        .tokens(Arc::clone(&tokens))
+        .build();
+
+    let abandoned =
+        tokio::time::timeout(Duration::from_millis(30), transport.mutate::<Out>(order())).await;
+    assert!(abandoned.is_err());
+    server
+        .wait_until("응답을 보냄", |server| server.responses() == 1)
+        .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    assert_eq!(tokens.dropped(), ["Bearer token-1"]);
 }
 
 struct NoToken;
@@ -48,6 +233,10 @@ struct NoToken;
 impl TokenSource for NoToken {
     fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>> {
         Box::pin(async { Err(Error::new(ErrorKind::Auth, "토큰을 얻지 못했습니다")) })
+    }
+
+    fn rejected<'a>(&'a self, _: &'a HeaderValue) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
     }
 }
 
@@ -845,7 +1034,7 @@ async fn kis_http_50_queries_are_not_retried_on_other_errors() {
     server.script([
         Reply::json(
             500,
-            r#"{"rt_cd":"1","msg_cd":"EGW00121","msg1":"유효하지 않은 token 입니다."}"#,
+            r#"{"rt_cd":"1","msg_cd":"EGW00105","msg1":"유효하지 않은 AppSecret입니다."}"#,
         ),
         Reply::json(200, r#"{"rt_cd":"0","output":"모양이 다르다"}"#),
         Reply::json(404, ""),

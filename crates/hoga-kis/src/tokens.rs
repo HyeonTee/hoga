@@ -1,4 +1,4 @@
-//! 토큰을 얻고 갱신하는 곳 (KIS-AUTH-15, 20 ~ 26, 30 ~ 39, 53 ~ 58, ADR-0008).
+//! 토큰을 얻고 갱신하는 곳 (KIS-AUTH-15, 20 ~ 26, 30 ~ 39, 50, 53 ~ 58, ADR-0008).
 //!
 //! 토큰은 메모리, 저장소, 발급의 순서로 찾는다. 저장소를 읽고 발급을 요청하는 일은
 //! 별도 작업에서 하므로, 그 일을 시작하게 만든 요청이 버려져도 끝까지 진행된다. 같은
@@ -124,6 +124,41 @@ impl Tokens {
             .ok_or_else(|| Error::new(ErrorKind::Auth, "토큰을 얻었으나 쓰기 전에 만료되었습니다"))
     }
 
+    /// 증권사가 거부한 토큰을 메모리와 저장소에서 지운다 (KIS-AUTH-50).
+    ///
+    /// 거부된 바로 그 토큰만 지운다. 그사이 다른 토큰이 들어와 있으면 그대로 둔다.
+    pub(crate) async fn rejected(&self, authorization: &HeaderValue) {
+        {
+            let mut state = self.state.lock();
+            if state
+                .token
+                .as_ref()
+                .is_some_and(|current| current.header == *authorization)
+            {
+                state.token = None;
+            }
+        }
+        // 저장소에 남겨 두면 다음 요청이 그 토큰을 다시 읽어 온다.
+        let sources = &self.sources;
+        match load(sources).await {
+            Ok(Some(stored)) => {
+                let same = http::bearer(stored.expose_token())
+                    .is_ok_and(|header| header == *authorization);
+                if same {
+                    remove(sources).await;
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    key = %sources.key,
+                    kind = ?error.kind(),
+                    "거부된 토큰이 저장소에 있는지 확인하지 못했습니다"
+                );
+            }
+        }
+    }
+
     /// 메모리의 토큰을 보고 할 일을 정한다. 기다리지 않는다.
     fn look(&self) -> Result<Look> {
         let now = self.sources.clock.now();
@@ -178,6 +213,10 @@ impl Tokens {
 impl TokenSource for Tokens {
     fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>> {
         Box::pin(Tokens::authorization(self))
+    }
+
+    fn rejected<'a>(&'a self, authorization: &'a HeaderValue) -> BoxFuture<'a, ()> {
+        Box::pin(Tokens::rejected(self, authorization))
     }
 }
 
@@ -525,6 +564,20 @@ async fn save(sources: &Sources, token: &StoredToken) {
             key = %sources.key,
             kind = ?error.kind(),
             "토큰을 저장하지 못했습니다. 메모리의 토큰으로 계속합니다"
+        );
+    }
+}
+
+/// 저장소에서 지운다. 실패해도 계속한다 (KIS-AUTH-50, KIS-AUTH-53).
+async fn remove(sources: &Sources) {
+    let result = tokio::time::timeout(STORE_TIMEOUT, sources.store.remove(&sources.key))
+        .await
+        .unwrap_or_else(|_| Err(store_timed_out()));
+    if let Err(error) = result {
+        tracing::warn!(
+            key = %sources.key,
+            kind = ?error.kind(),
+            "거부된 토큰을 저장소에서 지우지 못했습니다"
         );
     }
 }

@@ -1030,3 +1030,75 @@ fn outside_a_runtime_the_error_is_a_configuration_error() {
 
     assert_eq!(error.kind(), ErrorKind::Configuration);
 }
+
+async fn header(tokens: &Tokens) -> HeaderValue {
+    tokens.authorization().await.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_50_a_rejected_token_is_removed_from_memory_and_the_store() {
+    let clock = TestClock::new();
+    let store = Arc::new(FakeStore::default());
+    let issuer = FakeIssuer::new(&clock, [token("first", DAY), token("second", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+    let rejected = header(&tokens).await;
+    assert_eq!(store.held().as_deref(), Some("first"));
+
+    tokens.rejected(&rejected).await;
+
+    assert_eq!(store.held(), None);
+    // 발급 간격이 지나면 새 토큰을 발급받는다 (KIS-AUTH-15).
+    tokio::time::advance(ISSUE_INTERVAL).await;
+    assert_eq!(expose(&tokens).await, "second");
+    assert_eq!(issuer.calls(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_50_a_stored_token_rejected_by_the_broker_is_not_read_back() {
+    let clock = TestClock::new();
+    let store = FakeStore::holding(stored("stale", clock.after(DAY / 2)));
+    let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+    let rejected = header(&tokens).await;
+    assert_eq!(issuer.calls(), 0);
+
+    tokens.rejected(&rejected).await;
+
+    assert_eq!(expose(&tokens).await, "issued");
+    assert_eq!(store.held().as_deref(), Some("issued"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_50_only_the_rejected_token_is_removed() {
+    let clock = TestClock::new();
+    let store = Arc::new(FakeStore::default());
+    let issuer = FakeIssuer::new(&clock, [token("first", DAY), token("second", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+    let old = header(&tokens).await;
+    tokens.rejected(&old).await;
+    tokio::time::advance(ISSUE_INTERVAL).await;
+    assert_eq!(expose(&tokens).await, "second");
+
+    // 늦게 도착한 거부는 그사이 받은 새 토큰을 건드리지 않는다.
+    tokens.rejected(&old).await;
+
+    assert_eq!(expose(&tokens).await, "second");
+    assert_eq!(store.held().as_deref(), Some("second"));
+    assert_eq!(issuer.calls(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_50_a_store_that_does_not_answer_does_not_keep_the_token_alive() {
+    let clock = TestClock::new();
+    let store = Arc::new(FakeStore::default());
+    let issuer = FakeIssuer::new(&clock, [token("first", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+    let rejected = header(&tokens).await;
+    store.hang.store(true, Ordering::SeqCst);
+
+    let started = Instant::now();
+    tokens.rejected(&rejected).await;
+
+    assert_eq!(started.elapsed(), STORE_TIMEOUT);
+    assert!(tokens.state.lock().token.is_none());
+}

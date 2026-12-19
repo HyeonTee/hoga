@@ -104,12 +104,21 @@ fn unjudged(http_status: u16) -> Judgement {
     )
 }
 
+/// 증권사가 요청에 붙인 토큰을 거부했는지 (KIS-AUTH-50).
+///
+/// `EGW00121`은 유효하지 않은 토큰, `EGW00123`은 만료된 토큰이다.
+pub(crate) fn is_token_rejected(error: &Error) -> bool {
+    error
+        .broker()
+        .is_some_and(|broker| matches!(broker.code(), "EGW00121" | "EGW00123"))
+}
+
 /// 모든 요청에 공통인 증권사 오류 코드의 분류 (KIS-HTTP-33). 표에 없으면 `Other`다.
 fn classify(code: &str) -> ErrorKind {
     match code {
         "EGW00201" | "EGW00133" => ErrorKind::RateLimited,
-        "EGW00121" | "EGW00102" | "EGW00103" | "EGW00104" | "EGW00105" | "EGW00304"
-        | "EGW00205" => ErrorKind::Auth,
+        "EGW00121" | "EGW00123" | "EGW00102" | "EGW00103" | "EGW00104" | "EGW00105"
+        | "EGW00304" | "EGW00205" => ErrorKind::Auth,
         "EGW02006" => ErrorKind::Unsupported,
         "EGW00101" | "OPSQ2001" => ErrorKind::InvalidRequest,
         _ => ErrorKind::Other,
@@ -200,6 +209,7 @@ mod tests {
             ("EGW00201", ErrorKind::RateLimited),
             ("EGW00133", ErrorKind::RateLimited),
             ("EGW00121", ErrorKind::Auth),
+            ("EGW00123", ErrorKind::Auth),
             ("EGW00102", ErrorKind::Auth),
             ("EGW00103", ErrorKind::Auth),
             ("EGW00104", ErrorKind::Auth),

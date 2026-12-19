@@ -68,7 +68,7 @@ impl Transport {
 pub(crate) struct Raw { /* 경로, 본문, tr_cont */ }
 
 /// 요청에 붙일 `authorization` 헤더 값을 주는 곳. kis-auth의 구현이 붙는다.
-pub(crate) trait TokenSource { /* 지금 쓸 수 있는 토큰의 헤더 값을 돌려준다 */ }
+pub(crate) trait TokenSource { /* 지금 쓸 수 있는 토큰의 헤더 값을 돌려준다. 증권사가 거부한 토큰을 알려 받는다 */ }
 /// 요청을 보내도 되는 때를 정하는 곳. 제한기가 붙는다.
 pub(crate) trait Limiter { /* 조회, 변경, 발급의 구분을 받아 차례가 올 때까지 기다린다 */ }
 // `hoga-core`의 `RateLimiter`가 `Limiter`를 구현한다. 시험은 다른 구현을 끼운다.
@@ -140,7 +140,7 @@ pub(crate) trait Limiter { /* 조회, 변경, 발급의 구분을 받아 차례�
 
 ### 조회의 재시도
 
-- **KIS-HTTP-50**: 조회 요청은 `Error::is_retryable`이 참인 오류(`Transport`, `RateLimited`)에서 재시도한다. 그 밖의 분류에서는 재시도하지 않는다. 횟수와 간격은 `RetryPolicy`(CORE-RETRY-1~3)를 따른다.
+- **KIS-HTTP-50**: 조회 요청은 `Error::is_retryable`이 참인 오류(`Transport`, `RateLimited`)에서 재시도한다. 그 밖의 분류에서는 재시도하지 않는다. 횟수와 간격은 `RetryPolicy`(CORE-RETRY-1~3)를 따른다. 토큰 거부 뒤의 재전송 한 번(KIS-AUTH-51)은 이 재시도와 별개다.
 - **KIS-HTTP-51, KIS-HTTP-52**: 재시도 간격과 기본 정책은 증권사와 무관하므로 [core-retry](core-retry.md)로 옮겼다. 이 식별자는 다시 쓰지 않는다.
 - **KIS-HTTP-53**: 마지막 시도까지 실패하면 마지막 시도의 오류를 돌려준다. 재시도한 횟수는 `tracing`에 기록된다.
 
@@ -161,6 +161,7 @@ kis-auth의 KIS-AUTH-51(토큰 무효일 때 조회를 한 번 다시 보냄)은
 |---|---|---|
 | `EGW00201` | 호출 한도 초과 | `RateLimited` |
 | `EGW00121` | 유효하지 않은 토큰 | `Auth` (kis-auth의 KIS-AUTH-50~52) |
+| `EGW00123` | 만료된 토큰 | `Auth` (kis-auth의 KIS-AUTH-50~52) |
 | `EGW00102`, `EGW00103` | 앱 키 없음, 앱 키 틀림 | `Auth` |
 | `EGW00104`, `EGW00105`, `EGW00304` | 시크릿 없음, 시크릿 틀림 | `Auth` |
 | `EGW00205` | 인증 헤더 형식 오류 | `Auth` |
