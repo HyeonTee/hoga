@@ -155,7 +155,7 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 
 ## 검증 방법
 
-코드 검토로 확인하는 요구 사항: KIS-CLIENT-4, 8, 33. 
+코드 검토로 확인하는 요구 사항: KIS-CLIENT-4, 8, 33. KIS-CLIENT-4는 CORE-MODE-1의 `compile_fail` 예제가 확인하고, 나머지 둘은 그런 방법이나 코드가 없다는 요구라 시험으로 보일 수 없습니다.
 
 컴파일되지 않아야 하는 것(KIS-CLIENT-2, 3, 6, 7, 9, 10~12)은 공개 문서의 `compile_fail` 예제로 확인합니다. 짝을 이루는 컴파일되는 예제를 함께 두어, 예제가 엉뚱한 이유로 실패하지 않음을 보입니다. 나머지는 루프백의 가짜 서버로 확인합니다.
 

@@ -120,7 +120,7 @@ fn classify(code: &str) -> ErrorKind {
         "EGW00121" | "EGW00123" | "EGW00102" | "EGW00103" | "EGW00104" | "EGW00105"
         | "EGW00304" | "EGW00205" => ErrorKind::Auth,
         "EGW02006" => ErrorKind::Unsupported,
-        "EGW00101" | "OPSQ2001" => ErrorKind::InvalidRequest,
+        "EGW00101" | "OPSQ2000" | "OPSQ2001" => ErrorKind::InvalidRequest,
         _ => ErrorKind::Other,
     }
 }
@@ -222,6 +222,7 @@ mod tests {
             ("EGW00133", ErrorKind::RateLimited),
             ("EGW00121", ErrorKind::Auth),
             ("EGW00123", ErrorKind::Auth),
+            ("OPSQ2000", ErrorKind::InvalidRequest),
             ("EGW00102", ErrorKind::Auth),
             ("EGW00103", ErrorKind::Auth),
             ("EGW00104", ErrorKind::Auth),

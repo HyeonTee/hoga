@@ -28,8 +28,7 @@ pub(crate) enum Query {}
 pub(crate) enum Mutation {}
 
 impl Kind for Query {
-    /// `GET`의 쿼리 문자열로 보내는 파라미터.
-    type Payload = Vec<(&'static str, String)>;
+    type Payload = QueryPayload;
     const CLASS: RequestClass = RequestClass::Query;
     const METHOD: &'static str = "GET";
 }
@@ -39,6 +38,15 @@ impl Kind for Mutation {
     type Payload = Vec<u8>;
     const CLASS: RequestClass = RequestClass::Mutation;
     const METHOD: &'static str = "POST";
+}
+
+/// 조회 요청에 담는 내용.
+#[derive(Debug, Default)]
+pub(crate) struct QueryPayload {
+    /// `GET`의 쿼리 문자열로 보내는 파라미터.
+    pub(super) params: Vec<(&'static str, String)>,
+    /// 연속 조회의 다음 쪽을 요청하는지 (KIS-HTTP-39).
+    pub(super) next_page: bool,
 }
 
 /// 요청 하나.
@@ -58,14 +66,21 @@ impl Request<Query> {
         Self {
             path,
             tr_id,
-            payload: Vec::new(),
+            payload: QueryPayload::default(),
         }
     }
 
     /// 쿼리 파라미터를 더한다.
     #[must_use]
     pub(crate) fn param(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        self.payload.push((name, value.into()));
+        self.payload.params.push((name, value.into()));
+        self
+    }
+
+    /// 연속 조회의 다음 쪽을 요청한다 (KIS-HTTP-39).
+    #[must_use]
+    pub(crate) fn next_page(mut self) -> Self {
+        self.payload.next_page = true;
         self
     }
 }

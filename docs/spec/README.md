@@ -60,6 +60,7 @@
 | [kis-quote.md](kis-quote.md) | 초안 |
 | [core-types.md](core-types.md) | 초안 |
 | [core-rate-limiter.md](core-rate-limiter.md) | 초안 |
+| [kis-portfolio.md](kis-portfolio.md) | 초안 |
 | [core-token-store.md](core-token-store.md) | 구현됨 |
 | [core-mode.md](core-mode.md) | 구현됨 |
 | [core-error.md](core-error.md) | 구현됨 |

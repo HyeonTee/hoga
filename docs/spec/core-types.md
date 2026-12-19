@@ -8,7 +8,7 @@
 
 | 상태 | 요구 사항 |
 |---|---|
-| 구현됨 | CORE-TYPE-1~7, 10~13, 20~34 |
+| 구현됨 | CORE-TYPE-1~7, 10~13, 20~34, 40~45 |
 | 구현 전 | 주문의 `Routing`(주문 명세와 함께), 가격을 호가 단위에 맞추는 함수(ADR-0005) |
 
 ## 범위
@@ -50,6 +50,19 @@ pub enum Venue { Krx, Nxt }
 /// 시세가 어느 범위의 거래를 담는지.
 #[non_exhaustive]
 pub enum QuoteSource { Venue(Venue), Consolidated }
+
+/// 계좌번호. 출력할 때 뒤의 네 자리만 보인다.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AccountId { /* 숫자만 */ }
+
+impl AccountId {
+    pub fn new(text: &str) -> Result<Self>;
+    /// 전체 번호. 붙임표 없이 숫자만이다.
+    pub fn expose(&self) -> &str;
+}
+impl FromStr for AccountId { /* new와 같다 */ }
+impl Debug for AccountId { /* AccountId(****7801) */ }
+impl Display for AccountId { /* ****7801 */ }
 
 pub struct Price { /* 0 이상 */ }
 pub struct Quantity { /* 0 이상 */ }
@@ -125,11 +138,21 @@ impl Sub for Price { type Output = PriceChange; }
 - **CORE-TYPE-33**: `Amount`의 덧셈과 뺄셈은 `checked_add`와 `checked_sub`로 하며, 넘치면 `None`이다. 패닉하는 연산자는 제공하지 않는다.
 - **CORE-TYPE-34**: `Price`와 `Quantity`의 덧셈과 뺄셈도 `checked_add`와 `checked_sub`로 하며, 결과가 CORE-TYPE-21의 범위를 벗어나면(음수 포함) `None`이다.
 
+### 계좌번호
+
+- **CORE-TYPE-40**: `AccountId::new`는 ASCII 숫자와 붙임표(`-`)로 된 문자열을 받는다. 숫자는 8자 이상 20자 이하여야 하고, 붙임표는 숫자 사이에 하나씩만 올 수 있다. 어긋나면 `InvalidRequest` 오류다. 증권사마다 다른 자릿수와 구성은 증권사 크레이트가 검사한다.
+- **CORE-TYPE-41**: 붙임표는 표기일 뿐이다. `12345678-01`과 `1234567801`은 같은 계좌이며 같은 해시를 가진다. `expose`는 붙임표 없이 숫자만 돌려준다.
+- **CORE-TYPE-42**: `Debug`와 `Display`는 뒤의 네 자리만 보이고 앞은 `****`로 가린다(ADR-0011). 가린 부분의 길이는 번호의 길이와 무관하다. 전체 번호는 `expose`로만 얻는다.
+- **CORE-TYPE-43**: `AccountId`는 직렬화되지 않는다. 설정 파일이나 로그에 전체 번호가 실수로 쓰이지 않게 한다.
+- **CORE-TYPE-44**: 오류 메시지에는 받은 값이 들어가지 않는다.
+- **CORE-TYPE-45**: `AccountId`는 `Clone`, `Eq`, `Hash`, `Ord`이며 맵의 키로 쓸 수 있다. `FromStr`은 `new`와 같다.
+
 ## 오류
 
 | 상황 | 분류 |
 |---|---|
 | 종목 코드의 형식이 틀림 | `InvalidRequest` |
+| 계좌번호의 형식이 틀림 | `InvalidRequest` |
 | 수의 표기가 틀림, 범위를 벗어남 | `InvalidRequest` |
 
 오류 메시지에는 받은 값을 넣지 않습니다. 계좌번호 같은 값이 잘못 들어왔을 때 기록에 남지 않게 하기 위해서입니다.
@@ -141,11 +164,14 @@ impl Sub for Price { type Output = PriceChange; }
 - **종목 코드의 길이**: 국내 주식은 6자이고 ETN은 `Q`가 붙어 7자입니다. 12자는 여유를 둔 상한이며, 해외 주식을 다룰 때 다시 봅니다.
 - **없는 종목**: `Symbol`은 형식만 검사합니다. 실제로 있는 종목인지는 증권사에 물어야 알 수 있습니다.
 - **0**: 가격 0과 수량 0은 만들 수 있습니다. 장 시작 전의 시가처럼 증권사가 0을 보내는 경우가 있습니다.
+- **계좌번호의 가림**: 뒤의 네 자리가 같은 두 계좌는 출력에서 구분되지 않습니다. 한국투자증권은 뒤의 두 자리가 상품 코드라서, 같은 종합계좌의 상품이 다른 계좌는 구분되고 앞 여섯 자리만 다른 계좌는 구분되지 않습니다. 그런 계좌를 함께 쓰는 프로그램은 자신의 별칭을 함께 기록합니다.
 - **`Percent`의 단위**: 값은 백분율입니다. `3.91`은 3.91%이며 0.0391이 아닙니다. 증권사가 보내는 표기를 그대로 담습니다.
 
 ## 검증 방법
 
-코드 검토로 확인하는 요구 사항: CORE-TYPE-12. 
+코드 검토로 확인하는 요구 사항: CORE-TYPE-12. 없는 것을 시험으로 보일 수 없어서입니다.
+
+컴파일되지 않아야 하는 것(CORE-TYPE-6, 7, 25, 32, 43)은 공개 문서의 `compile_fail` 예제로 확인합니다.
 
 ## 열린 질문
 

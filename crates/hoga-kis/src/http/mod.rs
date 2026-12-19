@@ -137,6 +137,11 @@ impl Raw {
         })
     }
 
+    /// 연속 조회의 다음 쪽이 있는지 (KIS-HTTP-36). `tr_cont`가 `M`이나 `F`이면 있다.
+    pub(crate) fn has_next_page(&self) -> bool {
+        matches!(self.tr_cont.as_deref(), Some("M" | "F"))
+    }
+
     fn into_response<T: DeserializeOwned>(self) -> Result<Response<T>> {
         let value = self.decode()?;
         Ok(Response {
@@ -263,7 +268,8 @@ impl Transport {
             payload,
         } = request;
         // 주소와 쿼리 문자열은 한 번만 만든다.
-        let url = self.inner.base_url.join(path, &payload);
+        let url = self.inner.base_url.join(path, &payload.params);
+        let next_page = payload.next_page;
         let max_attempts = self.inner.retry.max_attempts().get();
         let mut attempt = 1_u32;
         // 토큰 거부 뒤의 재전송은 조회 한 번에 한 번뿐이다 (KIS-AUTH-51).
@@ -272,7 +278,7 @@ impl Transport {
             let span = request_span::<Query>(path, tr_id, attempt);
             let result = self
                 .inner
-                .query_once(&url, tr_id, &mut fresh_token)
+                .query_once(&url, tr_id, next_page, &mut fresh_token)
                 .instrument(span)
                 .await;
             match result {
@@ -412,11 +418,12 @@ impl Inner {
         &self,
         url: &Url,
         tr_id: &'static str,
+        next_page: bool,
         fresh_token: &mut FreshToken,
     ) -> Result<(Vec<u8>, Option<String>)> {
         loop {
             let authorization = self.tokens.authorization().await?;
-            let request = self.build_query(url, tr_id, authorization.clone());
+            let request = self.build_query(url, tr_id, next_page, authorization.clone());
             // 재시도와 재전송도 매번 제한기를 다시 거친다 (KIS-HTTP-41).
             self.limiter.acquire(RequestClass::Query).await?;
             match self.exchange(&self.queries, request).await {
@@ -449,10 +456,18 @@ impl Inner {
         &self,
         url: &Url,
         tr_id: &'static str,
+        next_page: bool,
         authorization: HeaderValue,
     ) -> reqwest::Request {
         let mut request = reqwest::Request::new(Method::GET, url.clone());
-        *request.headers_mut() = self.headers(tr_id, authorization);
+        let mut headers = self.headers(tr_id, authorization);
+        if next_page {
+            headers.insert(
+                HeaderName::from_static("tr_cont"),
+                HeaderValue::from_static("N"),
+            );
+        }
+        *request.headers_mut() = headers;
         *request.timeout_mut() = Some(self.request_timeout);
         request
     }

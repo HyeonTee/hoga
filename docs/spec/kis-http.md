@@ -8,7 +8,7 @@
 
 | 상태 | 요구 사항 |
 |---|---|
-| 구현됨 | KIS-HTTP-1~8, 10~13, 20~23, 30~38, 40~50, 53~57, 60~63, 빌더의 설정 메서드([kis-client](kis-client.md)) |
+| 구현됨 | KIS-HTTP-1~8, 10~13, 20~23, 30~39, 40~50, 53~57, 60~63, 빌더의 설정 메서드([kis-client](kis-client.md)) |
 | 옮김 | KIS-HTTP-51, 52 → [core-retry](core-retry.md)의 CORE-RETRY-1~3 |
 | 초안 | KIS-HTTP-57의 실전 값 (실전 키로 측정한 뒤 정함) |
 
@@ -118,6 +118,7 @@ pub(crate) trait Limiter { /* 조회, 변경, 발급의 구분을 받아 차례�
 - **KIS-HTTP-34**: 위 세 경우에 해당하지 않으면 HTTP 상태로 분류한다. 200은 `Decode`, 401과 403은 `Auth`, 429는 `RateLimited`, 500번대는 `Transport`, 그 밖은 `Other`다. 오류에는 HTTP 상태 코드가 남는다(`Error::http_status`).
 - **KIS-HTTP-35**: 성공 응답의 내용을 호출한 쪽의 타입으로 해석하지 못하면 `Decode` 오류다. 오류에는 요청 경로와 실패한 필드의 위치만 담고 본문은 담지 않는다.
 - **KIS-HTTP-36**: 성공 응답의 `tr_cont` 헤더 값을 호출한 쪽에 함께 돌려준다.
+- **KIS-HTTP-39**: 연속 조회의 다음 쪽을 요청할 때는 요청 헤더 `tr_cont`를 `N`으로 보낸다. 첫 쪽의 요청에는 이 헤더를 붙이지 않는다.
 - **KIS-HTTP-37**: 이 계층은 성공 응답의 내용이 비어 있는지 판단하지 않는다. 없는 종목을 조회해도 성공으로 응답하는 API가 있으므로, 각 기능의 명세가 "결과 없음"을 판정하는 방법을 정한다.
 - **KIS-HTTP-38**: 증권사 오류(KIS-HTTP-31, 32)에는 증권사 이름 `kis`가 함께 남는다(`BrokerError::broker`).
 
@@ -168,6 +169,7 @@ kis-auth의 KIS-AUTH-51(토큰 무효일 때 조회를 한 번 다시 보냄)은
 | `EGW00133` | 토큰 발급 제한 | `RateLimited` |
 | `EGW02006` | 모의투자에 없는 TR | `Unsupported` |
 | `EGW00101`, `OPSQ2001` | 요청 형식 오류, 필수 파라미터 없음 | `InvalidRequest` |
+| `OPSQ2000` | 입력 값을 받아들이지 않음 (없는 계좌 등) | `InvalidRequest` |
 | `EGW00203` | 라우팅 오류 (`tr_id` 없음) | `Other` |
 | 그 밖 | | `Other` |
 
@@ -199,7 +201,7 @@ kis-auth의 KIS-AUTH-51(토큰 무효일 때 조회를 한 번 다시 보냄)은
 
 ## 검증 방법
 
-코드 검토로 확인하는 요구 사항: KIS-HTTP-7, 8, 40, 54. 
+코드 검토로 확인하는 요구 사항: KIS-HTTP-7, 8, 40, 54. KIS-HTTP-7은 프로세스의 환경 변수를 바꾸는 시험에 `unsafe`가 필요해 하지 않습니다. KIS-HTTP-8은 없는 설정이고, KIS-HTTP-40은 크레이트 안의 타입이라 `compile_fail` 예제를 둘 수 없으며, KIS-HTTP-54는 코드의 구조입니다.
 
 KIS-HTTP-10, 11, 43은 HTTP 라이브러리의 동작에 달려 있으므로, 받은 연결 수와 요청 수를 세는 가짜 서버로 시험합니다(ADR-0014).
 

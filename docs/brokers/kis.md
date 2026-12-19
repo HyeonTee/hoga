@@ -92,6 +92,31 @@
 | 상품 코드 | `01` 종합, `03` 국내 선물옵션, `08` 해외 선물옵션, `22` 개인연금, `29` 퇴직연금 | 공식 | 2026-12-17 |
 | 모의투자 계좌 | 실전 계좌와 다른 번호가 발급됨 | 공식 | 2026-12-17 |
 
+### 잔고 조회
+
+`GET /uapi/domestic-stock/v1/trading/inquire-balance`. 2026-12-20 00:30(장외)에 모의투자에서 실측했습니다. 계좌에 보유 종목이 없었습니다. `공식`의 출처는 공식 예제 저장소의 `examples_llm/domestic_stock/inquire_balance/`입니다(커밋 `d8c7f79`, 2025-09-17).
+
+| 사실 | 값 | 확인 수준 | 확인일 |
+|---|---|---|---|
+| `tr_id` | 모의투자 `VTTC8434R`, 실전 `TTTC8434R`. 모의투자에 실전 값을 보내면 HTTP 500, `EGW02006` | 모의투자는 실측, 실전은 공식 | 2026-12-20 |
+| 쿼리 항목 | `CANO`, `ACNT_PRDT_CD`, `AFHR_FLPR_YN`, `OFL_YN`, `INQR_DVSN`, `UNPR_DVSN`, `FUND_STTL_ICLD_YN`, `FNCG_AMT_AUTO_RDPT_YN`, `PRCS_DVSN`, `CTX_AREA_FK100`, `CTX_AREA_NK100`. `N`, 빈 값, `02`, `01`, `N`, `N`, `00`, 빈 값, 빈 값으로 보내 성공 | 실측(모의투자) | 2026-12-20 |
+| 쿼리 값의 뜻 | `AFHR_FLPR_YN`: `N` 기본, `Y` 시간외 단일가, `X` NXT. `INQR_DVSN`: `01` 대출일별, `02` 종목별. `PRCS_DVSN`: `00` 전일 매매 포함, `01` 미포함 | 공식 | 2026-12-20 |
+| 성공 응답 | HTTP 200, `rt_cd` `0`, `msg_cd` `20310000`, `msg1` "모의투자 조회가 완료되었습니다."(뒤에 공백이 붙음). 현재가 조회의 `MCA00000`과 다름 | 실측(모의투자) | 2026-12-20 |
+| 응답의 최상위 항목 | `ctx_area_fk100`, `ctx_area_nk100`, `output1`, `output2`, `rt_cd`, `msg_cd`, `msg1` | 실측(모의투자) | 2026-12-20 |
+| `output1` | 보유 종목의 배열. 보유 종목이 없으면 빈 배열 | 실측(모의투자) | 2026-12-20 |
+| `output1`의 항목 | `pdno`, `prdt_name`, `trad_dvsn_name`, `bfdy_buy_qty`, `bfdy_sll_qty`, `thdt_buyqty`, `thdt_sll_qty`, `hldg_qty`, `ord_psbl_qty`, `pchs_avg_pric`, `pchs_amt`, `prpr`, `evlu_amt`, `evlu_pfls_amt`, `evlu_pfls_rt`, `evlu_erng_rt`, `loan_dt`, `loan_amt`, `stln_slng_chgs`, `expd_dt`, `fltt_rt`, `bfdy_cprs_icdc`, `item_mgna_rt_name`, `grta_rt_name`, `sbst_pric`, `stck_loan_unpr`. 값의 형태는 미확인 | 공식 | 2026-12-20 |
+| `output2` | 항목이 하나인 배열. 객체가 아님 | 실측(모의투자) | 2026-12-20 |
+| `output2`의 항목 | 24개. 모두 문자열. `asst_icdc_erng_rt`만 소수(8자리)이고 `fncg_gld_auto_rdpt_yn`은 빈 문자열, 나머지는 정수 표기 | 실측(모의투자) | 2026-12-20 |
+| 연속 조회 위치 | 보유 종목이 없을 때 `ctx_area_fk100`과 `ctx_area_nk100`은 공백 100자 | 실측(모의투자) | 2026-12-20 |
+| 응답의 `tr_cont` 헤더 | 다음 쪽이 없을 때 `E` | 실측(모의투자) | 2026-12-20 |
+| 연속 조회 | 응답의 `tr_cont`가 `M`이나 `F`이면 다음 쪽이 있음. 요청 헤더 `tr_cont`를 `N`으로, 응답의 두 위치 값을 쿼리에 넣어 다시 요청 | 공식 | 2026-12-20 |
+| 한 쪽의 크기 | 모의투자 20건, 실전 50건 | 공식 | 2026-12-20 |
+| 수량 0인 보유 종목 | 당일 전량 매도한 종목이 수량 0으로 보일 수 있고 며칠 뒤 사라짐 | 공식 | 2026-12-20 |
+| 없는 계좌(`CANO` `00000000`) | HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2000`, "ERROR : INPUT INVALID_CHECK_ACNO" | 실측(모의투자) | 2026-12-20 |
+| `CANO` 항목 없음 | HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2001`, "ERROR : INPUT_FIELD_NAME CANO" | 실측(모의투자) | 2026-12-20 |
+| 틀린 상품 코드(`99`) | 정상 응답과 같음. 모의투자는 상품 코드를 검사하지 않는 것으로 보임 | 실측(모의투자), 해석은 추정 | 2026-12-20 |
+| 응답 시간 | 0.05~0.09초 (장외, 4회) | 실측(모의투자) | 2026-12-20 |
+
 ## 호출 제한
 
 | 사실 | 값 | 확인 수준 | 확인일 | 출처 |

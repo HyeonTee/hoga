@@ -1148,6 +1148,25 @@ async fn kis_http_61_headers_bodies_and_query_strings_are_never_recorded() {
 }
 
 #[tokio::test]
+async fn kis_http_39_only_a_request_for_the_next_page_carries_tr_cont() {
+    let server = FakeServer::start().await;
+    server.script([
+        Reply::ok().with_header("tr_cont", "M"),
+        Reply::ok().with_header("tr_cont", "E"),
+    ]);
+    let transport = transport(&server);
+
+    let first = transport.query_raw(quote()).await.unwrap();
+    let second = transport.query_raw(quote().next_page()).await.unwrap();
+
+    assert!(first.has_next_page());
+    assert!(!second.has_next_page());
+    let requests = server.requests();
+    assert_eq!(requests[0].header("tr_cont"), None);
+    assert_eq!(requests[1].header("tr_cont"), Some("N"));
+}
+
+#[tokio::test]
 async fn kis_http_63_transport_errors_say_whether_they_timed_out_or_never_connected() {
     let server = FakeServer::start().await;
     server.script([Reply::Stall, Reply::Close]);
