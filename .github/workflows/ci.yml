@@ -82,5 +82,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # 지금은 경고만 낸다. 어긋남을 모두 없앤 뒤 `--strict`로 바꾼다.
-      - run: python3 tools/check_spec_tests.py
+      - run: python3 tools/check_spec_tests.py --strict

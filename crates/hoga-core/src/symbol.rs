@@ -32,6 +32,16 @@ pub enum Market {
 /// assert!(Symbol::kr("삼성전자").is_err());
 /// # Ok::<(), hoga_core::Error>(())
 /// ```
+///
+/// 직렬화는 아직 제공하지 않는다 (CORE-TYPE-6). 시장을 어떻게 적을지 정한 뒤에 더한다.
+///
+/// ```compile_fail
+/// use hoga_core::Symbol;
+///
+/// fn serializable<T: serde::Serialize>() {}
+///
+/// serializable::<Symbol>();
+/// ```
 // 필드 순서가 정렬 순서다. 코드 뒤를 0으로 채우므로 바이트 배열의 비교가 문자열의
 // 비교와 같다.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -106,6 +116,20 @@ impl fmt::Debug for Symbol {
 }
 
 /// 주문이 체결되는 거래소.
+///
+/// 거래소는 늘어날 수 있다 (CORE-TYPE-7). 모든 값을 나열한 `match`는 컴파일되지 않으므로
+/// `_` 가지를 둔다.
+///
+/// ```compile_fail
+/// use hoga_core::Venue;
+///
+/// fn name(venue: Venue) -> &'static str {
+///     match venue {
+///         Venue::Krx => "KRX",
+///         Venue::Nxt => "NXT",
+///     }
+/// }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Venue {
@@ -246,6 +270,12 @@ mod tests {
 
         assert_copy::<Symbol>();
         assert!(size_of::<Symbol>() <= 16);
+    }
+
+    #[test]
+    fn core_type_10_the_venues_are_krx_and_nxt() {
+        assert_ne!(Venue::Krx, Venue::Nxt);
+        assert_eq!(format!("{:?} {:?}", Venue::Krx, Venue::Nxt), "Krx Nxt");
     }
 
     #[test]

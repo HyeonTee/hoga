@@ -47,7 +47,20 @@ pub enum Forbidden {}
 
 /// 클라이언트의 모드. [`Paper`], [`LiveReadOnly`], [`LiveTrading`]만 구현한다.
 ///
-/// 밖에서 구현할 수 없다. 모드가 늘어나면 주문 권한의 경계가 흐려지기 때문이다.
+/// 밖에서 구현할 수 없다 (CORE-MODE-1). 모드가 늘어나면 주문 권한의 경계가 흐려지기
+/// 때문이다.
+///
+/// ```compile_fail
+/// use hoga_core::mode::{LiveEnvironment, Mode, Permitted};
+///
+/// enum Mine {}
+///
+/// impl Mode for Mine {
+///     type Environment = LiveEnvironment;
+///     type Orders = Permitted;
+///     const NAME: &'static str = "mine";
+/// }
+/// ```
 pub trait Mode: sealed::Sealed + Send + Sync + 'static {
     /// 이 모드가 쓰는 환경.
     type Environment: Environment;
@@ -150,6 +163,17 @@ mod tests {
 
     fn orders_allowed<M: OrdersAllowed>() -> &'static str {
         M::NAME
+    }
+
+    #[test]
+    fn core_mode_4_modes_environments_and_permissions_take_no_space() {
+        assert_eq!(size_of::<Paper>(), 0);
+        assert_eq!(size_of::<LiveReadOnly>(), 0);
+        assert_eq!(size_of::<LiveTrading>(), 0);
+        assert_eq!(size_of::<PaperEnvironment>(), 0);
+        assert_eq!(size_of::<LiveEnvironment>(), 0);
+        assert_eq!(size_of::<Permitted>(), 0);
+        assert_eq!(size_of::<Forbidden>(), 0);
     }
 
     #[test]

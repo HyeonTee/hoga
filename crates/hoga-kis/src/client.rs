@@ -72,7 +72,8 @@ struct Inner {
 impl Kis<Paper> {
     /// 빌더를 만든다. 처음 모드는 모의투자다.
     ///
-    /// 인증 정보와 토큰 저장 방식을 정해야 `build()`를 호출할 수 있다.
+    /// 인증 정보(KIS-CLIENT-10)와 토큰 저장 방식(KIS-CLIENT-11, KIS-AUTH-48)을 정해야
+    /// `build()`를 호출할 수 있다.
     ///
     /// ```compile_fail
     /// # use hoga_kis::{Credentials, Kis};
@@ -282,8 +283,8 @@ pub struct KisBuilder<M, C, S> {
 impl<S> KisBuilder<Paper, NoCredentials, S> {
     /// 실전 환경으로 바꾼다. 주문 권한은 없다.
     ///
-    /// 인증 정보를 넣은 뒤에는 모드를 바꿀 수 없다. 모의투자의 환경 변수에서 읽은 인증
-    /// 정보로 실전 클라이언트를 만드는 일을 막기 위해서다.
+    /// 인증 정보를 넣은 뒤에는 모드를 바꿀 수 없다 (KIS-CLIENT-3). 모의투자의 환경 변수에서
+    /// 읽은 인증 정보로 실전 클라이언트를 만드는 일을 막기 위해서다.
     ///
     /// ```compile_fail
     /// # use hoga_kis::Kis;
@@ -310,7 +311,7 @@ impl<S> KisBuilder<Paper, NoCredentials, S> {
 impl<S> KisBuilder<LiveReadOnly, NoCredentials, S> {
     /// 실전 주문을 허용한다. 이 호출이 없으면 주문, 정정, 취소는 컴파일되지 않는다.
     ///
-    /// 실전 환경을 고른 빌더에만 있다.
+    /// 실전 환경을 고른 빌더에만 있다 (KIS-CLIENT-2).
     ///
     /// ```compile_fail
     /// # use hoga_kis::Kis;
@@ -361,7 +362,7 @@ impl<M: Mode, S> KisBuilder<M, NoCredentials, S> {
     /// # }
     /// ```
     ///
-    /// 인증 정보는 한 번만 넣을 수 있다.
+    /// 인증 정보는 한 번만 넣을 수 있다 (KIS-CLIENT-12).
     ///
     /// ```compile_fail
     /// # use hoga_kis::{Credentials, Kis};
@@ -431,7 +432,7 @@ impl<M, C> KisBuilder<M, C, NoTokenStore> {
     ///
     /// 프로그램의 다른 곳과 저장소를 함께 쓰려면 `Arc`로 감싸 넘긴다.
     ///
-    /// 저장 방식은 한 번만 고를 수 있다.
+    /// 저장 방식은 한 번만 고를 수 있다 (KIS-CLIENT-12).
     ///
     /// ```compile_fail
     /// # use hoga_kis::Kis;

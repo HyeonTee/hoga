@@ -389,6 +389,27 @@ mod tests {
         assert!(StoredToken::new(TOKEN, at(1)).is_ok());
     }
 
+    #[tokio::test]
+    async fn core_token_11_shared_and_boxed_stores_are_stores() {
+        fn assert_store<T: TokenStore>(_: &T) {}
+        let key = key("paper");
+        let shared = Arc::new(MemoryTokenStore::new());
+        let boxed: Box<dyn TokenStore> = Box::new(Arc::clone(&shared));
+        assert_store(&shared);
+        assert_store(&boxed);
+
+        boxed
+            .save(&key, &stored("token", at(2_000_000_000)))
+            .await
+            .unwrap();
+
+        // 감싼 것과 원래 것은 같은 저장소다.
+        let loaded = shared.load(&key).await.unwrap().unwrap();
+        assert_eq!(loaded.expose_token(), "token");
+        boxed.remove(&key).await.unwrap();
+        assert!(shared.load(&key).await.unwrap().is_none());
+    }
+
     #[test]
     fn token_store_can_be_used_as_a_trait_object() {
         fn assert_object_safe(_: &dyn TokenStore) {}

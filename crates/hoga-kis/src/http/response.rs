@@ -158,6 +158,18 @@ mod tests {
     }
 
     #[test]
+    fn kis_http_38_broker_errors_say_they_come_from_kis() {
+        let api = rejected_error(500, r#"{"rt_cd":"1","msg_cd":"EGW00201","msg1":"초과"}"#);
+        let issue = rejected_error(
+            403,
+            r#"{"error_code":"EGW00133","error_description":"잠시 후 다시 시도하세요"}"#,
+        );
+
+        assert_eq!(api.broker().unwrap().broker(), "kis");
+        assert_eq!(issue.broker().unwrap().broker(), "kis");
+    }
+
+    #[test]
     fn kis_http_31_rt_cd_other_than_zero_is_a_broker_error_whatever_the_status() {
         let limited = rejected_error(
             500,

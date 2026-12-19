@@ -26,9 +26,10 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+python3 tools/check_spec_tests.py --strict
 ```
 
-테스트 이름의 `kis_auth_N`은 명세의 요구 사항 `KIS-AUTH-N`을 가리킨다.
+테스트 이름의 `kis_auth_N`은 명세의 요구 사항 `KIS-AUTH-N`을 가리킨다. "구현됨"인 요구 사항에는 그런 테스트가 있어야 한다. 컴파일되지 않아야 하는 것은 식별자를 적은 문서 주석의 `compile_fail` 예제로, 시험으로 보일 수 없는 것은 명세의 "코드 검토로 확인하는 요구 사항" 줄로 대신한다. CI(`.github/workflows/ci.yml`)가 같은 검사와 `cargo deny check`, 비밀값 검사를 돌린다.
 
 ## 품질 기준
 

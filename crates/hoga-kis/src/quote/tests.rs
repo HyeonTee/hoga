@@ -130,7 +130,6 @@ fn with(mut output: Value, name: &str, value: Value) -> Value {
 fn kis_quote_1_every_mode_can_ask_for_a_quote() {
     fn assert_send<T: Send>(_: &T) {}
     fn check<M: Mode>(kis: &Kis<M>) {
-        // KIS-QUOTE-6: future는 다른 스레드로 옮길 수 있다.
         assert_send(&kis.quote(Symbol::kr("005930").unwrap()));
         assert_send(&kis.quote_on(Symbol::kr("005930").unwrap(), Venue::Nxt));
     }
@@ -139,6 +138,23 @@ fn kis_quote_1_every_mode_can_ask_for_a_quote() {
     let _ = check::<Paper>;
     let _ = check::<LiveReadOnly>;
     let _ = check::<LiveTrading>;
+}
+
+#[tokio::test]
+async fn kis_quote_6_the_future_is_send_and_can_be_dropped_midway() {
+    fn assert_send<T: Send>(_: &T) {}
+    let server = FakeServer::start().await;
+    let slow = success(&samsung_output()).after(Duration::from_millis(300));
+    let kis = client(&server, [slow, success(&samsung_output())]).await;
+    assert_send(&kis.quote(samsung()));
+
+    // 응답을 기다리던 조회를 버린다.
+    let abandoned = tokio::time::timeout(Duration::from_millis(30), kis.quote(samsung())).await;
+    assert!(abandoned.is_err());
+
+    // 클라이언트는 그대로 쓸 수 있다.
+    let quote = kis.quote(samsung()).await.unwrap();
+    assert_eq!(quote.symbol, samsung());
 }
 
 #[tokio::test]

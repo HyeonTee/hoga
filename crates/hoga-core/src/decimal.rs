@@ -244,7 +244,7 @@ bounded_decimal! {
     /// # Ok::<(), hoga_core::Error>(())
     /// ```
     ///
-    /// 가격과 수량을 더하는 것처럼 뜻이 없는 연산은 컴파일되지 않는다.
+    /// 가격과 수량을 더하는 것처럼 뜻이 없는 연산은 컴파일되지 않는다 (CORE-TYPE-32).
     ///
     /// ```compile_fail
     /// use hoga_core::{Price, Quantity};
@@ -252,7 +252,7 @@ bounded_decimal! {
     /// let wrong = Price::from(100_u32) + Quantity::from(1_u32);
     /// ```
     ///
-    /// 부동소수점에서는 만들 수 없다.
+    /// 부동소수점에서는 만들 수 없다 (CORE-TYPE-25).
     ///
     /// ```compile_fail
     /// use hoga_core::Price;

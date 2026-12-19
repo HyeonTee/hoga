@@ -306,6 +306,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn core_error_1_an_error_carries_its_kind_message_broker_error_and_source() {
+        let source = std::io::Error::other("연결이 끊겼습니다");
+        let error = Error::new(ErrorKind::Transport, "요청이 실패했습니다")
+            .with_broker(BrokerError::new("kis", "EGW00201", "초과", Some(500)))
+            .with_source(source);
+
+        assert_eq!(error.kind(), ErrorKind::Transport);
+        assert!(error.to_string().contains("요청이 실패했습니다"));
+        assert_eq!(error.broker().map(BrokerError::code), Some("EGW00201"));
+        assert_eq!(error.http_status(), Some(500));
+        let cause = std::error::Error::source(&error).map(ToString::to_string);
+        assert_eq!(cause.as_deref(), Some("연결이 끊겼습니다"));
+    }
+
+    #[test]
     fn core_error_2_only_rate_limited_and_transport_are_retryable() {
         let retryable = [ErrorKind::RateLimited, ErrorKind::Transport];
         let all = [
