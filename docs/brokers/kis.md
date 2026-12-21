@@ -254,7 +254,7 @@ The source for the request format is `examples_llm/domestic_stock/inquire_daily_
 
 ## Order book
 
-`GET /uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn`, `tr_id` `FHKST01010200` (the same for paper and live). Measured on the paper server on 2026-12-21 at 12:00 (during market hours).
+`GET /uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn`, `tr_id` `FHKST01010200` (the same for paper and live). Measured on the paper server with Samsung Electronics (`005930`) on 2026-12-21 at 12:00 (during market hours) and at 15:24–16:06 (closing call auction, close and after hours).
 
 | Fact | Value | Confidence | Verified on |
 |---|---|---|---|
@@ -266,7 +266,16 @@ The source for the request format is `examples_llm/domestic_stock/inquire_daily_
 | Order book time `aspr_acpt_hour` | Only `HHMMSS`, with no date (`120103`) | Measured (paper) | 2026-12-21 |
 | Market code | `J`, `NX` and `UN` all get HTTP 200, `rt_cd` `0`. The number of fields is the same. At the same moment the total ask quantity of Samsung Electronics was 210,000 shares for `NX` and 440,000 for `UN` | Measured (paper) | 2026-12-21 |
 | A symbol that does not exist | HTTP 200, `rt_cd` `0`. `output1` is an empty object `{}` and 3 fields including `stck_shrn_iscd` are missing from `output2` | Measured (paper) | 2026-12-21 |
-| The response when the market is not open; the value of a level with no orders; how the call auction period looks | | Unverified | |
+| Closing call auction (15:24 and 15:29) | `J` and `UN` fill only levels 1 to 3 on each side. Levels 4 to 10 have price `0` and quantity `0`. The total quantity equals the sum of the 3 levels (`786`). The best bid stayed below the best ask (no crossed book seen). `NX` kept 10 levels on each side at the same moments | Measured (paper) | 2026-12-21 |
+| Just after the KRX close (15:33 to 15:59) | `J` returns 10 levels again, and the levels and total quantities were identical in four responses over 26 minutes (frozen at the close). `aspr_acpt_hour` kept advancing meanwhile (`153313`, `153737`, `154310`, `155851`), so it is not the time the levels last changed | Measured (paper) | 2026-12-21 |
+| `NX` and `UN` around the close | At 15:33 and 15:37 `NX` filled only levels 1 to 3 (the rest `0`), and so did `UN` at 15:37. From 15:43 both had 10 levels again | Measured (paper) | 2026-12-21 |
+| After 16:00 (16:01 to 16:06) | `J` returns 10 levels that change between requests, with total quantities far smaller than at the close (ask `10411` against `819693`). `NX` and `UN` return 10 changing levels. No level had price `0` and no book was crossed | Measured (paper) | 2026-12-21 |
+| A level with price `0` | Its quantity was `0` in every response. Such levels were always the levels after the last filled one, never in between | Measured (paper) | 2026-12-21 |
+| `new_mkop_cls_code` | `00` in every response with only 3 levels, `20` in responses with 10 levels, and `31` for `J` at 15:43 and 15:59. The meaning of the values was not looked up | Measured (paper) | 2026-12-21 |
+| `ovtm_total_askp_rsqn`, `ovtm_total_bidp_rsqn` | `0` during the closing call auction. Non-zero for `J` from 15:33 (`61522` and `31018`, later `27684` and `0`) | Measured (paper) | 2026-12-21 |
+| Expected trade in `output2` | `antc_cnpr` held an expected price during the `J` closing call auction (`185200`, then `185000`) and `antc_vol` grew. After the close `J` kept `antc_cnpr` at the closing price `185600`. `antc_mkop_cls_code` was `121` for `J` during the call auction, and `112` or `311` otherwise; `311` appeared exactly in the responses with 3 levels outside the `J` call auction | Measured (paper) | 2026-12-21 |
+| Requests just after the close | Between 15:31 and 15:35 several requests failed with a connection timeout; requests a minute later succeeded | Measured (paper) | 2026-12-21 |
+| The response when every venue is closed (night, market holiday); which day `aspr_acpt_hour` belongs to then; a side with no orders at a price limit | | Unverified | |
 
 ## Candles
 

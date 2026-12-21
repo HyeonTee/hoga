@@ -21,7 +21,7 @@ Covers:
 
 Does not cover:
 
-- Order book time. The response has only a time of day (`aspr_acpt_hour`) and no date. Which day this value belongs to when the market is closed has not been measured, so it cannot be made into an instant (`Timestamp`) (ADR-0015).
+- Order book time. The response has only a time of day (`aspr_acpt_hour`) and no date. Which day this value belongs to when the market is closed has not been measured, and after the close the value advances while the levels do not change, so it cannot be made into an instant (`Timestamp`) (ADR-0015).
 - Expected trade price and expected trade volume, quantity changes, after-hours quantity, market session code.
 - Realtime order book. The realtime spec covers it.
 - Overseas stocks.
@@ -99,11 +99,13 @@ pub struct Level {
 
 ## Edge cases
 
-- **Crossed book**: hoga does not check that the best bid price is lower than the best ask price. During a call auction they can cross.
-- **A side with no orders**: At the upper price limit there may be no asks, and at the lower price limit no bids. Whether such levels arrive with a price of 0 has not been measured. A level with a price of 0 cannot be a real order, so it is left out (KIS-BOOK-12).
+- **Crossed book**: hoga does not check that the best bid price is lower than the best ask price. During a call auction they can cross. In the measured closing call auction they did not (Measured 2026-12-21).
+- **Call auction**: During the KRX closing call auction the response fills only levels 1 to 3 on each side, and levels 4 to 10 arrive with price 0 and quantity 0 (Measured 2026-12-21). By KIS-BOOK-12 `asks` and `bids` then have 3 entries each. The same shape was seen for NXT and the consolidated book for a few minutes after 15:30.
+- **After the close**: The KRX response keeps 10 levels frozen at the close until 16:00, then returns a changing book again (Measured 2026-12-21). hoga does not tell these apart; it passes on what the broker sends.
+- **A side with no orders**: At the upper price limit there may be no asks, and at the lower price limit no bids. Whether such levels arrive with a price of 0 has not been measured. Levels that are not disclosed during a call auction do arrive with a price of 0 and a quantity of 0, always after the last filled level (Measured 2026-12-21). A level with a price of 0 cannot be a real order, so it is left out (KIS-BOOK-12).
 - **Total quantity and the sum of the levels**: In a KRX response during market hours, the total ask quantity equalled the sum of the 10 levels (Measured 2026-12-21). hoga does not check that they are equal and passes on the broker's values as is.
 - **Consolidated order book**: It holds the values KIS computed by combining the two venues, as is.
-- **Time of the order book**: `OrderBook` has none. A caller that needs the time of receipt measures it itself.
+- **Time of the order book**: `OrderBook` has none. A caller that needs the time of receipt measures it itself. `aspr_acpt_hour` is not the time the levels last changed: after the KRX close it kept advancing while the levels stayed identical (Measured 2026-12-21).
 
 ## Verification
 
@@ -111,6 +113,7 @@ A fake server tests the shape of the request and the decoding of the response. T
 
 ## Open questions
 
-- The response when the market is closed: whether levels arrive as 0, and which day's time `aspr_acpt_hour` is. Once known, the order book time goes into `OrderBook`.
-- The response during a call auction and during the after-hours single-price session.
+- The response when every venue is closed (night, market holiday): whether levels arrive as 0, and which day's time `aspr_acpt_hour` is. Whether the order book time goes into `OrderBook` is decided after that; the measurement after the close already shows it is not the time of the last change.
+- The response at a price limit, where one side has no orders.
+- The response during the opening call auction. Only the closing call auction was measured.
 - Whether the response has the same shape on the live server.
