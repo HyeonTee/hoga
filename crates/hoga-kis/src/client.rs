@@ -156,10 +156,6 @@ impl<M: Mode> Kis<M> {
 impl<M: OrdersAllowed> Kis<M> {
     /// 주문, 정정, 취소 요청을 보낸다. 주문할 수 있는 모드에만 있으므로, 조회 전용
     /// 클라이언트로 이 메서드를 부르는 코드는 컴파일되지 않는다.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "주문 기능이 붙기 전이라 쓰는 곳이 테스트뿐이다")
-    )]
     pub(crate) async fn mutate<T: DeserializeOwned>(
         &self,
         request: Request<Mutation>,

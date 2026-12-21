@@ -375,12 +375,20 @@ impl Transport {
                 {
                     inner.token_rejected(&authorization, error).await;
                 }
-                let outcome = Outcome::of(&exchange);
-                if sender.send(exchange).is_err() {
+                if let Err(exchange) = sender.send(exchange) {
+                    // 접수됐다면 주문번호를 남긴다. 받을 쪽이 없으니 여기가 아니면 사라진다
+                    // (KIS-ORDER-19).
+                    let order_number = match &exchange {
+                        Exchange::Success { body, .. } => accepted_order_number(body),
+                        Exchange::Rejected(_)
+                        | Exchange::NotConnected(_)
+                        | Exchange::Undetermined(_) => None,
+                    };
                     tracing::warn!(
                         path,
                         tr_id,
-                        outcome = outcome.as_str(),
+                        outcome = Outcome::of(&exchange).as_str(),
+                        order_number = order_number.as_deref(),
                         "기다리는 쪽이 없는 변경 요청이 끝났습니다. 주문 내역에서 결과를 확인해야 합니다"
                     );
                 }
@@ -400,9 +408,8 @@ impl Transport {
                 body,
                 tr_cont,
             }),
-            Exchange::Rejected(error) | Exchange::NotConnected(error) => {
-                Err(MutationFailure::NotPlaced(error))
-            }
+            Exchange::Rejected(error) => Err(MutationFailure::NotPlaced(order_rejected(error))),
+            Exchange::NotConnected(error) => Err(MutationFailure::NotPlaced(error)),
             Exchange::Undetermined(error) => Err(MutationFailure::OutcomeUnknown(outcome_unknown(
                 "확정 응답을 받지 못했습니다",
                 error,
@@ -690,6 +697,29 @@ pub(crate) fn transport_error(what: &str, error: reqwest::Error) -> Error {
         converted = converted.not_connected();
     }
     converted.with_source(error.without_url())
+}
+
+/// 증권사가 거부한 변경 요청의 오류를 분류한다 (KIS-ORDER-16).
+///
+/// 공통 분류에 없는 코드로 거부된 변경 요청은 주문의 거부다. 증권사의 코드와 메시지는
+/// 그대로 옮긴다. 공통 분류에 있는 코드(호출 제한, 인증 등)는 그 분류로 둔다.
+fn order_rejected(error: Error) -> Error {
+    match (error.kind(), error.broker()) {
+        (ErrorKind::Other, Some(broker)) => {
+            Error::new(ErrorKind::OrderRejected, "증권사가 주문을 거부했습니다")
+                .with_broker(broker.clone())
+        }
+        _ => error,
+    }
+}
+
+/// 접수 응답에서 주문번호를 꺼낸다. 숫자가 아니면 기록에 남기지 않도록 버린다.
+fn accepted_order_number(body: &[u8]) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let number = body.get("output")?.get("ODNO")?.as_str()?;
+    let plausible =
+        (1..=20).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit());
+    plausible.then(|| number.to_owned())
 }
 
 fn outcome_unknown(what: &str, cause: Error) -> Error {

@@ -87,10 +87,6 @@ impl Request<Query> {
 
 impl Request<Mutation> {
     /// `POST` 변경 요청을 만든다. 파라미터는 JSON 본문으로 보낸다.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "주문 기능이 붙기 전이라 쓰는 곳이 테스트뿐이다")
-    )]
     pub(crate) fn post(
         path: &'static str,
         tr_id: &'static str,

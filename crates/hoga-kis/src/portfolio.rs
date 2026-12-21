@@ -143,7 +143,7 @@ impl<M: Mode> Kis<M> {
 }
 
 /// 계좌번호를 종합계좌번호 8자와 상품 코드 2자로 나눈다 (KIS-PORTFOLIO-2).
-fn split(account: &AccountId) -> Result<(&str, &str)> {
+pub(crate) fn split(account: &AccountId) -> Result<(&str, &str)> {
     let digits = account.expose();
     match (digits.len(), digits.split_at_checked(8)) {
         (10, Some(parts)) => Ok(parts),

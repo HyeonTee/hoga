@@ -881,8 +881,9 @@ async fn kis_http_45_a_mutation_the_broker_rejected_was_definitely_not_placed() 
 
     assert_eq!(limited.kind(), ErrorKind::RateLimited);
     assert!(limited.order_definitely_not_placed());
-    assert_eq!(rejected.kind(), ErrorKind::Other);
+    assert_eq!(rejected.kind(), ErrorKind::OrderRejected);
     assert_eq!(rejected.broker().unwrap().code(), "APBK0952");
+    assert_eq!(rejected.http_status(), Some(200));
     assert!(rejected.order_definitely_not_placed());
 }
 

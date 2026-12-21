@@ -46,5 +46,5 @@ pub use retry::RetryPolicy;
 /// `rust_decimal`. [`Price`] 등과 십진수를 주고받을 때 쓴다 (ADR-0005).
 pub use rust_decimal;
 pub use secret::Secret;
-pub use symbol::{Market, QuoteSource, Symbol, Venue};
+pub use symbol::{Market, QuoteSource, Routing, Symbol, Venue};
 pub use token::{BoxFuture, FileTokenStore, MemoryTokenStore, StoredToken, TokenKey, TokenStore};

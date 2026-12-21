@@ -8,8 +8,8 @@
 
 | 상태 | 요구 사항 |
 |---|---|
-| 구현됨 | CORE-TYPE-1~7, 10~13, 20~34, 40~45 |
-| 구현 전 | 주문의 `Routing`(주문 명세와 함께), 가격을 호가 단위에 맞추는 함수(ADR-0005) |
+| 구현됨 | CORE-TYPE-1~7, 10~13, 20~34, 40~45, 50~52 |
+| 구현 전 | 가격을 호가 단위에 맞추는 함수(ADR-0005) |
 
 ## 범위
 
@@ -46,6 +46,11 @@ impl Symbol {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Venue { Krx, Nxt }
+
+/// 주문을 어디로 보낼지. 기본값은 한국거래소다.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Routing { Venue(Venue), Smart }
 
 /// 시세가 어느 범위의 거래를 담는지.
 #[non_exhaustive]
@@ -116,6 +121,12 @@ impl Sub for Price { type Output = PriceChange; }
 - **CORE-TYPE-11**: `QuoteSource`는 한 거래소(`Venue(Venue)`)이거나 여러 거래소를 합친 것(`Consolidated`)이다. 기본값은 `Venue(Venue::Krx)`다(ADR-0004).
 - **CORE-TYPE-12**: `QuoteSource`에는 자동주문전송(SOR)에 해당하는 값이 없다. 주문의 라우팅과 시세의 범위는 서로 다른 타입이다.
 - **CORE-TYPE-13**: `Venue`는 정렬할 수 있다(`Ord`). 순서는 선언 순서이며 뜻은 없다. 지도의 키로 쓰기 위해서다.
+
+### 주문의 라우팅
+
+- **CORE-TYPE-50**: `Routing`은 주문을 어디로 보낼지다. 특정 거래소(`Venue(Venue)`)이거나 증권사의 자동주문전송에 맡기는 것(`Smart`)이다(ADR-0004). `From<Venue>`가 있다.
+- **CORE-TYPE-51**: `Routing`의 기본값은 `Venue(Venue::Krx)`다. 자동주문전송은 사용자가 명시해야 한다.
+- **CORE-TYPE-52**: `Routing`은 `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq`, `Hash`이고 `#[non_exhaustive]`다. `QuoteSource`와는 서로 바뀌지 않는 다른 타입이다(CORE-TYPE-12).
 
 ### 십진 타입
 

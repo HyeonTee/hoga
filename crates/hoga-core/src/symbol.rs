@@ -172,11 +172,72 @@ impl From<Venue> for QuoteSource {
     }
 }
 
+/// 주문을 어디로 보낼지 (ADR-0004).
+///
+/// 시세의 범위([`QuoteSource`])와는 다른 타입이다. 둘은 서로 바뀌지 않는다.
+///
+/// ```
+/// use hoga_core::{Routing, Venue};
+///
+/// assert_eq!(Routing::default(), Routing::Venue(Venue::Krx));
+/// assert_eq!(Routing::from(Venue::Nxt), Routing::Venue(Venue::Nxt));
+/// ```
+///
+/// 통합 시세를 고른 값을 주문의 라우팅으로 쓰는 코드는 컴파일되지 않는다 (CORE-TYPE-52).
+///
+/// ```compile_fail
+/// use hoga_core::{QuoteSource, Routing};
+///
+/// let routing: Routing = QuoteSource::Consolidated.into();
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Routing {
+    /// 특정 거래소로 보낸다.
+    Venue(Venue),
+    /// 증권사의 자동주문전송(SOR)에 맡긴다. 어느 거래소로 갈지는 증권사가 정한다.
+    Smart,
+}
+
+impl Default for Routing {
+    /// 한국거래소 (ADR-0004). 자동주문전송은 명시해야 한다.
+    fn default() -> Self {
+        Self::Venue(Venue::Krx)
+    }
+}
+
+impl From<Venue> for Routing {
+    fn from(venue: Venue) -> Self {
+        Self::Venue(venue)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn core_type_50_routing_is_a_venue_or_the_brokers_choice() {
+        assert_eq!(Routing::from(Venue::Nxt), Routing::Venue(Venue::Nxt));
+        assert_ne!(Routing::Smart, Routing::Venue(Venue::Krx));
+    }
+
+    #[test]
+    fn core_type_51_orders_go_to_krx_unless_told_otherwise() {
+        assert_eq!(Routing::default(), Routing::Venue(Venue::Krx));
+    }
+
+    #[test]
+    fn core_type_52_routing_is_a_small_plain_value() {
+        fn assert_value<T: Copy + std::fmt::Debug + Eq + std::hash::Hash + Send + Sync>() {}
+        assert_value::<Routing>();
+        let routings: HashSet<_> = [Routing::Smart, Routing::default(), Routing::Smart]
+            .into_iter()
+            .collect();
+        assert_eq!(routings.len(), 2);
+    }
 
     #[test]
     fn core_type_1_ordinary_codes_are_accepted() {
