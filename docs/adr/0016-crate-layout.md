@@ -1,38 +1,38 @@
-# ADR-0016: 크레이트를 hoga-core, 증권사별 크레이트, hoga로 나눈다
+# ADR-0016: Split the crates into hoga-core, per-broker crates and hoga
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-기반 타입을 `hoga-core`에 먼저 만들기로 했습니다(ADR-0002). 그러면 크레이트가 여럿이 되므로, 사용자가 `Cargo.toml`에 무엇을 적는지와 타입을 어느 경로로 가져오는지를 정해야 합니다. 사용자가 `hoga-core`와 증권사 크레이트의 버전을 직접 맞춰야 한다면, 버전이 어긋날 때 "같은 이름의 다른 타입" 오류를 만나게 됩니다.
+Foundation types are built in `hoga-core` first (ADR-0002). That means several crates, so we have to decide what users write in `Cargo.toml` and which path they import types from. If users had to match the versions of `hoga-core` and a broker crate themselves, a mismatch would give them "different types with the same name" errors.
 
-## 결정
+## Decision
 
-| 크레이트 | 담는 것 | 처음 배포 |
+| Crate | Contents | First release |
 |---|---|---|
-| `hoga-core` | 기반 타입 (ADR-0002). v0.2부터 공통 trait과 응답 타입 | v0.1 |
-| `hoga-kis`, `hoga-kiwoom`, … | 증권사별 구현 | 증권사마다 |
-| `hoga` | 증권사 크레이트와 `hoga-core`를 다시 내보내는 얇은 크레이트 | v0.2 |
+| `hoga-core` | Foundation types (ADR-0002). From v0.2, the common traits and response types | v0.1 |
+| `hoga-kis`, `hoga-kiwoom`, … | Per-broker implementations | Per broker |
+| `hoga` | A thin crate that re-exports the broker crates and `hoga-core` | v0.2 |
 
-- 증권사 크레이트는 `hoga-core`에만 의존하고 서로를 모릅니다.
-- 증권사 크레이트는 `hoga-core`에서 사용자가 쓰는 공개 타입을 다시 내보냅니다. 증권사 크레이트 하나만 쓰는 사용자는 `hoga-core`를 `Cargo.toml`에 적지 않습니다. 공개 API에 드러나는 외부 크레이트(`rust_decimal`, `jiff`)도 `hoga-core`가 다시 내보내고 증권사 크레이트가 그대로 내보내므로, 사용자는 hoga와 같은 판을 따로 맞추지 않아도 됩니다.
-- 증권사 크레이트를 구현할 때만 쓰는 것(공유 상태의 등록부, 오류에 붙이는 표시)은 `hoga_core::broker` 모듈에 모읍니다. 증권사 크레이트는 이 모듈을 다시 내보내지 않으므로, 사용자의 자동 완성과 문서에 구현용 항목이 섞이지 않습니다.
-- `hoga`는 증권사를 기능 플래그로 고릅니다(`features = ["kis", "kiwoom"]`). 기본으로 켜지는 증권사는 없습니다. `hoga`에는 자체 로직을 두지 않습니다.
-- v0.1에는 공통 trait이 없으므로 `hoga`를 배포하지 않습니다. v0.1 사용자는 `hoga-kis`에 직접 의존합니다.
-- 워크스페이스의 크레이트는 같은 버전 번호로 함께 배포합니다.
-- 사용자가 직접 쓰지 않는 구현 세부는 공개 크레이트로 나누지 않습니다. 나눠야 하면 이 ADR을 고칩니다.
-- 지금 `hoga-kis` 안에 있는 HTTP 전송 계층(연결 관리, 조회·변경의 구분, 재시도, 본문 크기 제한)은 증권사와 무관한 부분이 많습니다. 두 번째 증권사를 구현할 때 겹치는 부분을 확인하고, 그때 `hoga-core`의 모듈로 올릴지 내부 크레이트로 나눌지 정합니다(ADR-0002와 같은 방식).
+- Broker crates depend only on `hoga-core` and do not know about each other.
+- A broker crate re-exports the public types from `hoga-core` that users use. A user of a single broker crate does not list `hoga-core` in `Cargo.toml`. External crates that appear in the public API (`rust_decimal`, `jiff`) are also re-exported by `hoga-core` and passed on by the broker crates, so users do not have to match the versions hoga uses themselves.
+- Things used only to implement a broker crate (the registry of shared state, the markers attached to errors) are gathered in the `hoga_core::broker` module. Broker crates do not re-export this module, so implementation items do not get mixed into users' autocompletion and documentation.
+- `hoga` selects brokers by feature flag (`features = ["kis", "kiwoom"]`). No broker is enabled by default. `hoga` contains no logic of its own.
+- v0.1 has no common traits, so `hoga` is not released. v0.1 users depend on `hoga-kis` directly.
+- The crates in the workspace are released together under the same version number.
+- Implementation details that users do not use directly are not split out into public crates. If a split becomes necessary, this ADR is amended.
+- The HTTP transport layer that is currently inside `hoga-kis` (connection management, the query/mutation distinction, retries, the body size limit) is largely independent of the broker. When the second broker is implemented, the overlapping parts are identified, and it is decided then whether to move them up into a `hoga-core` module or split them into an internal crate (the same approach as ADR-0002).
 
-## 검토한 대안
+## Alternatives considered
 
-- **`hoga` 하나만 공개하고 나머지는 내부 구현으로 취급**: 사용자가 고를 것이 없어 단순하지만, 증권사 하나만 쓰는 사용자도 `hoga`를 거쳐야 하고 v0.1에 내용이 없는 `hoga`를 배포하게 됩니다.
-- **증권사 크레이트만 공개하고 `hoga`를 만들지 않음**: 크레이트가 하나 적지만, 여러 증권사를 쓰는 사용자가 크레이트마다 버전을 맞춰야 합니다.
-- **크레이트 하나에 모든 증권사를 모듈로**: 버전 관리가 가장 쉽지만 증권사 사이의 의존을 컴파일러가 막지 못하고, 제3자가 같은 방식으로 증권사를 추가할 수 없습니다.
+- **Publishing only `hoga` and treating the rest as internal**: users have nothing to choose, which is simple, but users of a single broker must still go through `hoga`, and v0.1 would release a `hoga` with nothing in it.
+- **Publishing only the broker crates and not creating `hoga`**: one crate fewer, but users of several brokers have to match versions across crates.
+- **All brokers as modules in a single crate**: versioning is the easiest, but the compiler cannot prevent dependencies between brokers, and third parties cannot add a broker in the same way.
 
-## 결과
+## Consequences
 
-- 대부분의 사용자는 v0.2부터 `hoga` 하나에 의존합니다. 의존성을 줄이려는 사용자는 증권사 크레이트에 직접 의존합니다.
-- 제3자의 증권사 구현은 `hoga-core`에만 의존하면 됩니다.
-- `hoga-core`의 호환성을 깨면 모든 증권사 크레이트의 주 버전이 함께 오릅니다.
-- `hoga`, `hoga-core`, `hoga-kis`라는 이름은 2026-12-17에 기능이 없는 `0.0.0` 버전을 올려 crates.io에서 확보했습니다. 실제 첫 배포는 `0.1.0`입니다. 다른 증권사 크레이트의 이름은 그 증권사를 구현하기 시작할 때 확보합니다.
+- From v0.2, most users depend on `hoga` alone. Users who want fewer dependencies depend on a broker crate directly.
+- A third-party broker implementation only needs to depend on `hoga-core`.
+- Breaking compatibility in `hoga-core` raises the major version of every broker crate with it.
+- The names `hoga`, `hoga-core` and `hoga-kis` were reserved on crates.io on 2026-12-17 by publishing empty `0.0.0` versions. The real first release is `0.1.0`. The names of other broker crates are reserved when work on that broker starts.

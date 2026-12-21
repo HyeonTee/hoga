@@ -1,6 +1,7 @@
-//! 현재가 조회의 테스트. 이름의 `kis_quote_N`은 명세의 `KIS-QUOTE-N`을 가리킨다.
+//! Tests for the quote query. `kis_quote_N` in a test name refers to `KIS-QUOTE-N` in the spec.
 //!
-//! 응답 자료는 2026-12-18에 모의투자에서 받은 응답에서 값만 남긴 것이다.
+//! The fixtures are responses received from the paper server on 2026-12-18, reduced to their
+//! values.
 
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use crate::RetryPolicy;
 use crate::client::tests::{issued, paper};
 use crate::http::test_server::{FakeServer, Reply};
 
-/// 삼성전자의 한국거래소 응답. 읽지 않는 항목도 몇 개 남겨 두었다.
+/// The KRX response for Samsung Electronics. A few fields that are not read are kept.
 fn samsung_output() -> Value {
     json!({
         "iscd_stat_cls_code": "55",
@@ -36,7 +37,8 @@ fn samsung_output() -> Value {
     })
 }
 
-/// 없는 종목의 응답. 종목 코드와 부호 항목이 빠지고 값은 모두 0이다.
+/// The response for a missing symbol. The symbol code and sign fields are absent and every value
+/// is 0.
 fn missing_output() -> Value {
     json!({
         "rprs_mrkt_kor_name": "KOSPI",
@@ -75,7 +77,7 @@ fn retrying(max_attempts: u32) -> RetryPolicy {
         .with_max_delay(Duration::from_millis(1))
 }
 
-/// 토큰을 받은 클라이언트. 호출 제한은 꺼 둔다.
+/// A client that already holds a token. The rate limit is turned off.
 async fn client_with(
     server: &FakeServer,
     retry: RetryPolicy,
@@ -95,7 +97,8 @@ async fn client(server: &FakeServer, replies: impl IntoIterator<Item = Reply>) -
     client_with(server, RetryPolicy::none(), replies).await
 }
 
-/// 가짜 서버가 받은 조회 요청의 대상(경로와 쿼리). 토큰 발급 요청은 뺀다.
+/// The targets (path and query string) of the queries the fake server received. Token issuance
+/// requests are left out.
 fn quote_targets(server: &FakeServer) -> Vec<String> {
     server
         .requests()
@@ -124,7 +127,7 @@ fn with(mut output: Value, name: &str, value: Value) -> Value {
     output
 }
 
-// ---- 요청 ----
+// ---- Requests ----
 
 #[test]
 fn kis_quote_1_every_mode_can_ask_for_a_quote() {
@@ -134,7 +137,7 @@ fn kis_quote_1_every_mode_can_ask_for_a_quote() {
         assert_send(&kis.quote_on(Symbol::kr("005930").unwrap(), Venue::Nxt));
     }
 
-    // 컴파일되면 통과다. 세 모드 모두에 메서드가 있다.
+    // Compiling is passing. All three modes have the methods.
     let _ = check::<Paper>;
     let _ = check::<LiveReadOnly>;
     let _ = check::<LiveTrading>;
@@ -148,11 +151,11 @@ async fn kis_quote_6_the_future_is_send_and_can_be_dropped_midway() {
     let kis = client(&server, [slow, success(&samsung_output())]).await;
     assert_send(&kis.quote(samsung()));
 
-    // 응답을 기다리던 조회를 버린다.
+    // Drop a query that is waiting for its response.
     let abandoned = tokio::time::timeout(Duration::from_millis(30), kis.quote(samsung())).await;
     assert!(abandoned.is_err());
 
-    // 클라이언트는 그대로 쓸 수 있다.
+    // The client is still usable.
     let quote = kis.quote(samsung()).await.unwrap();
     assert_eq!(quote.symbol, samsung());
 }
@@ -256,8 +259,8 @@ async fn kis_quote_4_the_query_carries_the_code_and_the_market_division() {
 
 #[test]
 fn kis_quote_5_every_source_that_exists_today_becomes_a_request() {
-    // 모르는 거래소는 `hoga-core`의 `#[non_exhaustive]` enum에 항목이 생겨야 만들 수
-    // 있다. 지금 만들 수 있는 값은 모두 요청이 된다.
+    // An unknown venue cannot be built until the `#[non_exhaustive]` enum in `hoga-core` gains a
+    // variant. Every value that can be built today becomes a request.
     for source in [
         QuoteSource::Venue(Venue::Krx),
         QuoteSource::Venue(Venue::Nxt),
@@ -267,7 +270,7 @@ fn kis_quote_5_every_source_that_exists_today_becomes_a_request() {
     }
 }
 
-// ---- 응답 ----
+// ---- Responses ----
 
 #[tokio::test]
 async fn kis_quote_10_the_measured_response_becomes_a_quote() {
@@ -330,7 +333,7 @@ async fn kis_quote_11_decimal_values_are_kept_exactly() {
 
 #[tokio::test]
 async fn kis_quote_12_a_fall_is_a_negative_change_whatever_the_sign_field_says() {
-    // 내린 종목의 실측 응답은 prdy_vrss가 "-110", 부호 항목이 "5"였다.
+    // The measured response for a symbol that fell had prdy_vrss "-110" and the sign field "5".
     let fallen = with(
         with(samsung_output(), "prdy_vrss", json!("-110")),
         "prdy_ctrt",
@@ -381,7 +384,7 @@ async fn kis_quote_14_a_missing_symbol_is_not_found_instead_of_a_zero_quote() {
     let error = quote_error(missing_output()).await;
 
     assert_eq!(error.kind(), ErrorKind::NotFound);
-    assert!(error.to_string().contains("거래소"), "{error}");
+    assert!(error.to_string().contains("venue"), "{error}");
 }
 
 #[tokio::test]
@@ -481,7 +484,7 @@ async fn kis_quote_17_a_missing_or_odd_output_is_a_decode_error() {
         json!({"rt_cd": "0", "output": []}),
         json!({"rt_cd": "0", "output": [samsung_output()]}),
         json!({"rt_cd": "0", "output": "005930"}),
-        // 항목 순서대로 값을 늘어놓은 배열도 객체로 읽지 않는다.
+        // An array that lists the values in field order is not read as an object either.
         json!({"rt_cd": "0", "output": [
             "005930", "1", "0", "0.00", "1", "1", "1", "1", "1", "1", "0", "0"
         ]}),
@@ -502,7 +505,7 @@ async fn kis_quote_17_a_missing_or_odd_output_is_a_decode_error() {
     }
 }
 
-// ---- 판정의 순서 ----
+// ---- Order of checks ----
 
 #[tokio::test]
 async fn kis_quote_20_broker_errors_keep_their_classification() {

@@ -1,46 +1,46 @@
-# ADR-0004: 종목과 거래소를 분리한다
+# ADR-0004: Separate symbol and venue
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-대체거래소 넥스트레이드(NXT)가 생긴 뒤로, 같은 종목이 한국거래소(KRX)와 NXT 양쪽에서 거래됩니다. 증권사 API는 주문과 시세 조회에서 거래소를 따로 받습니다. 한국투자증권은 주문에 KRX, NXT, SOR(자동주문전송) 중 하나를 지정하게 합니다([한국투자증권](../brokers/kis.md)).
+Since the alternative trading system (ATS) NXT (Nextrade) opened, the same symbol trades on both KRX and NXT. Broker APIs take the venue separately in orders and quote queries. Korea Investment & Securities (KIS) requires an order to specify one of KRX, NXT or SOR (smart order routing) ([KIS](../brokers/kis.md)).
 
-NXT는 KRX와 다릅니다. 거래할 수 있는 종목이 일부이고 그 목록은 바뀌며, 거래 시간과 허용되는 주문 유형도 다릅니다. SOR이 어느 거래소로 보낼지 정하는 기준은 증권사마다 다릅니다.
+NXT differs from KRX. Only some symbols can be traded there and that list changes, and its trading hours and permitted order types are different too. The criteria by which SOR picks a venue differ from broker to broker.
 
-종목 식별자에 거래소를 넣으면(`Symbol::krx("005930")`) 같은 주식이 두 개의 종목이 되어, 보유 수량과 시세를 합쳐 다룰 수 없습니다.
+If the venue is part of the symbol identifier (`Symbol::krx("005930")`), the same stock becomes two symbols, and positions and quotes can no longer be handled together.
 
-## 결정
+## Decision
 
-종목 식별과 거래소를 서로 다른 타입으로 표현합니다.
+Symbol identity and venue are expressed as different types.
 
-- `Symbol`은 종목만 가리킵니다. 시장(국가)과 종목 코드로 이루어지며 거래소 정보를 담지 않습니다.
-- 종목 코드는 문자열로 보관합니다. 숫자로 변환하지 않습니다. 우선주처럼 영문자가 섞인 코드가 있기 때문입니다.
-- `Venue`는 실제 거래소를 가리키는 enum입니다(`Krx`, `Nxt`). `#[non_exhaustive]`로 둡니다.
-- 주문은 `Routing`을 가집니다. `Routing::Venue(Venue)`는 특정 거래소로 보내고, `Routing::Smart`는 증권사의 SOR에 맡깁니다.
-- **주문의 기본 라우팅은 KRX입니다.** 모든 종목과 모든 증권사가 지원하고 동작이 가장 예측 가능하기 때문입니다. NXT와 SOR은 사용자가 명시해야 합니다.
-- 기본값은 의도하지 않은 체결이 생기지 않는 쪽으로 고릅니다. KRX 기본값이 맞지 않는 경우(KRX가 닫힌 시간 등)에는 주문이 거부되어 바로 드러나지만, SOR 기본값이 맞지 않는 경우에는 사용자가 고르지 않은 거래소에서 체결됩니다.
-- 시세 조회와 실시간 구독도 거래소를 받으며 기본값은 KRX입니다. 증권사가 통합 시세를 제공하면 별도 선택지로 노출합니다.
-- 체결, 호가, 주문 상태에는 발생한(또는 접수된) 거래소가 함께 담깁니다.
-- 정정과 취소는 원주문이 접수된 거래소로 보냅니다. hoga가 원주문의 거래소를 따라가므로 사용자가 다시 지정하지 않습니다.
-- 요청한 거래소나 라우팅을 증권사가 지원하지 않으면 요청을 보내기 전에 `Unsupported`를 돌려줍니다. 다른 거래소로 조용히 바꾸지 않습니다.
-- 종목이 NXT에서 거래 가능한지는 hoga가 미리 검사하지 않습니다. 거래 가능 종목 목록이 바뀌기 때문입니다. 증권사가 거부하면 `OrderRejected`로 분류합니다.
+- A `Symbol` identifies the symbol only. It consists of a market (country) and a symbol code and carries no venue information.
+- The symbol code is kept as a string. It is not converted to a number, because some codes, such as those of preferred shares, contain letters.
+- `Venue` is an enum of actual venues (`Krx`, `Nxt`). It is `#[non_exhaustive]`.
+- An order has a `Routing`. `Routing::Venue(Venue)` sends it to a specific venue, and `Routing::Smart` leaves it to the broker's SOR.
+- **The default routing for orders is KRX.** Every symbol and every broker supports it, and its behaviour is the most predictable. NXT and SOR must be requested explicitly by the user.
+- The default is chosen so that no unintended fill can happen. Where the KRX default is wrong (for example while KRX is closed), the order is rejected and the problem shows immediately. Where an SOR default is wrong, the order fills on a venue the user did not choose.
+- Quote queries and realtime subscriptions also take a venue, and the default is KRX. If a broker provides consolidated quotes, they are exposed as a separate option.
+- Trades, order book data and order statuses carry the venue where they occurred (or where the order was accepted).
+- Amend and cancel requests go to the venue where the original order was accepted. hoga follows the original order's venue, so the user does not specify it again.
+- If the broker does not support the requested venue or routing, the call returns `Unsupported` before the request is sent. hoga never silently switches to another venue.
+- hoga does not check in advance whether a symbol can be traded on NXT, because the list of tradable symbols changes. If the broker rejects the order, it is classified as `OrderRejected`.
 
-## 검토한 대안
+## Alternatives considered
 
-- **`Symbol`에 거래소 포함**: 타입이 하나라 단순하지만 같은 종목이 둘로 갈라집니다.
-- **기본 라우팅을 SOR로**: 체결 가격이 유리할 수 있지만 동작이 증권사마다 다르고, 사용자가 모르는 사이에 거래 시간과 주문 유형 제약이 달라집니다.
-- **기본값 없이 항상 명시**: 가장 명확하지만 대부분의 사용에서 같은 값을 반복해서 적게 됩니다. 토큰 저장 방식(ADR-0008)과 달리 KRX 기본값은 틀려도 조용히 문제를 만들지 않으므로 기본값을 둡니다.
-- **거래소를 다루지 않고 KRX만 지원**: 구현은 쉽지만 NXT의 거래 시간대를 쓰려는 사용자를 배제하고, 나중에 추가하면 공통 타입이 깨집니다.
+- **Including the venue in `Symbol`**: one type, which is simple, but the same symbol splits in two.
+- **SOR as the default routing**: the fill price may be better, but the behaviour differs between brokers, and trading hours and order type restrictions change without the user knowing.
+- **No default, always explicit**: the clearest, but most uses would repeat the same value over and over. Unlike the token storage choice (ADR-0008), a wrong KRX default does not cause problems silently, so there is a default.
+- **Ignoring venues and supporting KRX only**: easy to implement, but it shuts out users who want NXT's trading hours, and adding venues later breaks the common types.
 
-## 결과
+## Consequences
 
-- 보유 종목과 손익은 거래소와 무관하게 종목 단위로 다룰 수 있습니다.
-- 해외 주식을 추가할 때 `Venue`에 거래소를 더하면 되고 `Symbol`의 구조는 그대로입니다.
-- 거래소별 거래 시간과 주문 유형 제약은 증권사마다 확인해 `docs/brokers/`에 기록해야 합니다.
+- Positions and profit and loss can be handled per symbol, regardless of venue.
+- Adding overseas stocks means adding venues to `Venue`; the structure of `Symbol` stays the same.
+- Trading hours and order type restrictions for each venue have to be verified per broker and recorded in `docs/brokers/`.
 
-## 열린 질문
+## Open questions
 
-- 해외 주식에서 `Symbol`의 시장을 국가 단위로 둘지 더 잘게 나눌지. 해외 주식을 다룰 때 정합니다.
-- 기본 라우팅을 클라이언트 단위로 바꾸는 설정 등 라우팅의 고도화. 한국투자증권의 모의투자는 넥스트레이드 주문을 거부하고 자동주문전송을 한국거래소 주문으로 처리해서([한국투자증권](../brokers/kis.md)) 거래소별 동작을 볼 수 없었습니다. 실전에서 실측한 뒤 정합니다.
+- Whether the market in `Symbol` stays at country level for overseas stocks or is divided more finely. To be decided when overseas stocks are handled.
+- More advanced routing, such as a setting that changes the default routing per client. The KIS paper server rejects NXT orders and handles SOR orders as KRX orders ([KIS](../brokers/kis.md)), so per-venue behaviour could not be observed. To be decided after measuring on the live server.

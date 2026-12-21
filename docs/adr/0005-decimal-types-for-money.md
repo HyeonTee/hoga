@@ -1,40 +1,40 @@
-# ADR-0005: 가격·수량·금액은 십진 newtype으로 다룬다
+# ADR-0005: Represent price, quantity and amount as decimal newtypes
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-부동소수점은 십진 소수를 정확히 표현하지 못합니다. 가격 비교, 호가 단위 계산, 금액 합산에서 오차가 생기면 잘못된 가격으로 주문이 나갑니다. 국내 주식의 가격과 수량은 정수이지만, 해외 주식은 소수 가격을 쓰고 소수점 단위 수량 거래도 있습니다. 또한 `f64` 하나로 가격과 수량을 모두 표현하면 인자 순서를 바꿔 넣는 실수를 컴파일러가 잡지 못합니다.
+Floating point cannot represent decimal fractions exactly. An error in a price comparison, a tick size calculation or a sum of amounts sends an order out at the wrong price. Prices and quantities of Korean stocks are integers, but overseas stocks use fractional prices, and fractional quantities are traded as well. Also, if a single `f64` represents both price and quantity, the compiler cannot catch arguments passed in the wrong order.
 
-## 결정
+## Decision
 
-- 가격은 `Price`, 수량은 `Quantity`, 금액은 `Amount`라는 서로 다른 타입으로 표현합니다.
-- 세 타입의 내부 표현은 `rust_decimal::Decimal`입니다.
-- `Decimal`이 공개 API에 드러나는 곳은 newtype과의 변환뿐입니다(`Price::as_decimal()`, `Price::try_from(Decimal)` 등). 함수의 인자와 반환값에는 항상 newtype을 씁니다.
-- 증권사 응답의 숫자 문자열은 부동소수점을 거치지 않고 십진 타입으로 바로 변환합니다.
-- `f64`에서 만드는 암묵적 변환(`From<f64>`)은 제공하지 않습니다. 정수와 문자열에서 만드는 방법을 제공합니다.
-- 연산은 의미가 있는 것만 정의합니다. `Price × Quantity = Amount`는 되고, `Price + Quantity`는 컴파일되지 않습니다.
-- 직렬화할 때는 숫자가 아닌 문자열로 내보냅니다. JSON 숫자를 부동소수점으로 읽는 도구에서 값이 바뀌는 일을 막기 위해서입니다. 직렬화는 `serde`로 하며, `serde`의 `Serialize`와 `Deserialize`가 공개 API에 드러납니다. `serde`는 Rust 생태계의 사실상 표준이라 기능 플래그로 나누지 않습니다.
-- 음의 0은 0으로 바꿔 보관합니다. `-0`으로 출력되거나 가격에서 거부되는 일이 없게 합니다.
-- 음수 가격과 음수 수량은 생성할 때 거부합니다. 손익처럼 음수가 될 수 있는 금액은 `Amount`로 표현합니다.
-- 가격 차이(전일 대비 등)는 부호 있는 별도 타입 `PriceChange`로 표현합니다. `Price - Price`의 결과가 `PriceChange`입니다.
-- 주문 가격이 호가 단위에 맞는지 hoga가 검사해 주문을 막지는 않습니다. 호가 단위 규칙은 바뀌고 상품마다 다르기 때문입니다. 맞지 않는 가격은 증권사가 거부하며 `OrderRejected`로 분류합니다.
-- 가격을 호가 단위에 맞추는 함수는 선택해서 쓰는 기능으로 제공합니다. 이 함수가 쓰는 규칙 표의 기준일을 문서에 적습니다.
+- Price is `Price`, quantity is `Quantity` and amount is `Amount`: three distinct types.
+- The internal representation of all three is `rust_decimal::Decimal`.
+- `Decimal` appears in the public API only in conversions to and from the newtypes (`Price::as_decimal()`, `Price::try_from(Decimal)` and so on). Function arguments and return values always use the newtypes.
+- Numeric strings in broker responses are converted straight to the decimal types, without passing through floating point.
+- There is no implicit conversion from `f64` (`From<f64>`). Construction from integers and from strings is provided.
+- Only operations that have a meaning are defined. `Price × Quantity = Amount` works; `Price + Quantity` does not compile.
+- Values serialize as strings, not numbers. This keeps tools that read JSON numbers as floating point from changing the value. Serialization uses `serde`, and `serde`'s `Serialize` and `Deserialize` appear in the public API. `serde` is the de facto standard of the Rust ecosystem, so it is not put behind a feature flag.
+- Negative zero is stored as zero, so that it is never printed as `-0` or rejected as a price.
+- Negative prices and negative quantities are rejected at construction. Amounts that can be negative, such as profit and loss, are expressed as `Amount`.
+- A price difference (such as the change from the previous close) is a separate signed type, `PriceChange`. The result of `Price - Price` is a `PriceChange`.
+- hoga does not block an order by checking whether its price fits the tick size. Tick size rules change and differ by product. The broker rejects a price that does not fit, and that is classified as `OrderRejected`.
+- A function that rounds a price to the tick size is provided as an opt-in feature. The documentation states the effective date of the rule table that function uses.
 
-## 검토한 대안
+## Alternatives considered
 
-- **`f64`**: 가장 편하지만 위에 적은 오차 문제가 있습니다.
-- **정수(`i64`, 원 단위)**: 국내 주식에는 충분하고 가장 빠르지만 해외 주식과 소수점 수량에서 깨집니다.
-- **자체 고정소수점 타입**: 의존성이 없지만 검증된 구현을 다시 만드는 일입니다.
-- **`Decimal`을 그대로 노출**: newtype이 없어 단순하지만 가격과 수량을 섞는 실수를 막지 못합니다.
-- **`Decimal`을 숨기고 정수·문자열 변환만 제공**: 내부 표현을 자유롭게 바꿀 수 있지만, hoga가 정의하지 않은 계산(평균 단가, 수익률)을 하려는 사용자가 `f64`로 빠져나가 이 ADR의 목적이 무너집니다.
-- **`Decimal` 변환을 기능 플래그로 제공**: 주 버전 문제를 플래그 안에 가둘 수 있지만, 플래그 없이는 쓸모가 떨어지는 기본 상태가 생기고 검증할 조합이 늘어납니다.
-- **호가 단위에 맞지 않는 가격을 hoga가 거부**: 요청을 아낄 수 있지만, hoga의 규칙 표가 낡으면 유효한 주문을 막게 됩니다.
+- **`f64`**: the most convenient, but it has the error problem described above.
+- **Integers (`i64`, in won)**: enough for Korean stocks and the fastest, but it breaks on overseas stocks and fractional quantities.
+- **Our own fixed-point type**: no dependency, but it means rebuilding a proven implementation.
+- **Exposing `Decimal` as it is**: no newtypes, which is simple, but nothing stops price and quantity being mixed up.
+- **Hiding `Decimal` and providing only integer and string conversions**: the internal representation can change freely, but users who want calculations hoga does not define (average price, rate of return) escape to `f64`, which defeats the purpose of this ADR.
+- **Providing the `Decimal` conversions behind a feature flag**: the major version problem is contained inside the flag, but it creates a default state that is of little use without the flag, and more combinations to verify.
+- **hoga rejects prices that do not fit the tick size**: it saves requests, but once hoga's rule table goes stale it blocks valid orders.
 
-## 결과
+## Consequences
 
-- `rust_decimal`이 공개 API에 드러나는 의존성이 됩니다. 이 크레이트의 주 버전이 오르면 hoga도 주 버전을 올려야 합니다. 1.x를 오래 유지해 온 크레이트라 이 위험은 낮다고 봅니다. 사용자가 판을 맞추지 않아도 되도록 `hoga_core::rust_decimal`로 다시 내보냅니다(ADR-0016).
-- 사용자는 hoga가 정의하지 않은 계산을 `Decimal`로 꺼내서 정확하게 할 수 있습니다.
-- 부동소수점보다 연산이 느립니다. 증권사 API의 지연에 비하면 무시할 수 있는 수준이며, README의 "초저지연을 보장하지 않는다"와 일치합니다.
-- 사용자가 통계나 지표 계산에 `f64`가 필요하면 명시적으로 변환해야 합니다.
+- `rust_decimal` becomes a dependency that appears in the public API. When that crate's major version goes up, hoga's major version must go up too. The crate has stayed on 1.x for a long time, so we consider this risk low. It is re-exported as `hoga_core::rust_decimal` so that users do not have to match versions (ADR-0016).
+- Users can take a `Decimal` out and do calculations that hoga does not define, exactly.
+- Arithmetic is slower than floating point. Next to the latency of a broker API this is negligible, and it is consistent with the README's "no ultra-low-latency guarantee".
+- Users who need `f64` for statistics or indicators must convert explicitly.

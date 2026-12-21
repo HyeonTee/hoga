@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
 
-# 외부 액션은 태그가 아닌 커밋 해시로 고정한다. 갱신은 Dependabot이 제안한다.
+# External actions are pinned to a commit hash, not a tag. Dependabot proposes updates.
 permissions:
   contents: read
 
@@ -18,10 +18,10 @@ env:
   CARGO_INCREMENTAL: 0
   RUSTFLAGS: -D warnings
 
-# 실제 증권사 서버에 닿는 작업은 두지 않는다. 테스트는 가짜 서버만 쓰고, 이 저장소의 CI에는 키를 넣지 않는다.
+# No job reaches a real broker server. Tests use only fake servers, and this repository's CI holds no keys.
 jobs:
   fmt:
-    name: 형식
+    name: Format
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,7 +31,7 @@ jobs:
       - run: cargo fmt --all -- --check
 
   check:
-    name: 린트, 테스트, 문서
+    name: Lint, test, docs
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -49,7 +49,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   deny:
-    name: 의존성
+    name: Dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -62,7 +62,7 @@ jobs:
           arguments: --all-features
 
   secrets:
-    name: 비밀값
+    name: Secrets
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -75,7 +75,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   spec:
-    name: 명세와 테스트
+    name: Specs and tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

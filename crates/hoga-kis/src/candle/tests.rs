@@ -1,6 +1,8 @@
-//! 봉 조회의 테스트. 이름의 `kis_candle_N`은 명세의 `KIS-CANDLE-N`을 가리킨다.
+//! Tests for the candle queries. `kis_candle_N` in a test name refers to `KIS-CANDLE-N` in the
+//! spec.
 //!
-//! 응답 자료는 2026-12-21에 모의투자에서 받은 응답에서 값만 남긴 것이다.
+//! The fixtures are responses received from the paper server on 2026-12-21, reduced to their
+//! values.
 
 use std::time::Duration;
 
@@ -20,7 +22,7 @@ fn samsung() -> Symbol {
     Symbol::kr("005930").unwrap()
 }
 
-/// 일봉 한 줄. 읽지 않는 항목도 남겨 두었다.
+/// One daily candle row. Fields that are not read are kept.
 fn row(day: &str, close: u32) -> Value {
     json!({
         "stck_bsop_date": day,
@@ -54,7 +56,7 @@ fn body(output1: &Value, output2: &Value) -> Reply {
     Reply::json(200, &body.to_string())
 }
 
-/// 삼성전자의 기간별 봉 응답.
+/// The period candle response for Samsung Electronics.
 fn period(rows: Vec<Value>) -> Reply {
     let summary = json!({
         "prdy_vrss": "3000",
@@ -65,12 +67,13 @@ fn period(rows: Vec<Value>) -> Reply {
     body(&summary, &Value::Array(rows))
 }
 
-/// 없는 종목의 기간별 봉 응답. 종목 코드와 이름이 빠지고 값은 모두 0이다.
+/// The period candle response for a missing symbol. The symbol code and name are absent and
+/// every value is 0.
 fn period_missing() -> Reply {
     body(&json!({"prdy_vrss": "0", "stck_prpr": "0"}), &json!([]))
 }
 
-/// 1분봉 한 줄.
+/// One one-minute candle row.
 fn minute_row(day: &str, time: &str) -> Value {
     json!({
         "stck_bsop_date": day,
@@ -84,7 +87,7 @@ fn minute_row(day: &str, time: &str) -> Value {
     })
 }
 
-/// 그 시각부터 과거로 1분씩 `count`개의 줄.
+/// `count` rows, one minute apart, going back from the given time.
 fn minutes_back(day: &str, hour: u32, minute: u32, count: u32) -> Vec<Value> {
     (0..count)
         .map(|back| {
@@ -103,7 +106,7 @@ fn minute_missing() -> Reply {
     body(&json!({"prdy_vrss": "0", "stck_prpr": "0"}), &json!([]))
 }
 
-/// 토큰을 받은 클라이언트. 호출 제한은 꺼 둔다.
+/// A client that already holds a token. The rate limit is turned off.
 async fn client_with(
     server: &FakeServer,
     retry: RetryPolicy,
@@ -123,7 +126,7 @@ async fn client(server: &FakeServer, replies: impl IntoIterator<Item = Reply>) -
     client_with(server, RetryPolicy::none(), replies).await
 }
 
-/// 가짜 서버가 받은 조회 요청. 토큰 발급 요청은 뺀다.
+/// The queries the fake server received. Token issuance requests are left out.
 fn queries(server: &FakeServer) -> Vec<Received> {
     server
         .requests()
@@ -132,7 +135,7 @@ fn queries(server: &FakeServer) -> Vec<Received> {
         .collect()
 }
 
-/// 요청의 쿼리에서 그 이름의 값.
+/// The value of the named parameter in the request's query string.
 fn param(request: &Received, name: &str) -> String {
     let (_, query) = request.target.split_once('?').unwrap();
     query
@@ -140,7 +143,7 @@ fn param(request: &Received, name: &str) -> String {
         .filter_map(|pair| pair.split_once('='))
         .find(|(key, _)| *key == name)
         .map(|(_, value)| value.to_owned())
-        .unwrap_or_else(|| panic!("{name}이 쿼리에 없다: {}", request.target))
+        .unwrap_or_else(|| panic!("{name} is not in the query string: {}", request.target))
 }
 
 fn params(server: &FakeServer, name: &str) -> Vec<String> {
@@ -187,7 +190,7 @@ fn dates_of(candles: &[Candle]) -> Vec<String> {
         .collect()
 }
 
-// ---- 공통 ----
+// ---- Common ----
 
 #[test]
 fn kis_candle_1_every_mode_can_ask_for_candles() {
@@ -201,7 +204,7 @@ fn kis_candle_1_every_mode_can_ask_for_candles() {
         assert_send(&kis.minute_candles_on(symbol, QuoteSource::Consolidated, day));
     }
 
-    // 컴파일되면 통과다. 세 모드 모두에 메서드가 있다.
+    // Compiling is passing. All three modes have the methods.
     let _ = check::<Paper>;
     let _ = check::<LiveReadOnly>;
     let _ = check::<LiveTrading>;
@@ -259,8 +262,9 @@ async fn kis_candle_2_the_plain_methods_ask_krx() {
 
 #[tokio::test]
 async fn kis_candle_4_every_source_that_exists_today_becomes_a_request() {
-    // 한국 시장이 아닌 종목과 모르는 거래소는 `hoga-core`의 `#[non_exhaustive]` enum에
-    // 항목이 생겨야 만들 수 있다. 지금 만들 수 있는 값은 모두 요청이 된다.
+    // A symbol outside the Korean market or an unknown venue cannot be built until the
+    // `#[non_exhaustive]` enums in `hoga-core` gain variants. Every value that can be built today
+    // becomes a request.
     let server = FakeServer::start().await;
     let day = date(2026, 12, 18);
     let sources = [
@@ -307,7 +311,7 @@ async fn kis_candle_5_years_that_cannot_be_written_in_four_digits_are_refused() 
     assert!(queries(&server).is_empty());
 }
 
-// ---- 일, 주, 월, 년 봉의 요청 ----
+// ---- Requests for daily, weekly, monthly and yearly candles ----
 
 #[tokio::test]
 async fn kis_candle_3_the_request_is_a_query_for_adjusted_candles() {
@@ -404,7 +408,7 @@ async fn kis_candle_10_the_next_request_ends_the_day_before_the_earliest_candle(
         ["20261221", "20261216", "20261214"]
     );
     assert_eq!(params(&server, "FID_INPUT_DATE_1"), ["20261201"; 3]);
-    // 연속 조회 헤더로 다음 쪽을 청하지 않는다.
+    // The next page is not requested with the continuation header.
     for request in queries(&server) {
         assert_ne!(request.header("tr_cont"), Some("N"));
     }
@@ -412,8 +416,8 @@ async fn kis_candle_10_the_next_request_ends_the_day_before_the_earliest_candle(
 
 #[tokio::test]
 async fn kis_candle_11_a_short_response_does_not_end_the_query_but_an_empty_one_does() {
-    // 2026-12-21 실측: 끝이 오늘인 월봉은 가장 오래된 봉이 빠져 오고, 그 앞을 다시 물으면
-    // 온다.
+    // Measured on 2026-12-21: monthly candles whose range ends today arrive without the oldest
+    // candle, and asking again for the part before it returns it.
     let server = FakeServer::start().await;
     let kis = client(
         &server,
@@ -448,7 +452,7 @@ async fn kis_candle_11_nothing_is_asked_before_the_start_of_the_range() {
         .await
         .unwrap();
 
-    // 가장 이른 봉이 기간의 시작이라 그 전날은 묻지 않는다.
+    // The earliest candle is the start of the range, so the day before it is not asked for.
     assert_eq!(candles.len(), 2);
     assert_eq!(queries(&server).len(), 1);
 }
@@ -476,7 +480,8 @@ async fn kis_candle_12_a_query_that_never_ends_is_a_decode_error() {
 
 #[tokio::test]
 async fn kis_candle_12_minute_candles_that_never_end_are_a_decode_error() {
-    // 1초 간격의 봉을 끝없이 주는 서버. 응답마다 120줄이 가득 차고 순서도 맞는다.
+    // A server that hands out candles one second apart without end. Every response is full at
+    // 120 rows and in the right order.
     let server = FakeServer::start().await;
     let mut second = 24 * 60 * 60;
     let mut replies = Vec::new();
@@ -506,7 +511,7 @@ async fn kis_candle_12_minute_candles_that_never_end_are_a_decode_error() {
     assert_eq!(queries(&server).len(), 200);
 }
 
-// ---- 일, 주, 월, 년 봉의 응답 ----
+// ---- Responses for daily, weekly, monthly and yearly candles ----
 
 #[tokio::test]
 async fn kis_candle_20_the_measured_response_becomes_candles() {
@@ -556,7 +561,8 @@ async fn kis_candle_21_candles_come_back_oldest_first() {
 
 #[tokio::test]
 async fn kis_candle_22_candles_outside_the_range_are_dropped() {
-    // 2026-12-21 실측: 아직 오지 않은 기간을 물으면 가장 최근 거래일의 봉 하나를 준다.
+    // Measured on 2026-12-21: asking for a period that has not come yet returns one candle, that
+    // of the most recent trading day.
     let server = FakeServer::start().await;
     let kis = client(&server, [period(rows(&["20261221"]))]).await;
 
@@ -580,7 +586,7 @@ async fn kis_candle_23_candles_out_of_order_are_a_decode_error() {
         assert_eq!(error.kind(), ErrorKind::Decode, "{days:?}");
     }
 
-    // 다음 요청의 응답이 앞에서 받은 봉을 또 주어도 같다.
+    // The same holds when the response to the next request repeats a candle already received.
     let server = FakeServer::start().await;
     let kis = client(
         &server,
@@ -603,7 +609,7 @@ async fn kis_candle_24_a_response_without_the_code_is_not_found() {
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert!(!error.is_retryable());
 
-    // 다른 항목의 모양보다 먼저 본다.
+    // This is checked before the shape of any other field.
     let garbled = body(
         &json!({"stck_shrn_iscd": ""}),
         &json!([{"stck_bsop_date": 1}, "x"]),
@@ -661,7 +667,7 @@ async fn kis_candle_26_missing_and_malformed_fields_name_the_field_but_not_the_v
         }
     }
 
-    // 기간 밖이라 버릴 봉도 읽을 수 있어야 한다.
+    // A candle that will be dropped for being outside the range must still be readable.
     let outside = with(row("20271221", 1), "stck_clpr", json!("x"));
     assert_eq!(
         period_error(period(vec![outside])).await.kind(),
@@ -724,7 +730,7 @@ fn kis_candle_28_candles_are_plain_values() {
     assert_key::<CandlePeriod>();
 }
 
-// ---- 분봉 ----
+// ---- Minute candles ----
 
 #[tokio::test]
 async fn kis_candle_30_the_minute_request_asks_from_the_end_of_the_day() {
@@ -777,7 +783,7 @@ async fn kis_candle_31_a_full_response_is_followed_from_the_minute_before() {
 
 #[tokio::test]
 async fn kis_candle_31_the_query_ends_at_midnight_or_when_another_day_shows_up() {
-    // 가득 찬 응답의 가장 이른 봉이 00:00이면 그 앞은 다른 날이다.
+    // When the earliest candle of a full response is at 00:00, anything before it is another day.
     let server = FakeServer::start().await;
     let kis = client(&server, [minute(minutes_back("20261218", 1, 59, 120))]).await;
     let candles = kis
@@ -787,7 +793,7 @@ async fn kis_candle_31_the_query_ends_at_midnight_or_when_another_day_shows_up()
     assert_eq!(candles.len(), 120);
     assert_eq!(queries(&server).len(), 1);
 
-    // 가득 찼지만 다른 날의 봉이 섞였으면 그날의 봉은 더 없다.
+    // A full response that mixes in candles of another day means the day has no more candles.
     let server = FakeServer::start().await;
     let mut mixed = minutes_back("20261218", 9, 59, 60);
     mixed.extend(minutes_back("20261217", 19, 59, 60));
@@ -812,7 +818,7 @@ async fn kis_candle_32_the_measured_response_becomes_minute_candles() {
 
     assert_eq!(candles.len(), 1);
     let candle = &candles[0];
-    // 한국 시각 13:00은 UTC 04:00이다.
+    // 13:00 Korean time (KST) is 04:00 UTC.
     assert_eq!(candle.start.to_string(), "2026-12-18T04:00:00Z");
     assert_eq!(candle.open, Price::from(177_850_u32));
     assert_eq!(candle.high, Price::from(178_000_u32));
@@ -823,7 +829,8 @@ async fn kis_candle_32_the_measured_response_becomes_minute_candles() {
 
 #[tokio::test]
 async fn kis_candle_33_candles_of_another_day_are_dropped() {
-    // 2026-12-21 실측: 휴장일(12-19)을 물으면 직전 거래일(12-18)의 봉 120줄을 준다.
+    // Measured on 2026-12-21: asking for a market holiday (12-19) returns 120 rows of candles
+    // from the previous trading day (12-18).
     let server = FakeServer::start().await;
     let kis = client(&server, [minute(minutes_back("20261218", 13, 0, 120))]).await;
 
@@ -867,7 +874,7 @@ async fn kis_candle_35_minute_candles_out_of_order_are_a_decode_error() {
         assert_eq!(error.kind(), ErrorKind::Decode, "{times:?}");
     }
 
-    // 다음 요청의 응답이 앞에서 받은 봉을 또 주어도 같다.
+    // The same holds when the response to the next request repeats a candle already received.
     let server = FakeServer::start().await;
     let kis = client(
         &server,
@@ -890,7 +897,7 @@ async fn kis_candle_36_a_minute_response_without_the_name_is_not_found() {
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert!(!error.is_retryable());
 
-    // 다른 항목의 모양보다 먼저 본다.
+    // This is checked before the shape of any other field.
     let garbled = body(&json!({"hts_kor_isnm": ""}), &json!(["x"]));
     assert_eq!(minute_error(garbled).await.kind(), ErrorKind::NotFound);
 }
@@ -932,7 +939,7 @@ async fn kis_candle_37_missing_and_malformed_minute_fields_name_the_field() {
         }
     }
 
-    // 다른 날의 봉이라 버릴 줄도 읽을 수 있어야 한다.
+    // A row that will be dropped for being a candle of another day must still be readable.
     let other_day = with(minute_row("20261217", "130000"), "cntg_vol", json!("x"));
     assert_eq!(
         minute_error(minute(vec![other_day])).await.kind(),

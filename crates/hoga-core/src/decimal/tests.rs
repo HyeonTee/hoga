@@ -1,4 +1,4 @@
-//! 십진 타입의 테스트. 이름의 `core_type_N`은 명세의 `CORE-TYPE-N`을 가리킨다.
+//! Tests for the decimal types. `core_type_N` in a name points at `CORE-TYPE-N` in the spec.
 
 use super::*;
 
@@ -8,7 +8,7 @@ fn decimal(text: &str) -> Decimal {
 
 #[test]
 fn core_type_20_values_from_a_broker_are_kept_exactly() {
-    // 실측한 현재가 응답의 값들이다.
+    // These values come from a measured quote response.
     let average: Price = "178311.97".parse().unwrap();
     let turnover: Amount = "3130572104020".parse().unwrap();
     let rate: Percent = "3.91".parse().unwrap();
@@ -16,7 +16,7 @@ fn core_type_20_values_from_a_broker_are_kept_exactly() {
     assert_eq!(average.as_decimal(), decimal("178311.97"));
     assert_eq!(turnover.as_decimal(), decimal("3130572104020"));
     assert_eq!(rate.as_decimal(), decimal("3.91"));
-    // 부동소수점으로는 정확히 표현되지 않는 값도 그대로다.
+    // Values that floating point cannot represent exactly are kept as they are, too.
     let tenth: Price = "0.1".parse().unwrap();
     let fifth: Price = "0.2".parse().unwrap();
     assert_eq!(tenth.as_decimal() + fifth.as_decimal(), decimal("0.3"));
@@ -43,7 +43,7 @@ fn core_type_21_price_and_quantity_reject_negative_and_too_large_values() {
         assert_eq!(quantity.kind(), ErrorKind::InvalidRequest, "{text}");
     }
     assert!(Price::new(decimal("-1")).is_err());
-    // 음의 0은 만드는 방법과 무관하게 0이다.
+    // Negative zero is zero no matter how it is made.
     for zero in [
         Decimal::from_parts(0, 0, 0, true, 0),
         -Decimal::ZERO,
@@ -146,7 +146,7 @@ fn core_type_28_deserializing_accepts_strings_only_and_checks_them() {
     assert!(serde_json::from_str::<Price>(r#""-1""#).is_err());
     assert!(serde_json::from_str::<Price>(r#""1e5""#).is_err());
     assert!(serde_json::from_str::<Amount>("null").is_err());
-    // 이스케이프가 들어 있어 빌려 올 수 없는 문자열도 읽는다.
+    // A string that contains an escape, and so cannot be borrowed, is read as well.
     let escaped: Amount = serde_json::from_str(r#""-15""#).unwrap();
     assert_eq!(escaped, Amount::from(-15_i32));
 
@@ -251,7 +251,7 @@ fn the_types_are_small_copy_values() {
     assert_copy::<Amount>();
     assert_copy::<PriceChange>();
     assert_copy::<Percent>();
-    // 0은 주문 가격으로 뜻이 있는 값이라(시장가), 가격과 수량에는 기본값이 없다.
+    // Zero is a meaningful order price (a market order), so price and quantity have no default.
     assert_default::<Amount>();
     assert_default::<PriceChange>();
     assert_default::<Percent>();

@@ -1,7 +1,7 @@
-//! 토큰 발급 요청을 보내는 곳 (KIS-AUTH-10, KIS-AUTH-14).
+//! Sends token issuance requests (KIS-AUTH-10, KIS-AUTH-14).
 //!
-//! 호출 제한기와 발급 간격은 이 모듈의 일이 아니다. 부르는 쪽(`tokens`)이 차례를 받은
-//! 뒤에 [`Issuer::issue`]를 부른다.
+//! The rate limiter and the issuance interval are not this module's concern. The caller
+//! (`tokens`) calls [`Issuer::issue`] after it has been given its turn.
 
 mod parse;
 
@@ -21,10 +21,11 @@ use crate::tokens::{Clock, Issuer};
 
 const ISSUE_PATH: &str = "/oauth2/tokenP";
 
-/// 한국투자증권이 발급 제한으로 거부할 때의 코드.
+/// The code Korea Investment & Securities (KIS) rejects with when issuance is rate limited.
 pub(crate) const ISSUE_LIMITED: &str = "EGW00133";
 
-/// 발급 응답에서 읽는 본문의 최대 크기. 실측한 응답은 500바이트 안팎이다.
+/// The most bytes read from the body of an issuance response. Measured responses are about
+/// 500 bytes.
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
 #[derive(Serialize)]
@@ -34,10 +35,10 @@ struct IssueRequest<'a> {
     appsecret: &'a str,
 }
 
-/// 한국투자증권에 토큰 발급을 요청한다.
+/// Asks KIS to issue a token.
 pub(crate) struct HttpIssuer {
-    /// 연결을 보관하지 않는다. HTTP 라이브러리가 끊긴 연결을 만나 요청을 스스로 다시
-    /// 보내는 것은 재사용한 연결에서만 일어난다 (KIS-AUTH-14).
+    /// Keeps no connections. The HTTP library resends a request on its own after hitting a
+    /// dropped connection only on a reused connection (KIS-AUTH-14).
     client: reqwest::Client,
     url: reqwest::Url,
     keys: Keys,
@@ -70,7 +71,7 @@ impl HttpIssuer {
         .map_err(|_| {
             Error::new(
                 ErrorKind::InvalidRequest,
-                "토큰 발급 요청을 만들 수 없습니다",
+                "cannot build the token issuance request",
             )
         })?;
 
@@ -83,7 +84,7 @@ impl HttpIssuer {
             .timeout(self.request_timeout)
             .send()
             .await
-            .map_err(|error| http::transport_error("토큰 발급 요청에 실패했습니다", error))?;
+            .map_err(|error| http::transport_error("token issuance request failed", error))?;
 
         let status = response.status().as_u16();
         let body = http::read_body(&mut response, MAX_BODY_BYTES).await?;
@@ -95,23 +96,24 @@ impl HttpIssuer {
     }
 }
 
-/// 200이 아닌 발급 응답을 오류로 바꾼다. 다른 요청과 같은 표로 분류한다 (KIS-HTTP-33).
+/// Turns a non-200 issuance response into an error. It is classified with the same table as
+/// other requests (KIS-HTTP-33).
 pub(crate) fn rejection(status: u16, body: &[u8]) -> Error {
     match http::judge(status, body) {
-        // 발급 제한은 무엇을 기다려야 하는지 알려 준다 (KIS-AUTH-26).
+        // An issuance limit tells the caller what to wait for (KIS-AUTH-26).
         Judgement::Rejected(error) => match error.broker() {
             Some(broker) if broker.code() == ISSUE_LIMITED => Error::new(
                 error.kind(),
-                "토큰 발급이 거부되었습니다. 발급은 1분에 한 번으로 제한됩니다",
+                "token issuance was rejected; issuance is limited to once per minute",
             )
             .with_broker(broker.clone()),
             Some(_) | None => error,
         },
         Judgement::Unjudged(error) => error,
-        // 성공은 HTTP 200에서만 나오므로 여기에 오지 않는다.
+        // Success only comes from HTTP 200, so this is never reached.
         Judgement::Success => Error::new(
             ErrorKind::Decode,
-            format!("토큰 발급 응답을 판정할 수 없습니다 (HTTP {status})"),
+            format!("cannot judge the token issuance response (HTTP {status})"),
         )
         .with_http_status(status),
     }
@@ -122,18 +124,18 @@ impl Issuer for HttpIssuer {
         Box::pin(async move {
             let started = Instant::now();
             let result = self.issue_once().await;
-            // 토큰, 앱 키, 시크릿은 기록하지 않는다 (ADR-0011).
+            // The token, app key and app secret are never logged (ADR-0011).
             match &result {
                 Ok(token) => tracing::debug!(
                     elapsed_ms = http::duration_millis(started.elapsed()),
                     expires_at = %token.expires_at(),
-                    "토큰을 발급받았습니다"
+                    "token issued"
                 ),
                 Err(error) => tracing::warn!(
                     elapsed_ms = http::duration_millis(started.elapsed()),
                     kind = ?error.kind(),
                     code = error.broker().map(hoga_core::BrokerError::code),
-                    "토큰 발급에 실패했습니다"
+                    "token issuance failed"
                 ),
             }
             result

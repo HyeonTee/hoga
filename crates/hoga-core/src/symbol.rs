@@ -1,26 +1,27 @@
-//! 종목과 거래소 (ADR-0004, `docs/spec/core-types.md`).
+//! Symbols and venues (ADR-0004, `docs/spec/core-types.md`).
 
 use std::fmt;
 
 use crate::error::{Error, ErrorKind, Result};
 
-/// 종목 코드의 최대 길이. 국내 주식은 6자, ETN은 7자다.
+/// The maximum length of a symbol code. Korean stocks use 6 characters and ETNs use 7.
 const MAX_CODE_LEN: usize = 12;
 
-/// 종목이 속한 국가 단위의 시장.
+/// The national market a symbol belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Market {
-    /// 한국.
+    /// Korea.
     Kr,
 }
 
-/// 종목. 거래소를 담지 않는다.
+/// A symbol. It does not carry a venue.
 ///
-/// 같은 주식이 한국거래소와 넥스트레이드 양쪽에서 거래되어도 종목은 하나다. 거래소는
-/// 조회하거나 주문할 때 [`Venue`]와 [`QuoteSource`]로 따로 고른다.
+/// A stock that trades on both KRX and NXT (Nextrade) is still one symbol. The venue is
+/// chosen separately, with [`Venue`] and [`QuoteSource`], when querying or placing an order.
 ///
-/// 형식만 검사한다. 실제로 있는 종목인지는 증권사에 물어야 알 수 있다.
+/// Only the format is checked. Whether the symbol actually exists can only be learned by
+/// asking the broker.
 ///
 /// ```
 /// use hoga_core::{Market, Symbol};
@@ -33,7 +34,8 @@ pub enum Market {
 /// # Ok::<(), hoga_core::Error>(())
 /// ```
 ///
-/// 직렬화는 아직 제공하지 않는다 (CORE-TYPE-6). 시장을 어떻게 적을지 정한 뒤에 더한다.
+/// Serialization is not provided yet (CORE-TYPE-6). It will be added once the representation
+/// of the market is decided.
 ///
 /// ```compile_fail
 /// use hoga_core::Symbol;
@@ -42,25 +44,27 @@ pub enum Market {
 ///
 /// serializable::<Symbol>();
 /// ```
-// 필드 순서가 정렬 순서다. 코드 뒤를 0으로 채우므로 바이트 배열의 비교가 문자열의
-// 비교와 같다.
+// The field order is the sort order. The code is padded with zeros, so comparing the byte
+// arrays gives the same result as comparing the strings.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Symbol {
     market: Market,
-    /// 앞의 `len`바이트가 종목 코드이고 나머지는 0이다.
+    /// The first `len` bytes are the symbol code; the rest are zero.
     code: [u8; MAX_CODE_LEN],
     len: u8,
 }
 
 impl Symbol {
-    /// 한국 시장의 종목을 만든다.
+    /// Creates a symbol in the Korean market.
     ///
-    /// 종목 코드는 받은 그대로 보관한다. 숫자로 바꾸지 않으며 앞의 0을 지우지 않는다.
+    /// The symbol code is stored exactly as given. It is not converted to a number, and
+    /// leading zeros are kept.
     ///
     /// # Errors
     ///
-    /// 코드가 비어 있거나 12자를 넘거나 ASCII 숫자와 영문 대문자가 아닌 문자를 포함하면
-    /// [`ErrorKind::InvalidRequest`]. 오류 메시지에는 받은 값이 들어가지 않는다.
+    /// Returns [`ErrorKind::InvalidRequest`] if the code is empty, is longer than 12
+    /// characters, or contains a character other than an ASCII digit or an uppercase ASCII
+    /// letter. The error message does not contain the input.
     pub fn kr(code: &str) -> Result<Self> {
         let bytes = code.as_bytes();
         let valid = !bytes.is_empty()
@@ -72,7 +76,7 @@ impl Symbol {
         let (Some(slot), Ok(len)) = (slot, u8::try_from(bytes.len())) else {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
-                "종목 코드는 1자 이상 12자 이하의 숫자와 영문 대문자여야 합니다",
+                "symbol code must be 1 to 12 characters, each a digit or an uppercase letter",
             ));
         };
         slot.copy_from_slice(bytes);
@@ -83,16 +87,16 @@ impl Symbol {
         })
     }
 
-    /// 종목이 속한 시장.
+    /// Returns the market the symbol belongs to.
     #[must_use]
     pub fn market(&self) -> Market {
         self.market
     }
 
-    /// 종목 코드. 예: `005930`.
+    /// Returns the symbol code, for example `005930`.
     #[must_use]
     pub fn code(&self) -> &str {
-        // 만들 때 ASCII만 받았으므로 항상 유효한 문자열이다.
+        // Only ASCII was accepted on construction, so this is always a valid string.
         self.code
             .get(..usize::from(self.len))
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
@@ -115,10 +119,10 @@ impl fmt::Debug for Symbol {
     }
 }
 
-/// 주문이 체결되는 거래소.
+/// A venue where orders are filled.
 ///
-/// 거래소는 늘어날 수 있다 (CORE-TYPE-7). 모든 값을 나열한 `match`는 컴파일되지 않으므로
-/// `_` 가지를 둔다.
+/// More venues may be added (CORE-TYPE-7). A `match` that lists every variant does not
+/// compile, so it needs a `_` arm.
 ///
 /// ```compile_fail
 /// use hoga_core::Venue;
@@ -133,17 +137,17 @@ impl fmt::Debug for Symbol {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Venue {
-    /// 한국거래소.
+    /// KRX.
     Krx,
-    /// 넥스트레이드(대체거래소).
+    /// NXT (Nextrade), an alternative trading system (ATS).
     Nxt,
 }
 
-/// 시세가 어느 범위의 거래를 담는지.
+/// The quote source: which trades a quote covers.
 ///
-/// 주문의 라우팅과는 다른 타입이다. 여기에는 자동주문전송(SOR)에 해당하는 값이 없다.
-/// 통합 시세는 여러 거래소의 거래를 합친 값이고, SOR은 주문을 어디로 보낼지 증권사에
-/// 맡기는 것이다.
+/// This is a different type from order routing. It has no variant for smart order routing
+/// (SOR). Consolidated data combines the trades of several venues, whereas SOR leaves the
+/// choice of where to send an order to the broker.
 ///
 /// ```
 /// use hoga_core::{QuoteSource, Venue};
@@ -153,14 +157,14 @@ pub enum Venue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum QuoteSource {
-    /// 한 거래소의 시세.
+    /// Data from a single venue.
     Venue(Venue),
-    /// 여러 거래소를 합친 시세. 거래량과 거래대금은 합계다.
+    /// Consolidated data from several venues. Volume and turnover are totals.
     Consolidated,
 }
 
 impl Default for QuoteSource {
-    /// 한국거래소 (ADR-0004).
+    /// KRX (ADR-0004).
     fn default() -> Self {
         Self::Venue(Venue::Krx)
     }
@@ -172,9 +176,10 @@ impl From<Venue> for QuoteSource {
     }
 }
 
-/// 주문을 어디로 보낼지 (ADR-0004).
+/// Where an order is sent (ADR-0004).
 ///
-/// 시세의 범위([`QuoteSource`])와는 다른 타입이다. 둘은 서로 바뀌지 않는다.
+/// This is a different type from the quote source ([`QuoteSource`]). Neither converts into
+/// the other.
 ///
 /// ```
 /// use hoga_core::{Routing, Venue};
@@ -183,7 +188,8 @@ impl From<Venue> for QuoteSource {
 /// assert_eq!(Routing::from(Venue::Nxt), Routing::Venue(Venue::Nxt));
 /// ```
 ///
-/// 통합 시세를 고른 값을 주문의 라우팅으로 쓰는 코드는 컴파일되지 않는다 (CORE-TYPE-52).
+/// Code that uses a consolidated quote source as an order's routing does not compile
+/// (CORE-TYPE-52).
 ///
 /// ```compile_fail
 /// use hoga_core::{QuoteSource, Routing};
@@ -193,14 +199,15 @@ impl From<Venue> for QuoteSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Routing {
-    /// 특정 거래소로 보낸다.
+    /// Send the order to a specific venue.
     Venue(Venue),
-    /// 증권사의 자동주문전송(SOR)에 맡긴다. 어느 거래소로 갈지는 증권사가 정한다.
+    /// Leave it to the broker's smart order routing (SOR). The broker decides which venue
+    /// the order goes to.
     Smart,
 }
 
 impl Default for Routing {
-    /// 한국거래소 (ADR-0004). 자동주문전송은 명시해야 한다.
+    /// KRX (ADR-0004). Smart order routing must be requested explicitly.
     fn default() -> Self {
         Self::Venue(Venue::Krx)
     }

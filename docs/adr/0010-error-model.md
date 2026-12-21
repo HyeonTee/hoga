@@ -1,62 +1,62 @@
-# ADR-0010: 오류는 공통 분류와 증권사 원본을 함께 담는다
+# ADR-0010: Errors carry both a common kind and the broker's original
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-증권사마다 오류 코드 체계가 다릅니다. 전략 코드가 증권사와 무관하게 동작하려면 "인증 실패인가, 호출 제한인가, 주문 거부인가"를 공통된 방법으로 물을 수 있어야 합니다. 동시에 문제를 조사하려면 증권사가 준 원본 코드와 메시지가 필요합니다. 또한 증권사는 예고 없이 오류 코드를 추가하므로, 모르는 코드를 만났을 때의 동작이 정해져 있어야 합니다.
+Every broker has its own scheme of error codes. For strategy code to work regardless of broker, it must be able to ask "is this an authentication failure, a rate limit, or an order rejection?" in a common way. At the same time, investigating a problem needs the original code and message the broker gave. And brokers add error codes without notice, so the behaviour on meeting an unknown code must be defined.
 
-## 결정
+## Decision
 
-- 공개 오류 타입은 `hoga::Error` 하나이며, 내부 구조를 숨긴 구조체입니다. 동작의 기준은 [core-error 명세](../spec/core-error.md)입니다.
-- `Error::kind()`가 공통 분류 `ErrorKind`를 돌려줍니다. `ErrorKind`는 `#[non_exhaustive]` enum입니다.
-- 증권사가 응답한 오류라면 `Error::broker()`로 원본(증권사 이름, 오류 코드, 메시지, HTTP 상태)을 얻을 수 있습니다. 원본은 가공하지 않고 보존합니다. 같은 코드도 증권사마다 뜻이 다르므로 증권사 이름을 함께 둡니다.
-- 응답을 받았다면 증권사가 판정할 수 있는 오류를 보내지 않았어도(게이트웨이의 502 등) `Error::http_status()`로 상태 코드를 얻을 수 있습니다.
-- 통신 실패가 시간 초과인지(`is_timeout`), 연결을 맺지 못한 것인지(`is_connect`) 물을 수 있습니다. 분류를 늘리지 않고 세부를 드러내기 위해서입니다.
-- `Error::is_retryable()`로 같은 요청을 다시 보내 볼 만한 오류인지 물을 수 있습니다. 분류만으로 정해지며 `RateLimited`와 `Transport`에서 참입니다. 구현은 모든 분류를 적은 `match`라서, 분류를 더하면 이 판단을 고치기 전에는 컴파일되지 않습니다.
-- 증권사 구현만 붙이는 표시(주문이 접수되지 않음, HTTP 상태, 통신 실패의 세부)는 `hoga_core::broker::ErrorExt`로 붙입니다. 사용자에게 보이는 `Error`의 메서드에는 묻는 쪽만 둡니다.
-- `Error::order_definitely_not_placed()`로 주문·정정·취소가 확실히 접수되지 않았는지 물을 수 있습니다(ADR-0007). `is_retryable()`과는 다른 질문입니다. 잔고 부족으로 거부된 주문은 다시 보낼 만하지 않지만 확실히 접수되지 않았습니다.
-- 모르는 증권사 오류 코드는 `ErrorKind::Other`로 분류하고 원본을 보존합니다. 패닉하지 않고, 추측으로 다른 분류에 넣지 않습니다.
-- 오류의 `Display`와 `Debug`에는 비밀값이 들어가지 않습니다(ADR-0011).
-- `Decode` 오류는 응답 본문을 담지 않습니다. 요청 경로와 해석에 실패한 필드의 위치만 담습니다. 본문에는 계좌번호와 잔고가 들어 있기 때문입니다.
+- There is one public error type, `hoga::Error`, a struct that hides its internals. The [`core-error` spec](../spec/core-error.md) is the reference for its behaviour.
+- `Error::kind()` returns the common kind, `ErrorKind`. `ErrorKind` is a `#[non_exhaustive]` enum.
+- If the error is one the broker responded with, `Error::broker()` gives the original (broker name, error code, message, HTTP status). The original is kept unprocessed. The same code means different things at different brokers, so the broker name is kept with it.
+- If a response was received, `Error::http_status()` gives the status code even when the broker sent no error that could be classified (a gateway's 502 and the like).
+- Callers can ask whether a transport failure was a timeout (`is_timeout`) or a failure to establish a connection (`is_connect`). This exposes the detail without adding more kinds.
+- `Error::is_retryable()` asks whether the error is one where sending the same request again is worth trying. It is determined by the kind alone and is true for `RateLimited` and `Transport`. The implementation is a `match` that lists every kind, so when a kind is added the code does not compile until this judgement is updated.
+- Markers that only broker implementations attach (order not accepted, HTTP status, transport failure detail) are attached through `hoga_core::broker::ErrorExt`. The methods on the `Error` that users see are only the ones that ask.
+- `Error::order_definitely_not_placed()` asks whether an order, amend or cancel was definitely not accepted (ADR-0007). It is a different question from `is_retryable()`. An order rejected for insufficient balance is not worth sending again, but it was definitely not accepted.
+- An unknown broker error code is classified as `ErrorKind::Other` and the original is kept. hoga does not panic and does not guess another kind for it.
+- The `Display` and `Debug` output of an error contains no secrets (ADR-0011).
+- A `Decode` error does not carry the response body. It carries only the request path and the location of the field that could not be interpreted, because the body contains account numbers and balances.
 
-처음 두는 분류는 다음과 같습니다. 정확한 목록은 구현하면서 명세에서 확정합니다.
+The initial kinds are as follows. The exact list is settled in the spec during implementation.
 
-| 분류 | 뜻 |
+| Kind | Meaning |
 |---|---|
-| `Auth` | 인증 정보가 틀렸거나 권한이 없음 |
-| `RateLimited` | 증권사가 호출 제한으로 거부함 |
-| `InvalidRequest` | 요청 내용이 잘못됨 (hoga의 사전 검사 또는 증권사의 거부) |
-| `NotFound` | 요청의 형식은 맞지만 가리킨 대상이 없음 (없는 종목, 없는 주문 번호) |
-| `OrderRejected` | 증권사가 주문을 거부함 (잔고 부족, 가격 제한 등) |
-| `OrderOutcomeUnknown` | 주문을 보냈으나 결과를 알 수 없음 |
-| `MarketClosed` | 장 운영 시간이 아님 |
-| `Unsupported` | 이 증권사나 환경이 지원하지 않는 기능 (ADR-0003) |
-| `Configuration` | 설정이 잘못되어 요청을 보낼 수 없음 (빈 인증 정보, 위험한 파일 권한 등) |
-| `Storage` | 토큰 저장소를 읽거나 쓰지 못함 |
-| `Transport` | 연결, TLS, 시간 초과 등 통신 실패 |
-| `Decode` | 응답을 해석하지 못함 |
-| `Other` | 위에 속하지 않는 증권사 오류 |
+| `Auth` | The credentials are wrong, or permission is missing |
+| `RateLimited` | The broker rejected the request for the rate limit |
+| `InvalidRequest` | The request is invalid (hoga's own pre-check, or a rejection by the broker) |
+| `NotFound` | The request is well formed but the thing it refers to does not exist (no such symbol, no such order number) |
+| `OrderRejected` | The broker rejected the order (insufficient balance, price limit and so on) |
+| `OrderOutcomeUnknown` | The order was sent but its outcome is unknown |
+| `MarketClosed` | Outside market hours |
+| `Unsupported` | A feature this broker or environment does not support (ADR-0003) |
+| `Configuration` | The configuration is wrong and the request cannot be sent (empty credentials, unsafe file permissions and so on) |
+| `Storage` | The token store could not be read or written |
+| `Transport` | A transport failure: connection, TLS, timeout and so on |
+| `Decode` | The response could not be interpreted |
+| `Other` | A broker error that fits none of the above |
 
-실시간 스트림에서는 오류와 이벤트를 구분합니다.
+Realtime streams distinguish errors from events.
 
-- 재연결, 재구독, 데이터 누락 가능성은 오류가 아니라 이벤트입니다. 스트림은 계속됩니다.
-- 스트림 항목의 `Err`는 복구할 수 없어 스트림이 끝나는 경우에만 씁니다.
+- Reconnection, resubscription and possibly missed data are events, not errors. The stream continues.
+- An `Err` stream item is used only when recovery is impossible and the stream ends.
 
-## 검토한 대안
+## Alternatives considered
 
-- **변형을 모두 공개한 enum**: 패턴 매칭이 편하지만 변형에 필드를 추가할 때마다 호환성이 깨지고, 내부에서 쓰는 라이브러리의 오류 타입이 공개 API에 새어 나옵니다.
-- **증권사마다 다른 오류 타입(trait의 연관 타입)**: 증권사별 세부를 타입으로 표현할 수 있지만, 여러 증권사에 걸친 전략 코드가 오류를 공통으로 다룰 수 없습니다.
-- **`anyhow`류의 불투명 오류**: 구현이 쉽지만 라이브러리 사용자가 오류에 따라 분기할 수 없습니다.
-- **증권사 코드를 공통 코드로 완전히 변환하고 원본은 버림**: 깔끔하지만 분류가 틀렸을 때 조사할 방법이 없습니다.
+- **An enum with every variant public**: pattern matching is convenient, but every field added to a variant breaks compatibility, and the error types of internally used libraries leak into the public API.
+- **A different error type per broker (an associated type on the trait)**: per-broker detail can be expressed in types, but strategy code that spans several brokers cannot handle errors in a common way.
+- **An opaque error in the style of `anyhow`**: easy to implement, but users of the library cannot branch on the error.
+- **Converting broker codes fully into common codes and discarding the original**: clean, but when the classification is wrong there is no way to investigate.
 
-## 결과
+## Consequences
 
-- 분류를 추가해도 호환성이 깨지지 않습니다. 사용자는 `match`에 `_` 가지를 두어야 합니다.
-- 증권사별 오류 코드를 분류에 대응시키는 표를 유지해야 합니다. 이 표는 `docs/brokers/`에 근거와 함께 둡니다.
-- 분류가 틀릴 수 있습니다. 원본을 보존하므로 사용자가 확인하고 보고할 수 있습니다.
+- Adding a kind does not break compatibility. Users must have a `_` arm in their `match`.
+- A table that maps each broker's error codes to kinds has to be maintained. The table lives in `docs/brokers/`, together with its evidence.
+- The classification can be wrong. The original is kept, so users can check it and report it.
 
-## 열린 질문
+## Open questions
 
-- `OrderRejected`의 세부 사유(잔고 부족, 가격 제한 초과, 거래 정지 등)를 공통 분류로 얼마나 나눌지. 두 증권사를 구현한 뒤 겹치는 것만 올립니다.
+- How far to divide the detailed reasons for `OrderRejected` (insufficient balance, price limit exceeded, trading halt and so on) into common kinds. After two brokers are implemented, only the ones that overlap move up.

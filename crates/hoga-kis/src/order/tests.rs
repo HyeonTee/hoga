@@ -1,7 +1,8 @@
-//! 주문, 정정, 취소의 테스트. 이름의 `kis_order_N`은 명세의 `KIS-ORDER-N`을 가리킨다.
+//! Tests for placing, amending and cancelling orders. `kis_order_N` in a test name refers to
+//! `KIS-ORDER-N` in the spec.
 //!
-//! 응답 자료는 2026-12-21에 모의투자에서 받은 응답에서 항목의 이름과 값의 형태만 남긴
-//! 것이다. 계좌번호와 주문번호는 지어낸 값이다.
+//! The fixtures are responses received from the paper server on 2026-12-21, reduced to their
+//! field names and the form of their values. The account numbers and order numbers are made up.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -74,7 +75,7 @@ async fn client(server: &FakeServer, replies: impl IntoIterator<Item = Reply>) -
     server.script(std::iter::once(issued()).chain(replies));
     paper(server)
         .rate_limiter(RateLimiter::unlimited())
-        // 재시도 정책이 있어도 변경 요청에는 쓰이지 않아야 한다.
+        // Even with a retry policy set, it must not be applied to mutations.
         .retry(RetryPolicy::default().with_base_delay(Duration::from_millis(1)))
         .token_in_memory()
         .build()
@@ -82,7 +83,7 @@ async fn client(server: &FakeServer, replies: impl IntoIterator<Item = Reply>) -
         .unwrap()
 }
 
-/// 가짜 서버가 받은 변경 요청. 토큰 발급 요청은 뺀다.
+/// The mutations the fake server received. Token issuance requests are left out.
 fn mutations(server: &FakeServer) -> Vec<Received> {
     server
         .requests()
@@ -95,7 +96,7 @@ fn body_of(request: &Received) -> Value {
     serde_json::from_slice(&request.body).unwrap()
 }
 
-// ---- 주문 값 ----
+// ---- Order values ----
 
 #[test]
 fn kis_order_1_an_order_has_a_side_and_a_type() {
@@ -121,7 +122,7 @@ fn kis_order_2_the_quantity_must_be_a_positive_whole_number() {
         assert_eq!(limit.unwrap_err().kind(), ErrorKind::InvalidRequest);
         assert_eq!(market.unwrap_err().kind(), ErrorKind::InvalidRequest);
     }
-    // 정수면 표기에 소수점이 있어도 된다.
+    // A whole number may be written with a decimal point.
     assert!(
         Order::buy(samsung(), "2.0".parse().unwrap())
             .market()
@@ -162,17 +163,17 @@ fn kis_order_5_an_order_is_a_plain_value() {
 
 #[test]
 fn kis_order_6_a_side_is_buy_or_sell() {
-    // `_` 가지 없이 컴파일되면 통과다. 값이 늘어나면 이 코드가 깨진다.
+    // Compiling without a `_` arm is passing. This code breaks if a variant is added.
     fn name(side: Side) -> &'static str {
         match side {
-            Side::Buy => "매수",
-            Side::Sell => "매도",
+            Side::Buy => "buy",
+            Side::Sell => "sell",
         }
     }
     assert_ne!(name(Side::Buy), name(Side::Sell));
 }
 
-// ---- 주문 내기 ----
+// ---- Placing orders ----
 
 #[test]
 fn kis_order_10_modes_that_may_order_have_the_three_methods() {
@@ -187,7 +188,8 @@ fn kis_order_10_modes_that_may_order_have_the_three_methods() {
         drop(kis.cancel(placed));
     }
 
-    // 컴파일되면 통과다. 조회 전용 모드가 안 되는 것은 문서의 compile_fail 예제가 본다.
+    // Compiling is passing. That the read-only mode cannot do this is covered by the
+    // compile_fail example in the docs.
     let _ = check::<Paper>;
     let _ = check::<LiveTrading>;
 }
@@ -279,7 +281,7 @@ async fn kis_order_13_an_order_is_sent_once_whatever_happens() {
     assert!(!cut.order_definitely_not_placed());
     assert_eq!(expired.kind(), ErrorKind::Auth);
     assert!(expired.order_definitely_not_placed());
-    // 세 번 불렀고 세 번 나갔다. 재시도 정책이 있어도 다시 보내지 않는다.
+    // Three calls, three requests. Even with a retry policy set, nothing is resent.
     assert_eq!(mutations(&server).len(), 3);
 }
 
@@ -308,7 +310,7 @@ async fn kis_order_15_an_accepted_order_without_readable_numbers_has_an_unknown_
         json!({"rt_cd": "0", "output": {"KRX_FWDG_ORD_ORGNO": BRANCH}}),
         json!({"rt_cd": "0", "output": {"KRX_FWDG_ORD_ORGNO": BRANCH, "ODNO": 12345}}),
         json!({"rt_cd": "0", "output": {"KRX_FWDG_ORD_ORGNO": "", "ODNO": ODNO}}),
-        json!({"rt_cd": "0", "output": {"KRX_FWDG_ORD_ORGNO": BRANCH, "ODNO": "주문번호"}}),
+        json!({"rt_cd": "0", "output": {"KRX_FWDG_ORD_ORGNO": BRANCH, "ODNO": "order number"}}),
     ];
     let server = FakeServer::start().await;
     let replies = bodies
@@ -352,7 +354,7 @@ async fn kis_order_16_a_refusal_is_an_order_rejection_that_keeps_the_brokers_wor
     assert_eq!(gateway.kind(), ErrorKind::OrderRejected);
     assert_eq!(gateway.http_status(), Some(500));
     assert!(gateway.order_definitely_not_placed());
-    // 공통 분류에 있는 코드는 그 분류를 따른다.
+    // A code that the common classification knows follows that classification.
     assert_eq!(common.kind(), ErrorKind::InvalidRequest);
     assert!(common.order_definitely_not_placed());
 }
@@ -367,7 +369,7 @@ async fn kis_order_18_the_futures_are_send_and_an_unsent_order_can_be_dropped() 
     assert_send(&kis.amend(&placed, won(1)));
     assert_send(&kis.cancel(&placed));
 
-    // 한 번도 실행하지 않은 future를 버리면 아무것도 나가지 않는다.
+    // Dropping a future that was never polled sends nothing.
     drop(kis.place(&account, &order));
     tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -383,13 +385,13 @@ async fn kis_order_19_an_abandoned_order_that_was_accepted_leaves_its_number_in_
 
     let mut pending = Box::pin(kis.place(&account, &order));
     tokio::select! {
-        _ = &mut pending => panic!("응답이 오기 전이다"),
-        () = server.wait_until("주문이 도착함", |server| mutations(server).len() == 1) => {}
+        _ = &mut pending => panic!("the response has not arrived yet"),
+        () = server.wait_until("the order arrived", |server| mutations(server).len() == 1) => {}
     }
     drop(pending);
 
     for _ in 0..400 {
-        if log.text().contains("기다리는 쪽이 없는 변경 요청") {
+        if log.text().contains("a mutation nobody was waiting for") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -410,13 +412,16 @@ async fn kis_order_19_orders_that_are_waited_for_are_not_logged() {
     kis.amend(&placed, won(124_800)).await.unwrap();
 
     let text = log.text();
-    assert!(text.contains(PLACE_PATH), "기록이 모였는지 확인: {text}");
+    assert!(
+        text.contains(PLACE_PATH),
+        "check that the log was captured: {text}"
+    );
     for hidden in [ODNO, "0000012346", NUMBER, "124700", "124800", "005930"] {
         assert!(!text.contains(hidden), "{hidden}: {text}");
     }
 }
 
-// ---- 주문을 가리키는 값 ----
+// ---- Order references ----
 
 #[test]
 fn kis_order_20_a_reference_holds_what_amend_and_cancel_need() {
@@ -475,7 +480,7 @@ fn kis_order_23_a_reference_is_a_key_whose_debug_output_hides_the_account() {
     assert!(shown.contains(ODNO) && shown.contains(BRANCH), "{shown}");
 }
 
-// ---- 정정 ----
+// ---- Amending ----
 
 #[tokio::test]
 async fn kis_order_30_an_amendment_needs_a_price_above_zero() {
@@ -582,7 +587,7 @@ async fn kis_order_34_an_amendment_fails_the_way_an_order_does() {
     assert_eq!(mutations(&server).len(), 3);
 }
 
-// ---- 취소 ----
+// ---- Cancelling ----
 
 #[tokio::test]
 async fn kis_order_40_cancel_sends_one_request_for_the_order() {
@@ -625,7 +630,7 @@ async fn kis_order_43_a_cancellation_is_judged_without_reading_the_answer() {
         &server,
         [
             Reply::json(200, r#"{"rt_cd":"0","msg_cd":"40630000"}"#),
-            Reply::json(200, r#"{"rt_cd":"0","output":"취소"}"#),
+            Reply::json(200, r#"{"rt_cd":"0","output":"cancelled"}"#),
             Reply::Close,
         ],
     )

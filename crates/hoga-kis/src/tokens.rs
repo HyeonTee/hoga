@@ -1,8 +1,9 @@
-//! 토큰을 얻고 갱신하는 곳 (KIS-AUTH-15, 20 ~ 26, 30 ~ 39, 50, 53 ~ 58, ADR-0008).
+//! Obtains and refreshes tokens (KIS-AUTH-15, 20 to 26, 30 to 39, 50, 53 to 58, ADR-0008).
 //!
-//! 토큰은 메모리, 저장소, 발급의 순서로 찾는다. 저장소를 읽고 발급을 요청하는 일은
-//! 별도 작업에서 하므로, 그 일을 시작하게 만든 요청이 버려져도 끝까지 진행된다. 같은
-//! 키를 쓰는 클라이언트는 상태를 공유해서, 진행 중인 일은 한 프로세스에 하나뿐이다.
+//! A token is looked for in memory, then in the token store, then by issuance. Reading the
+//! store and requesting issuance happen in a separate task, so they run to completion even if
+//! the request that started them is dropped. Clients that use the same key share state, so a
+//! process has only one such task in progress.
 
 use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
@@ -20,28 +21,29 @@ use crate::credentials::Keys;
 use crate::http::{self, Limiter, RequestClass, TokenSource};
 use crate::issue::{ISSUE_LIMITED, latest_expiry};
 
-/// 발급 요청 사이에 두는 간격 (KIS-AUTH-15). 한국투자증권의 제한은 1분에 한 번이다.
+/// The interval kept between issuance requests (KIS-AUTH-15). Korea Investment & Securities
+/// (KIS) limits issuance to once per minute.
 pub(crate) const ISSUE_INTERVAL: Duration = Duration::from_secs(61);
 
-/// 갱신 여유의 기본값 (KIS-AUTH-21).
+/// The default refresh margin (KIS-AUTH-21).
 pub(crate) const DEFAULT_REFRESH_MARGIN: Duration = Duration::from_secs(10 * 60);
 
-/// 저장소의 읽기와 쓰기 하나에 허용하는 시간 (KIS-AUTH-53).
+/// The time allowed for one read or write of the token store (KIS-AUTH-53).
 pub(crate) const STORE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// 토큰을 발급받는 곳. 발급 요청을 한 번 보낸다.
+/// Issues tokens. It sends one issuance request.
 pub(crate) trait Issuer: Send + Sync + 'static {
-    /// 새 토큰을 발급받는다. 실패해도 다시 보내지 않는다 (KIS-AUTH-14).
+    /// Has a new token issued. A failed request is not resent (KIS-AUTH-14).
     fn issue(&self) -> BoxFuture<'_, Result<StoredToken>>;
 }
 
-/// 만료를 판단할 때 쓰는 시계. 테스트에서 시각을 주입한다 (ADR-0015).
+/// The clock used to judge expiry. Tests inject the time through it (ADR-0015).
 pub(crate) trait Clock: Send + Sync + 'static {
-    /// 지금 시각.
+    /// The current time.
     fn now(&self) -> Timestamp;
 }
 
-/// 시스템 시계.
+/// The system clock.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SystemClock;
 
@@ -51,22 +53,23 @@ impl Clock for SystemClock {
     }
 }
 
-/// 토큰을 얻는 데 필요한 것들. 클라이언트마다 따로 가진다.
+/// What is needed to obtain a token. Each client has its own.
 pub(crate) struct Sources {
     pub(crate) key: TokenKey,
     pub(crate) store: Arc<dyn TokenStore>,
     pub(crate) issuer: Arc<dyn Issuer>,
-    /// 발급 요청이 거치는 제한기. 차례가 올 때까지 기다리는 핸들이어야 한다.
+    /// The rate limiter issuance requests go through. It must be a handle that waits for its
+    /// turn.
     pub(crate) limiter: Arc<dyn Limiter>,
     pub(crate) clock: Arc<dyn Clock>,
-    /// 만료까지 이보다 적게 남으면 갱신을 시작한다.
+    /// A refresh starts when less than this remains until expiry.
     pub(crate) refresh_margin: Duration,
 }
 
-/// 지금 쓸 수 있는 토큰을 내주는 곳.
+/// Hands out a token that is usable now.
 ///
-/// 복제본은 상태를 공유한다. [`shared`](Self::shared)로 만들면 같은 이름으로 만든 다른
-/// 것과도 상태를 공유한다.
+/// Clones share state. One created with [`shared`](Self::shared) also shares state with others
+/// created under the same name.
 #[derive(Clone)]
 pub(crate) struct Tokens {
     state: Arc<Registered<IssueState>>,
@@ -74,19 +77,21 @@ pub(crate) struct Tokens {
 }
 
 impl Tokens {
-    /// 같은 이름으로 만든 것과 발급 상태를 공유한다 (KIS-AUTH-15, KIS-AUTH-32).
+    /// Shares issuance state with others created under the same name (KIS-AUTH-15,
+    /// KIS-AUTH-32).
     ///
     /// # Errors
     ///
-    /// 같은 이름의 상태를 다른 시크릿으로 만든 클라이언트가 살아 있으면
-    /// [`ErrorKind::Configuration`] (KIS-AUTH-58). 섞어 쓰면 한쪽의 요청이 모두
-    /// 거부되고, 그쪽의 발급 실패가 다른 쪽의 발급을 1분 동안 막는다.
+    /// Returns [`ErrorKind::Configuration`] if a client that created the state of the same name
+    /// with a different app secret is still alive (KIS-AUTH-58). If the two were mixed, every
+    /// request of one side would be rejected, and that side's issuance failures would block the
+    /// other side's issuance for a minute.
     pub(crate) fn shared(key: &SharedKey, keys: &Keys, sources: Sources) -> Result<Self> {
         let state = REGISTRY.get_or_insert_with(key, || IssueState::new(keys.app_secret()));
         if state.app_secret.expose() != keys.app_secret() {
             return Err(Error::new(
                 ErrorKind::Configuration,
-                "같은 앱 키를 다른 시크릿으로 쓰는 클라이언트가 이미 있습니다. 시크릿을 확인하세요",
+                "a client already uses the same app key with a different app secret; check the app secret",
             ));
         }
         Ok(Self {
@@ -95,7 +100,7 @@ impl Tokens {
         })
     }
 
-    /// 누구와도 상태를 공유하지 않는다.
+    /// Shares state with nobody.
     #[cfg(test)]
     pub(crate) fn isolated(sources: Sources) -> Self {
         Self {
@@ -104,11 +109,11 @@ impl Tokens {
         }
     }
 
-    /// 지금 쓸 수 있는 토큰의 `Authorization` 헤더 값. 없으면 얻을 때까지 기다린다
-    /// (KIS-AUTH-20, 31).
+    /// The `Authorization` header value of a token that is usable now. If there is none, waits
+    /// until one is obtained (KIS-AUTH-20, 31).
     ///
-    /// 토큰이 곧 만료되면 갱신을 시작하되 기다리지 않고 기존 토큰을 돌려준다
-    /// (KIS-AUTH-30).
+    /// If the token expires soon, a refresh is started, but the existing token is returned
+    /// without waiting (KIS-AUTH-30).
     pub(crate) async fn authorization(&self) -> Result<HeaderValue> {
         let mut done = match self.look()? {
             Look::Usable(header) => return Ok(header),
@@ -121,12 +126,18 @@ impl Tokens {
         state
             .usable(now)
             .map(|current| current.header.clone())
-            .ok_or_else(|| Error::new(ErrorKind::Auth, "토큰을 얻었으나 쓰기 전에 만료되었습니다"))
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Auth,
+                    "a token was obtained but expired before it could be used",
+                )
+            })
     }
 
-    /// 증권사가 거부한 토큰을 메모리와 저장소에서 지운다 (KIS-AUTH-50).
+    /// Removes a token the broker rejected from memory and from the token store (KIS-AUTH-50).
     ///
-    /// 거부된 바로 그 토큰만 지운다. 그사이 다른 토큰이 들어와 있으면 그대로 둔다.
+    /// Only the very token that was rejected is removed. If another token has arrived in the
+    /// meantime, it is left alone.
     pub(crate) async fn rejected(&self, authorization: &HeaderValue) {
         {
             let mut state = self.state.lock();
@@ -138,7 +149,7 @@ impl Tokens {
                 state.token = None;
             }
         }
-        // 저장소에 남겨 두면 다음 요청이 그 토큰을 다시 읽어 온다.
+        // If it stayed in the store, the next request would read that token back.
         let sources = &self.sources;
         match load(sources).await {
             Ok(Some(stored)) => {
@@ -153,13 +164,13 @@ impl Tokens {
                 tracing::warn!(
                     key = %sources.key,
                     kind = ?error.kind(),
-                    "거부된 토큰이 저장소에 있는지 확인하지 못했습니다"
+                    "could not check whether the rejected token is in the token store"
                 );
             }
         }
     }
 
-    /// 메모리의 토큰을 보고 할 일을 정한다. 기다리지 않는다.
+    /// Looks at the token in memory and decides what to do. It does not wait.
     fn look(&self) -> Result<Look> {
         let now = self.sources.clock.now();
         let mut state = self.state.lock();
@@ -167,34 +178,35 @@ impl Tokens {
             let header = current.header.clone();
             let due = needs_refresh(&current.stored, now, self.sources.refresh_margin);
             if due && !state.refreshing() && state.issue_allowed() {
-                // 갱신을 시작하지 못해도 기존 토큰으로 요청은 나간다.
+                // Even if the refresh cannot start, the request goes out with the existing token.
                 if let Err(error) = self.start_refresh(&mut state) {
-                    tracing::warn!(kind = ?error.kind(), "토큰 갱신을 시작하지 못했습니다");
+                    tracing::warn!(kind = ?error.kind(), "could not start the token refresh");
                 }
             }
             return Ok(Look::Usable(header));
         }
         let done = match &state.refresh {
             Some(running) if !running.abort.is_finished() => running.done.clone(),
-            // 작업이 없거나, 결과를 알리지 못하고 사라졌다 (KIS-AUTH-56).
+            // There is no task, or it vanished without reporting a result (KIS-AUTH-56).
             Some(_) | None => self.start_refresh(&mut state)?,
         };
         Ok(Look::Wait(done))
     }
 
-    /// 토큰을 얻는 작업을 띄운다. 이 작업은 띄운 쪽이 버려져도 계속된다 (KIS-AUTH-34).
+    /// Spawns the task that obtains a token. The task continues even if its spawner is dropped
+    /// (KIS-AUTH-34).
     fn start_refresh(&self, state: &mut State) -> Result<watch::Receiver<Outcome>> {
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
             Error::new(
                 ErrorKind::Configuration,
-                "tokio 런타임 안에서 호출해야 합니다",
+                "must be called from within a tokio runtime",
             )
         })?;
         let (sender, receiver) = watch::channel(None);
         let id = state.next_id;
         state.next_id = state.next_id.wrapping_add(1);
-        // 작업은 상태를 약한 참조로만 든다. 클라이언트가 모두 해제되면 상태가 해제되고,
-        // 상태가 해제되면서 이 작업을 중단시킨다 (KIS-AUTH-39).
+        // The task holds the state only weakly. When every client has been dropped the state is
+        // dropped, and dropping the state aborts this task (KIS-AUTH-39).
         let slot = Slot {
             state: Arc::downgrade(&self.state),
             id,
@@ -237,7 +249,7 @@ impl fmt::Debug for Tokens {
     }
 }
 
-/// 토큰을 얻는 작업의 결과. 끝나기 전에는 `None`이다.
+/// The result of the task that obtains a token. It is `None` until the task finishes.
 type Outcome = Option<Result<()>>;
 
 enum Look {
@@ -245,30 +257,30 @@ enum Look {
     Wait(watch::Receiver<Outcome>),
 }
 
-/// 이름과 발급 상태를 잇는 등록부 (ADR-0009).
+/// The registry that maps names to issuance state (ADR-0009).
 static REGISTRY: LazyLock<SharedRegistry<IssueState>> = LazyLock::new(SharedRegistry::new);
 
-/// 같은 키를 쓰는 클라이언트가 함께 쓰는 상태.
+/// The state shared by clients that use the same key.
 struct IssueState {
     state: Mutex<State>,
-    /// 이 상태를 처음 만든 클라이언트의 시크릿 (KIS-AUTH-58).
+    /// The app secret of the client that first created this state (KIS-AUTH-58).
     app_secret: Secret,
 }
 
 struct State {
-    /// 메모리의 토큰.
+    /// The token in memory.
     token: Option<Current>,
-    /// 직전 발급 요청.
+    /// The most recent issuance request.
     last_issue: Option<LastIssue>,
-    /// 진행 중인 작업.
+    /// The task in progress.
     refresh: Option<Running>,
     next_id: u64,
 }
 
-/// 메모리의 토큰과, 그것으로 미리 만들어 둔 헤더 값.
+/// The token in memory, with the header value built from it in advance.
 ///
-/// 요청마다 헤더 값을 새로 만들지 않기 위해 둔다. 헤더 값은 가려진 값으로 표시되어
-/// 디버그 출력에 나오지 않는다 (ADR-0011).
+/// It exists so that the header value is not rebuilt for every request. The header value is
+/// marked sensitive and does not appear in debug output (ADR-0011).
 struct Current {
     stored: StoredToken,
     header: HeaderValue,
@@ -282,9 +294,9 @@ impl Current {
 }
 
 struct LastIssue {
-    /// 요청을 보낸 때.
+    /// When the request was sent.
     at: Instant,
-    /// 그 요청이 실패했다면 그 오류.
+    /// The error, if that request failed.
     error: Option<Error>,
 }
 
@@ -308,8 +320,8 @@ impl IssueState {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        // 상태의 갱신은 매번 한 번에 끝나므로, 잠근 채 패닉한 스레드가 있었어도 그대로
-        // 쓸 수 있다.
+        // Every update of the state completes in one step, so the state is still usable even if
+        // a thread panicked while holding the lock.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -332,28 +344,28 @@ impl Drop for IssueState {
 }
 
 impl State {
-    /// 메모리의 토큰이 쓸 수 있는 토큰이면 그것 (KIS-AUTH-21).
+    /// The token in memory, if it is usable (KIS-AUTH-21).
     fn usable(&self, now: Timestamp) -> Option<&Current> {
         self.token
             .as_ref()
             .filter(|current| is_usable(&current.stored, now))
     }
 
-    /// 토큰을 얻는 작업이 돌고 있는지.
+    /// Whether the task that obtains a token is running.
     fn refreshing(&self) -> bool {
         self.refresh
             .as_ref()
             .is_some_and(|running| !running.abort.is_finished())
     }
 
-    /// 지금 발급 요청을 보낼 수 있는지 (KIS-AUTH-15).
+    /// Whether an issuance request may be sent now (KIS-AUTH-15).
     fn issue_allowed(&self) -> bool {
         self.last_issue
             .as_ref()
             .is_none_or(|last| last.at.elapsed() >= ISSUE_INTERVAL)
     }
 
-    /// 지금 발급 요청을 보낼 수 없으면 그 이유 (KIS-AUTH-15, KIS-AUTH-37).
+    /// The reason, if an issuance request may not be sent now (KIS-AUTH-15, KIS-AUTH-37).
     fn issue_blocked(&self) -> Option<Error> {
         if self.issue_allowed() {
             return None;
@@ -362,16 +374,17 @@ impl State {
         Some(last.error.clone().unwrap_or_else(|| {
             Error::new(
                 ErrorKind::RateLimited,
-                "토큰 발급은 1분에 한 번으로 제한됩니다. 직전 발급 요청 뒤 1분이 지나지 않았습니다",
+                "token issuance is limited to once per minute; the last request was under a minute ago",
             )
         }))
     }
 }
 
-/// 진행 중인 작업의 자리. 작업이 어떻게 끝나든(패닉, 런타임 종료 포함) 해제될 때 자리를
-/// 비운다 (KIS-AUTH-56).
+/// The slot of the task in progress. However the task ends (including a panic or runtime
+/// shutdown), the slot is vacated when this value is dropped (KIS-AUTH-56).
 ///
-/// 작업의 인자로 넘기므로, 작업이 한 번도 실행되지 않고 버려져도 함께 해제된다.
+/// It is passed to the task as an argument, so it is dropped with the task even if the task is
+/// discarded without ever running.
 struct Slot {
     state: Weak<Registered<IssueState>>,
     id: u64,
@@ -379,7 +392,7 @@ struct Slot {
 }
 
 impl Slot {
-    /// 자리를 비운다.
+    /// Vacates the slot.
     fn release(mut self) {
         if let Some(shared) = self.state.upgrade() {
             clear(&mut shared.lock(), self.id);
@@ -393,8 +406,9 @@ impl Drop for Slot {
         if self.released {
             return;
         }
-        // 작업을 띄우던 쪽이 상태를 잠근 채 이 값을 해제할 수 있으므로 기다리지 않는다.
-        // 잠그지 못해 남은 자리는 `look`이 작업이 끝났음을 보고 다시 쓴다.
+        // The spawner may drop this value while holding the state lock, so do not wait for it.
+        // A slot left behind because the lock was unavailable is reused by `look`, which sees
+        // that the task has finished.
         if let Some(shared) = self.state.upgrade()
             && let Some(mut state) = shared.try_lock()
         {
@@ -417,7 +431,7 @@ fn is_usable(token: &StoredToken, now: Timestamp) -> bool {
     token.expires_at() > now
 }
 
-/// 만료까지 남은 시간이 갱신 여유보다 짧은지 (KIS-AUTH-21).
+/// Whether the time left until expiry is shorter than the refresh margin (KIS-AUTH-21).
 fn needs_refresh(token: &StoredToken, now: Timestamp, margin: Duration) -> bool {
     let remaining = token
         .expires_at()
@@ -434,30 +448,31 @@ async fn wait(done: &mut watch::Receiver<Outcome>) -> Result<()> {
         if done.changed().await.is_err() {
             return Err(Error::new(
                 ErrorKind::Other,
-                "토큰을 얻던 작업이 끝나기 전에 중단되었습니다",
+                "the task obtaining a token was aborted before it finished",
             ));
         }
     }
 }
 
-/// 토큰을 얻는 작업의 몸체.
+/// The body of the task that obtains a token.
 async fn run(slot: Slot, sources: Arc<Sources>, sender: watch::Sender<Outcome>) {
     let result = refresh(&slot.state, &sources).await;
     if let Err(error) = &result
         && let Some(shared) = slot.state.upgrade()
         && shared.lock().usable(sources.clock.now()).is_some()
     {
-        // 기존 토큰으로 요청은 계속 나간다 (KIS-AUTH-36).
+        // Requests keep going out with the existing token (KIS-AUTH-36).
         tracing::warn!(
             key = %sources.key,
             kind = ?error.kind(),
-            "토큰 갱신에 실패했습니다. 기존 토큰을 계속 씁니다"
+            "token refresh failed; still using the existing token"
         );
     }
     let outcome = match result {
         Ok(to_save) => {
-            // 저장을 마친 뒤에 알린다. 알린 뒤 곧바로 프로세스가 끝나도 토큰이 남게 하기
-            // 위해서다. 저장이 느려도 시간 제한까지만 기다린다 (KIS-AUTH-53).
+            // Report only after saving, so that the token survives even if the process exits
+            // right after the report. A slow save is waited for only up to the timeout
+            // (KIS-AUTH-53).
             if let Some(token) = to_save {
                 save(&sources, &token).await;
             }
@@ -466,13 +481,15 @@ async fn run(slot: Slot, sources: Arc<Sources>, sender: watch::Sender<Outcome>) 
         Err(error) => Err(error),
     };
     slot.release();
-    // 기다리는 쪽이 없어도 된다.
+    // It is fine if nobody is waiting.
     let _ = sender.send(Some(outcome));
 }
 
-/// 저장소를 읽고, 거기서 얻지 못하면 발급을 요청한다 (KIS-AUTH-20, KIS-AUTH-33).
+/// Reads the token store and, if that yields no token, requests issuance (KIS-AUTH-20,
+/// KIS-AUTH-33).
 ///
-/// 새로 발급받아 메모리에 둔 토큰이 있으면 그것을 돌려준다. 저장소에 저장할 토큰이다.
+/// Returns the token if one was newly issued and put in memory. That is the token to save to
+/// the store.
 async fn refresh(
     state: &Weak<Registered<IssueState>>,
     sources: &Sources,
@@ -484,22 +501,22 @@ async fn refresh(
             }
         }
         Ok(None) => {}
-        // 권한이 너무 넓은 토큰 파일은 무시하고 넘어가지 않는다 (KIS-AUTH-43).
+        // A token file with permissions that are too broad is not skipped over (KIS-AUTH-43).
         Err(error) if error.kind() == ErrorKind::Configuration => return Err(error),
         Err(error) => {
             tracing::warn!(
                 key = %sources.key,
                 kind = ?error.kind(),
-                "토큰 저장소를 읽지 못해 토큰이 없는 것으로 봅니다"
+                "could not read the token store; treating it as having no token"
             );
         }
     }
 
-    // 막혀 있으면 제한기의 차례를 쓰지 않는다.
+    // When issuance is blocked, do not use up a turn of the rate limiter.
     if let Some(error) = upgrade(state)?.lock().issue_blocked() {
         return Err(error);
     }
-    // 발급 요청도 호출 제한기를 거친다 (ADR-0009, KIS-AUTH-16).
+    // Issuance requests go through the rate limiter too (ADR-0009, KIS-AUTH-16).
     sources.limiter.acquire(RequestClass::Issue).await?;
     {
         let shared = upgrade(state)?;
@@ -507,8 +524,8 @@ async fn refresh(
         if let Some(error) = state.issue_blocked() {
             return Err(error);
         }
-        // 차례를 받은 뒤, 보내기 직전에 시각을 남긴다. 성공 여부와 무관하다
-        // (KIS-AUTH-15, KIS-AUTH-16).
+        // Record the time after getting a turn, right before sending, whether or not the
+        // request succeeds (KIS-AUTH-15, KIS-AUTH-16).
         state.last_issue = Some(LastIssue {
             at: Instant::now(),
             error: None,
@@ -523,7 +540,7 @@ async fn refresh(
             let same_or_older = state
                 .usable(sources.clock.now())
                 .is_some_and(|held| current.stored.expires_at() <= held.stored.expires_at());
-            // 같은 토큰을 다시 받았으면 저장소도 그대로 둔다 (KIS-AUTH-35).
+            // If the same token came back, the store is left alone too (KIS-AUTH-35).
             if same_or_older {
                 return Ok(None);
             }
@@ -535,7 +552,7 @@ async fn refresh(
             if let Some(last) = upgrade(state)?.lock().last_issue.as_mut() {
                 last.error = Some(error.clone());
             }
-            // 같은 키를 쓰는 다른 프로세스가 방금 발급받았을 수 있다 (KIS-AUTH-38).
+            // Another process using the same key may have just had one issued (KIS-AUTH-38).
             if is_issue_limited(&error)
                 && let Ok(Some(stored)) = load(sources).await
                 && adopt(state, sources, stored)?
@@ -547,14 +564,15 @@ async fn refresh(
     }
 }
 
-/// 저장소에서 읽는다. 시간 제한을 넘으면 `Storage` 오류다 (KIS-AUTH-53).
+/// Reads from the token store. Exceeding the timeout is a `Storage` error (KIS-AUTH-53).
 async fn load(sources: &Sources) -> Result<Option<StoredToken>> {
     tokio::time::timeout(STORE_TIMEOUT, sources.store.load(&sources.key))
         .await
         .unwrap_or_else(|_| Err(store_timed_out()))
 }
 
-/// 저장소에 쓴다. 실패해도 메모리의 토큰으로 계속한다 (KIS-AUTH-26, KIS-AUTH-53).
+/// Writes to the token store. On failure, work continues with the token in memory
+/// (KIS-AUTH-26, KIS-AUTH-53).
 async fn save(sources: &Sources, token: &StoredToken) {
     let result = tokio::time::timeout(STORE_TIMEOUT, sources.store.save(&sources.key, token))
         .await
@@ -563,12 +581,12 @@ async fn save(sources: &Sources, token: &StoredToken) {
         tracing::warn!(
             key = %sources.key,
             kind = ?error.kind(),
-            "토큰을 저장하지 못했습니다. 메모리의 토큰으로 계속합니다"
+            "could not save the token; continuing with the token in memory"
         );
     }
 }
 
-/// 저장소에서 지운다. 실패해도 계속한다 (KIS-AUTH-50, KIS-AUTH-53).
+/// Removes from the token store. On failure, work continues (KIS-AUTH-50, KIS-AUTH-53).
 async fn remove(sources: &Sources) {
     let result = tokio::time::timeout(STORE_TIMEOUT, sources.store.remove(&sources.key))
         .await
@@ -577,7 +595,7 @@ async fn remove(sources: &Sources) {
         tracing::warn!(
             key = %sources.key,
             kind = ?error.kind(),
-            "거부된 토큰을 저장소에서 지우지 못했습니다"
+            "could not remove the rejected token from the token store"
         );
     }
 }
@@ -585,15 +603,15 @@ async fn remove(sources: &Sources) {
 fn store_timed_out() -> Error {
     Error::new(
         ErrorKind::Storage,
-        "토큰 저장소가 시간 제한 안에 응답하지 않았습니다",
+        "the token store did not respond within the timeout",
     )
 }
 
-/// 저장소에서 읽은 토큰을 메모리에 둘지 정하고, 두었으면 참을 돌려준다.
+/// Decides whether to put a token read from the store into memory, and returns true if it did.
 ///
-/// 메모리에 쓸 수 있는 토큰이 없으면 쓸 수 있는 토큰은 무엇이든 받는다. 있으면 만료가
-/// 더 늦고 갱신 여유보다 많이 남은 토큰만 받는다 (KIS-AUTH-33). 만료 시각이 터무니없이
-/// 먼 토큰은 받지 않는다 (KIS-AUTH-55).
+/// If memory has no usable token, any usable token is taken. If it has one, only a token that
+/// expires later and has more than the refresh margin left is taken (KIS-AUTH-33). A token
+/// with an absurdly distant expiry is not taken (KIS-AUTH-55).
 fn adopt(
     state: &Weak<Registered<IssueState>>,
     sources: &Sources,
@@ -607,7 +625,7 @@ fn adopt(
         tracing::warn!(
             key = %sources.key,
             expires_at = %stored.expires_at(),
-            "저장소의 토큰은 만료 시각이 너무 멀어 쓰지 않습니다"
+            "the token in the store expires too far in the future; not using it"
         );
         return Ok(false);
     }
@@ -633,7 +651,7 @@ fn upgrade(state: &Weak<Registered<IssueState>>) -> Result<Arc<Registered<IssueS
     state.upgrade().ok_or_else(|| {
         Error::new(
             ErrorKind::Other,
-            "토큰을 쓰는 클라이언트가 모두 해제되었습니다",
+            "every client that uses the token has been dropped",
         )
     })
 }

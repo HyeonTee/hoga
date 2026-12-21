@@ -1,27 +1,27 @@
-# 모드와 환경
+# Modes and environments
 
-- 상태: 구현됨
-- 관련 ADR: ADR-0006
+- Status: Implemented
+- Related ADRs: ADR-0006
 
-## 범위
+## Scope
 
-클라이언트의 모드(환경과 주문 권한)를 나타내는 타입을 다룹니다. 모드를 고르는 빌더는 각 증권사의 클라이언트 명세(예: [kis-client](kis-client.md))가 다룹니다.
+Covers the types that represent a client's mode (its environment and its order permission). The builder that selects a mode is covered by each broker's client spec (for example [kis-client](kis-client.md)).
 
-`hoga-core`의 `mode` 모듈에 있고, 자주 쓰는 모드와 trait은 크레이트 최상위에서도 내보냅니다.
+The types live in the `mode` module of `hoga-core`. The commonly used modes and traits are also exported from the crate root.
 
-## 공개 API
+## Public API
 
 ```rust
 pub enum Paper {}
 pub enum LiveReadOnly {}
 pub enum LiveTrading {}
 
-/// 환경. 인증 정보의 타입 매개변수로 쓰인다.
+/// An environment. Used as the type parameter of credentials.
 pub trait Environment { const NAME: &'static str; const LIVE: bool; }
 pub enum PaperEnvironment {}
 pub enum LiveEnvironment {}
 
-/// 주문 권한.
+/// An order permission.
 pub trait OrderPermission { const ALLOWED: bool; }
 pub enum Permitted {}
 pub enum Forbidden {}
@@ -38,17 +38,17 @@ pub trait OrdersAllowed: Mode<Orders = Permitted> {}
 impl<M: Mode<Orders = Permitted>> OrdersAllowed for M {}
 ```
 
-## 요구 사항
+## Requirements
 
-- **CORE-MODE-1**: 모드는 `Paper`, `LiveReadOnly`, `LiveTrading` 셋뿐이다. `Mode`, `Environment`, `OrderPermission`은 hoga 밖에서 구현할 수 없다.
-- **CORE-MODE-2**: `Paper`의 환경은 `PaperEnvironment`, `LiveReadOnly`와 `LiveTrading`의 환경은 `LiveEnvironment`다. `Mode::LIVE`는 환경에서 정해진다.
-- **CORE-MODE-3**: `Paper`와 `LiveTrading`의 주문 권한은 `Permitted`, `LiveReadOnly`는 `Forbidden`이다. `OrdersAllowed`는 주문 권한이 `Permitted`인 모드에만 구현되며, `Mode::ALLOWS_ORDERS`는 주문 권한에서 정해진다. 그래서 `ALLOWS_ORDERS`와 `OrdersAllowed`는 어긋날 수 없다.
-- **CORE-MODE-4**: 모드와 환경, 주문 권한은 값이 없는 타입이다. 실행 중에는 아무 비용도 없다.
+- **CORE-MODE-1**: There are exactly three modes: `Paper`, `LiveReadOnly` and `LiveTrading`. `Mode`, `Environment` and `OrderPermission` cannot be implemented outside hoga.
+- **CORE-MODE-2**: The environment of `Paper` is `PaperEnvironment`; the environment of `LiveReadOnly` and `LiveTrading` is `LiveEnvironment`. `Mode::LIVE` is derived from the environment.
+- **CORE-MODE-3**: The order permission of `Paper` and `LiveTrading` is `Permitted`; that of `LiveReadOnly` is `Forbidden`. `OrdersAllowed` is implemented only for modes whose order permission is `Permitted`, and `Mode::ALLOWS_ORDERS` is derived from the order permission. `ALLOWS_ORDERS` and `OrdersAllowed` therefore cannot disagree.
+- **CORE-MODE-4**: Modes, environments and order permissions are types without values. They cost nothing at run time.
 
-## 검증 방법
+## Verification
 
-`LiveReadOnly`가 `OrdersAllowed`가 아님은 `compile_fail` 예제로, `Paper`와 `LiveTrading`이 그렇다는 것은 짝을 이루는 컴파일되는 예제로 확인합니다.
+That `LiveReadOnly` is not `OrdersAllowed` is checked with a `compile_fail` example. That `Paper` and `LiveTrading` are is checked with the matching examples that compile.
 
-## 열린 질문
+## Open questions
 
-없음.
+None.

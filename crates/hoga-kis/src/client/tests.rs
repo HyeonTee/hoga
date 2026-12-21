@@ -1,6 +1,7 @@
-//! 클라이언트와 빌더의 테스트. 이름의 `kis_client_N`은 명세의 `KIS-CLIENT-N`을 가리킨다.
+//! Tests for the client and its builder. `kis_client_N` in a name refers to `KIS-CLIENT-N` in
+//! the spec.
 //!
-//! 컴파일되지 않아야 하는 것은 공개 문서의 `compile_fail` 예제가 확인한다.
+//! What must not compile is checked by the `compile_fail` examples in the public docs.
 
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,7 +20,7 @@ const BAD_SECRET: &str =
     r#"{"error_description":"유효하지 않은 AppSecret입니다.","error_code":"EGW00105"}"#;
 const ISSUE_LIMITED: &str = r#"{"error_description":"접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)","error_code":"EGW00133"}"#;
 
-/// 지금부터 하루 뒤에 만료되는 토큰의 발급 응답.
+/// An issuance response for a token that expires one day from now.
 pub(crate) fn issued() -> Reply {
     let tomorrow = jiff::Timestamp::now() + Duration::from_secs(24 * 60 * 60);
     let local = jiff::tz::offset(9).to_datetime(tomorrow);
@@ -40,14 +41,14 @@ pub(crate) fn issued() -> Reply {
     )
 }
 
-/// 시험마다 다른 앱 키를 쓴다. 등록부가 프로세스 전역이기 때문이다.
+/// Uses a different app key for each test, because the registry is global to the process.
 fn credentials<E: Environment>() -> Credentials<E> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let unique = NEXT.fetch_add(1, Ordering::SeqCst);
     Credentials::checked(format!("PSclient-test-app-key-{unique}"), APP_SECRET).unwrap()
 }
 
-/// 클라이언트가 지금 쓰는 토큰.
+/// The token the client is using now.
 async fn token_of<M: Mode>(kis: &Kis<M>) -> String {
     let header = kis.inner.tokens.authorization().await.unwrap();
     header
@@ -66,11 +67,11 @@ pub(crate) fn paper(server: &FakeServer) -> KisBuilder<Paper, HasCredentials, No
 
 fn assert_no_secrets(text: &str) {
     for secret in ["PSclient-test-app-key", APP_SECRET, TOKEN, "eyJ0"] {
-        assert!(!text.contains(secret), "{secret}이(가) 드러났다: {text}");
+        assert!(!text.contains(secret), "{secret} was exposed: {text}");
     }
 }
 
-// ---- 모드 ----
+// ---- Modes ----
 
 #[test]
 fn kis_client_1_the_builder_starts_in_paper_and_moves_up_step_by_step() {
@@ -155,7 +156,7 @@ fn kis_client_7_read_only_shares_everything_and_sends_nothing() {
     assert!(format!("{viewer:?}").contains("LiveReadOnly"));
 }
 
-// ---- 빌더 ----
+// ---- Builder ----
 
 #[tokio::test]
 async fn kis_client_13_token_cache_dir_keeps_the_token_in_a_file() {
@@ -175,7 +176,8 @@ async fn kis_client_13_token_cache_dir_keeps_the_token_in_a_file() {
         .unwrap();
     drop(first);
 
-    // 프로세스를 다시 띄운 것처럼, 상태가 해제된 뒤에 같은 디렉터리로 다시 만든다.
+    // As if the process had been restarted, build again with the same directory after the
+    // state was dropped.
     Kis::builder()
         .credentials(credentials)
         .base_url(server.url())
@@ -185,7 +187,11 @@ async fn kis_client_13_token_cache_dir_keeps_the_token_in_a_file() {
         .await
         .unwrap();
 
-    assert_eq!(server.requests().len(), 1, "두 번째는 파일의 토큰을 썼다");
+    assert_eq!(
+        server.requests().len(),
+        1,
+        "the second build used the token in the file"
+    );
     let files: Vec<_> = std::fs::read_dir(&cache).unwrap().collect();
     assert_eq!(files.len(), 1);
 }
@@ -206,7 +212,10 @@ async fn kis_client_14_settings_are_checked_when_building() {
         assert_eq!(error.kind(), ErrorKind::Configuration, "{error}");
     }
 
-    assert!(server.requests().is_empty(), "요청을 보내기 전에 드러났다");
+    assert!(
+        server.requests().is_empty(),
+        "it was detected before any request was sent"
+    );
 }
 
 #[tokio::test]
@@ -244,7 +253,7 @@ async fn kis_client_15_a_faster_rate_limit_than_the_default_is_warned_about() {
         .unwrap();
     let text = log.text();
     assert!(
-        text.contains("WARN") && text.contains("기본값보다 짧게"),
+        text.contains("WARN") && text.contains("shorter than the default"),
         "{text}"
     );
 }
@@ -255,12 +264,13 @@ async fn kis_client_16_a_given_rate_limiter_replaces_the_shared_one() {
     server.script([issued()]);
     let interval = Duration::from_millis(300);
     let limiter = RateLimiter::isolated(RateLimit::every(interval).unwrap());
-    // 첫 차례를 미리 써 둔다. 이 제한기를 쓴다면 발급 요청은 다음 차례를 기다린다.
+    // Use up the first turn in advance. If this limiter is used, the issuance request waits
+    // for the next turn.
     limiter.acquire(hoga_core::Priority::Normal).await.unwrap();
     let started = std::time::Instant::now();
 
-    // 거부하도록 설정했어도 발급은 차례를 기다린다. 토큰이 없으면 어떤 요청도 나갈 수
-    // 없기 때문이다 (KIS-AUTH-16).
+    // Issuance waits for its turn even when the limiter is set to reject, because no request
+    // can go out without a token (KIS-AUTH-16).
     paper(&server)
         .rate_limiter(limiter.when_limited(WhenLimited::Reject))
         .token_in_memory()
@@ -304,7 +314,7 @@ async fn kis_client_17_debug_output_shows_no_credentials_in_the_address() {
     let shown = format!("{builder:?}");
 
     assert!(!shown.contains("hunter2"), "{shown}");
-    assert!(shown.contains("<잘못된 주소>"), "{shown}");
+    assert!(shown.contains("<invalid address>"), "{shown}");
     assert!(format!("{valid:?}").contains("https://example.com:8443/"));
 }
 
@@ -464,7 +474,7 @@ async fn kis_client_23_only_a_live_trading_client_is_warned_about() {
     let server = FakeServer::start().await;
     server.script([issued(), issued(), issued()]);
     let (log, _guard) = capture_log();
-    // 실전의 기본 호출 간격을 쓰되 주소만 가짜 서버로 돌린다.
+    // Use the default live call interval, but point the address at the fake server.
     let live = || Kis::builder().live();
 
     paper(&server).token_in_memory().build().await.unwrap();
@@ -487,7 +497,7 @@ async fn kis_client_23_only_a_live_trading_client_is_warned_about() {
         .unwrap();
     let text = log.text();
     assert!(
-        text.contains("WARN") && text.contains("실전 주문이 허용된"),
+        text.contains("WARN") && text.contains("allowed to place live orders"),
         "{text}"
     );
     assert_no_secrets(&text);
@@ -497,18 +507,18 @@ async fn kis_client_23_only_a_live_trading_client_is_warned_about() {
 fn kis_client_24_build_outside_a_runtime_is_a_configuration_error() {
     let builder = Kis::builder().credentials(credentials()).token_in_memory();
 
-    // tokio 없이 future를 한 번만 돌려 본다.
+    // Poll the future just once, without tokio.
     let waker = std::task::Waker::noop();
     let mut context = std::task::Context::from_waker(waker);
     let mut build = std::pin::pin!(builder.build());
     let std::task::Poll::Ready(result) = build.as_mut().poll(&mut context) else {
-        panic!("런타임이 없는데 기다렸다");
+        panic!("it waited although there is no runtime");
     };
 
     assert_eq!(result.unwrap_err().kind(), ErrorKind::Configuration);
 }
 
-// ---- 클라이언트 ----
+// ---- Client ----
 
 #[tokio::test]
 async fn kis_client_30_clones_share_the_client() {
@@ -538,7 +548,8 @@ async fn kis_client_31_dropping_every_clone_releases_the_shared_state() {
     let clone = kis.clone();
     drop(kis);
     drop(clone);
-    // 메모리의 토큰은 상태와 함께 사라졌다. 발급 간격의 기록도 함께 사라졌다.
+    // The token in memory is gone with the state, and so is the record of the issuance
+    // interval.
     build().await.unwrap();
 
     assert_eq!(server.requests().len(), 2);

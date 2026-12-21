@@ -1,5 +1,5 @@
-# 의존성의 라이선스, 보안 권고, 출처를 검사한다 (CLAUDE.md의 "보안").
-# 로컬에서는 `cargo deny check`로 돌린다.
+# Checks the licenses, security advisories and sources of dependencies ("Security" in CLAUDE.md).
+# Run it locally with `cargo deny check`.
 
 [graph]
 all-features = true
@@ -10,15 +10,16 @@ yanked = "deny"
 
 [licenses]
 version = 2
-# hoga는 MIT OR Apache-2.0다. 그 조건으로 다시 배포할 수 있는 허용적 라이선스만 받는다.
-# 목록에 없는 라이선스가 들어오면 검사가 실패하므로, 그때 필요성과 조건을 확인하고 더한다.
+# hoga is MIT OR Apache-2.0. Only permissive licenses that allow redistribution under those terms
+# are accepted. A license that is not listed fails the check; review the need and the terms then,
+# and add it.
 allow = [
     "MIT",
     "Apache-2.0",
     "BSD-3-Clause",
     "ISC",
     "Unicode-3.0",
-    # webpki-roots: 내장 인증서 목록 (ADR-0012)
+    # webpki-roots: bundled certificate list (ADR-0012)
     "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.9
@@ -26,7 +27,7 @@ confidence-threshold = 0.9
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# 워크스페이스 안의 경로 의존성은 판을 적지 않아도 된다.
+# Path dependencies inside the workspace do not need a version.
 allow-wildcard-paths = true
 
 [sources]

@@ -1,17 +1,18 @@
-//! 한국투자증권 Open API 클라이언트.
+//! Client for the Korea Investment & Securities (KIS) Open API.
 //!
-//! [`Kis`]가 클라이언트이고 [`Kis::builder`]로 만든다. 현재가 조회([`Kis::quote`]), 호가창
-//! 조회([`Kis::order_book`]), 봉 조회([`Kis::candles`], [`Kis::minute_candles`]), 잔고와 보유
-//! 종목 조회([`Kis::portfolio`]), 주문([`Kis::place`], [`Kis::amend`], [`Kis::cancel`]),
-//! 당일 주문 조회([`Kis::orders`]), 결과를 모르는 주문의 대조([`Kis::find_orders`])가 있다.
+//! [`Kis`] is the client; create one with [`Kis::builder`]. It offers the quote
+//! ([`Kis::quote`]), the order book ([`Kis::order_book`]), candles ([`Kis::candles`],
+//! [`Kis::minute_candles`]), the balance and positions ([`Kis::portfolio`]), orders
+//! ([`Kis::place`], [`Kis::amend`], [`Kis::cancel`]), today's orders ([`Kis::orders`]) and
+//! reconciliation of an order whose outcome is unknown ([`Kis::find_orders`]).
 //!
-//! 오류, 비밀값, 토큰 저장소 같은 기반 타입은 `hoga-core`에 있고 이 크레이트가 다시
-//! 내보낸다. 이 크레이트만 의존성에 적으면 된다.
+//! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
+//! re-exported here. Depending on this crate alone is enough.
 //!
-//! 동작의 기준은 저장소의 `docs/spec/`에 있는 `kis-client.md`, `kis-quote.md`,
-//! `kis-order-book.md`, `kis-candle.md`, `kis-portfolio.md`, `kis-order.md`, `kis-auth.md`,
-//! `kis-http.md`다. 테스트 이름의 `kis_quote_N`은 명세의 요구 사항
-//! `KIS-QUOTE-N`을 가리키며 다른 명세도 같은 방식이다.
+//! The behaviour is defined by the specs in the repository's `docs/spec/`: `kis-client.md`,
+//! `kis-quote.md`, `kis-order-book.md`, `kis-candle.md`, `kis-portfolio.md`, `kis-order.md`,
+//! `kis-auth.md` and `kis-http.md`. A test named `kis_quote_N` refers to requirement
+//! `KIS-QUOTE-N` of the spec, and the other specs follow the same scheme.
 
 #![cfg_attr(
     test,
@@ -53,10 +54,10 @@ pub use order_book::{Level, OrderBook};
 pub use portfolio::{Balance, Portfolio, Position};
 pub use quote::Quote;
 
-/// 빌더의 상태를 나타내는 타입.
+/// Types that represent the state of the builder.
 ///
-/// [`KisBuilder`]의 타입 매개변수로 쓰인다. 직접 만들 일은 없고, 빌더를 함수 사이에
-/// 넘길 때 타입을 적는 데 쓴다.
+/// They are the type parameters of [`KisBuilder`]. You never construct them; they are for
+/// naming the type when a builder is passed between functions.
 pub mod builder {
     pub use crate::client::{HasCredentials, HasTokenStore, NoCredentials, NoTokenStore};
 }

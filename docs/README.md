@@ -1,23 +1,23 @@
-# hoga 문서
+# hoga documentation
 
-hoga는 명세를 먼저 쓰고 구현하는 방식(spec driven development)으로 개발합니다. 문서는 성격에 따라 나누어 둡니다.
+hoga is developed spec first (spec driven development): the spec is written before the implementation. The documents are split by kind.
 
-| 위치 | 담는 것 | 바뀌는 방식 |
+| Location | Contents | How it changes |
 |---|---|---|
-| [`../README.md`](../README.md) | 목표와 범위 | 방향이 바뀔 때만 |
-| [`adr/`](adr/README.md) | 결정과 그 이유, 버린 대안 | 결정이 바뀌면 구현과 같은 커밋에서 고침 |
-| [`spec/`](spec/README.md) | 기능별 동작 명세 | 구현 전에 쓰고, 동작이 바뀌면 같은 커밋에서 갱신 |
-| [`brokers/`](brokers/README.md) | 증권사 API에서 확인한 사실 | 확인할 때마다 추가 |
-| [`../CONTEXT.md`](../CONTEXT.md) | 용어집 | 용어가 생길 때마다 |
+| [`../README.md`](../README.md) | Goals and scope | Only when the direction changes |
+| [`adr/`](adr/README.md) | Decisions, their reasons, and rejected alternatives | When a decision changes, in the same commit as the implementation |
+| [`spec/`](spec/README.md) | Behaviour specs, one per feature | Written before the implementation, and updated in the same commit when behaviour changes |
+| [`brokers/`](brokers/README.md) | Verified facts about broker APIs | Added to with every verification |
+| [`../CONTEXT.md`](../CONTEXT.md) | Glossary | Whenever a term appears |
 
-## 어디에 적을지 정하는 기준
+## Where to write what
 
-- "왜 이렇게 했나"는 ADR에 적습니다.
-- "어떻게 동작해야 하나"는 명세에 적습니다. 명세는 이유를 다시 설명하지 않고 ADR 번호를 링크합니다.
-- "증권사 API가 실제로 이렇게 동작한다"는 `brokers/`에 적습니다. 명세와 ADR은 이 사실을 링크로 참조합니다.
+- "Why is it done this way?" goes in an ADR.
+- "How must it behave?" goes in a spec. A spec does not explain the reasons again; it links to the ADR number.
+- "This is how the broker API actually behaves" goes in `brokers/`. Specs and ADRs refer to these facts by link.
 
-## 저장소에 올리지 않는 것
+## What is not committed to the repository
 
-- 증권사 공식 명세 원본 파일. 링크만 둡니다.
-- 마스킹하지 않은 실제 응답. 계좌번호, 잔고, 토큰이 들어 있습니다.
-- 개인 메모. `.gitignore`에 등록된 `notes/`에 둡니다.
+- The original files of a broker's official specification. Only links are kept.
+- Real responses that have not been masked. They contain account numbers, balances and tokens.
+- Personal notes. They go in `notes/`, which is listed in `.gitignore`.

@@ -1,4 +1,4 @@
-//! 토큰과 토큰 저장소 (`docs/spec/core-token-store.md`, ADR-0008).
+//! Tokens and token stores (`docs/spec/core-token-store.md`, ADR-0008).
 
 mod file;
 mod memory;
@@ -16,22 +16,23 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, ErrorKind, Result};
 use crate::secret::Secret;
 
-/// [`TokenStore`]가 돌려주는 future.
+/// The future returned by [`TokenStore`] methods.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// 파일 이름에 쓰는 지문의 길이 (CORE-TOKEN-3).
+/// The length of the fingerprint used in file names (CORE-TOKEN-3).
 const SHORT_FINGERPRINT_LEN: usize = 16;
 
-/// 토큰의 최대 길이. 실측한 토큰은 350자 안팎이다.
+/// The maximum length of a token. Measured tokens are around 350 characters.
 const MAX_TOKEN_LEN: usize = 8 * 1024;
 
-/// 토큰 한 벌을 가리키는 이름.
+/// The name of one token.
 ///
-/// 증권사, 환경, 앱 키의 지문으로 이루어진다. 비밀값을 담지 않으므로 로그와 파일 이름에
-/// 써도 된다. 모의투자와 실전, 서로 다른 앱 키는 서로 다른 이름을 가진다.
+/// It consists of the broker, the environment and the fingerprint of the app key. It
+/// contains no secret, so it is safe to use in logs and file names. Paper trading and live,
+/// and different app keys, have different names.
 ///
-/// `Display`는 저장소에서 항목을 구분하는 데 쓸 수 있는 짧은 이름을 출력한다.
-/// 예: `kis-paper-ba7816bf8f01cfea`.
+/// `Display` prints a short name that a store can use to tell entries apart, for example
+/// `kis-paper-ba7816bf8f01cfea`.
 ///
 /// ```
 /// use hoga_core::{Secret, TokenKey};
@@ -41,7 +42,8 @@ const MAX_TOKEN_LEN: usize = 8 * 1024;
 /// # Ok::<(), hoga_core::Error>(())
 /// ```
 ///
-/// 앱 키는 [`Secret`]으로만 받는다. 표기 자리에 앱 키를 넣는 실수는 컴파일되지 않는다.
+/// The app key is accepted only as a [`Secret`]. Passing the app key where a label belongs
+/// does not compile.
 ///
 /// ```compile_fail
 /// use hoga_core::{Secret, TokenKey};
@@ -57,18 +59,19 @@ pub struct TokenKey {
 }
 
 impl TokenKey {
-    /// 증권사, 환경, 앱 키로 이름을 만든다.
+    /// Creates a name from a broker, an environment and an app key.
     ///
-    /// 앱 키는 SHA-256 지문으로 바꿔 보관하며 원래 값은 남기지 않는다.
+    /// The app key is stored as its SHA-256 fingerprint; the original value is not kept.
     ///
     /// # Errors
     ///
-    /// 증권사나 환경의 표기가 비어 있거나 영문 소문자와 숫자가 아닌 문자를 포함하면
-    /// [`ErrorKind::Configuration`]. 이 표기는 파일 이름에 쓰이므로 경로를 벗어날 수
-    /// 있는 문자를 받지 않는다.
+    /// Returns [`ErrorKind::Configuration`] if the broker label or the environment label is
+    /// empty or contains a character other than a lowercase ASCII letter or a digit. The
+    /// labels are used in file names, so characters that could escape the directory are not
+    /// accepted.
     pub fn new(broker: &str, environment: &str, app_key: &Secret) -> Result<Self> {
-        check_label("증권사", broker)?;
-        check_label("환경", environment)?;
+        check_label("broker", broker)?;
+        check_label("environment", environment)?;
         let digest = Sha256::digest(app_key.expose().as_bytes());
         let mut fingerprint = String::with_capacity(digest.len() * 2);
         for byte in digest {
@@ -82,26 +85,26 @@ impl TokenKey {
         })
     }
 
-    /// 증권사. 예: `kis`.
+    /// Returns the broker, for example `kis`.
     #[must_use]
     pub fn broker(&self) -> &str {
         &self.broker
     }
 
-    /// 환경. 예: `paper`, `live`.
+    /// Returns the environment, for example `paper` or `live`.
     #[must_use]
     pub fn environment(&self) -> &str {
         &self.environment
     }
 
-    /// 앱 키의 SHA-256을 16진수로 적은 64자.
+    /// Returns the SHA-256 of the app key as 64 hexadecimal characters.
     #[must_use]
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
     }
 }
 
-/// 4비트 값 하나를 소문자 16진수 숫자로 바꾼다. 할당하지 않는다.
+/// Converts one 4-bit value to a lowercase hexadecimal digit. Does not allocate.
 fn hex_digit(nibble: u8) -> char {
     char::from_digit(u32::from(nibble), 16).unwrap_or('0')
 }
@@ -116,7 +119,7 @@ fn check_label(what: &str, label: &str) -> Result<()> {
     } else {
         Err(Error::new(
             ErrorKind::Configuration,
-            format!("토큰 이름의 {what} 표기는 영문 소문자와 숫자로만 이루어져야 합니다"),
+            format!("token key: the {what} label must contain only lowercase letters and digits"),
         ))
     }
 }
@@ -131,14 +134,14 @@ impl fmt::Display for TokenKey {
     }
 }
 
-/// 접근 토큰과 그 만료 시각.
+/// An access token and its expiry time.
 ///
-/// 만들 때 토큰의 모양을 검증한다. 그 뒤로는 토큰이 비어 있지 않고, 8KiB를 넘지 않으며,
-/// 공백과 제어 문자가 없는 ASCII임을 타입이 보증한다. 그래서 HTTP 헤더에 그대로 쓸 수
-/// 있다.
+/// The shape of the token is validated on construction. From then on the type guarantees
+/// that the token is not empty, is at most 8 KiB, and is ASCII without whitespace or control
+/// characters. It can therefore be used as an HTTP header value as is.
 ///
-/// `Debug`는 토큰을 출력하지 않는다. 토큰은 [`expose_token`](Self::expose_token)으로만
-/// 꺼낼 수 있다.
+/// `Debug` does not print the token. The token is available only through
+/// [`expose_token`](Self::expose_token).
 ///
 /// ```
 /// use hoga_core::StoredToken;
@@ -156,21 +159,23 @@ pub struct StoredToken {
 }
 
 impl StoredToken {
-    /// 저장소에서 읽은 값으로 토큰을 만든다.
+    /// Creates a token from values read from a store.
     ///
     /// # Errors
     ///
-    /// 토큰이 비어 있거나, 8KiB를 넘거나, 공백·제어 문자·ASCII가 아닌 문자를 포함하면
-    /// [`ErrorKind::Decode`]. 오류에는 토큰이 들어가지 않는다.
+    /// Returns [`ErrorKind::Decode`] if the token is empty, is longer than 8 KiB, or contains
+    /// whitespace, a control character or a non-ASCII character. The error does not contain
+    /// the token.
     pub fn new(token: impl Into<String>, expires_at: Timestamp) -> Result<Self> {
         Self::from_secret(Secret::new(token), expires_at)
     }
 
-    /// 이미 비밀값 타입으로 감싼 토큰으로 만든다. 토큰을 복사하지 않는다.
+    /// Creates a token from one that is already wrapped in a [`Secret`]. The token is not
+    /// copied.
     ///
     /// # Errors
     ///
-    /// [`new`](Self::new)와 같다.
+    /// Same as [`new`](Self::new).
     pub fn from_secret(token: Secret, expires_at: Timestamp) -> Result<Self> {
         let text = token.expose();
         let valid = !text.is_empty()
@@ -179,46 +184,52 @@ impl StoredToken {
         if !valid {
             return Err(Error::new(
                 ErrorKind::Decode,
-                "토큰이 비어 있거나, 너무 길거나, 쓸 수 없는 문자를 포함합니다",
+                "token is empty, too long, or contains a character that is not allowed",
             ));
         }
         Ok(Self { token, expires_at })
     }
 
-    /// 토큰을 꺼낸다. 저장소에 쓰는 용도로만 쓰고, 로그나 오류 메시지에 넣지 않는다.
+    /// Returns the token.
+    ///
+    /// Use it only to write the token to a store. Do not put it in a log or an error
+    /// message.
     #[must_use]
     pub fn expose_token(&self) -> &str {
         self.token.expose()
     }
 
-    /// 토큰이 만료되는 시각.
+    /// Returns the time at which the token expires.
     #[must_use]
     pub fn expires_at(&self) -> Timestamp {
         self.expires_at
     }
 }
 
-/// 토큰을 보관하는 곳.
+/// A place to keep tokens.
 ///
-/// 기본 구현은 [`MemoryTokenStore`]와 [`FileTokenStore`]다. 다른 곳(운영체제 키체인,
-/// 외부 저장소)에 두려면 이 trait을 구현한다.
+/// The provided implementations are [`MemoryTokenStore`] and [`FileTokenStore`]. Implement
+/// this trait to keep tokens somewhere else, such as the operating system keychain or an
+/// external store.
 ///
-/// 구현은 [`StoredToken`]의 내용만 저장해야 하며, 앱 키와 시크릿은 받지도 저장하지도
-/// 않는다. 메서드는 서로 다른 스레드에서 동시에 호출될 수 있다.
+/// An implementation must store only the contents of a [`StoredToken`]. It neither receives
+/// nor stores the app key and the app secret. The methods may be called concurrently from
+/// different threads.
 pub trait TokenStore: Send + Sync + 'static {
-    /// 저장된 토큰을 읽는다. 없으면 `None`이다.
+    /// Loads the stored token, or returns `None` if there is none.
     ///
-    /// 만료 여부는 호출하는 쪽이 판단하므로, 만료된 토큰도 그대로 돌려준다.
+    /// The caller decides whether a token has expired, so an expired token is returned as
+    /// is.
     fn load<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<Option<StoredToken>>>;
 
-    /// 토큰을 저장한다. 같은 이름의 토큰이 있으면 바꾼다.
+    /// Saves a token, replacing any token with the same name.
     fn save<'a>(&'a self, key: &'a TokenKey, token: &'a StoredToken) -> BoxFuture<'a, Result<()>>;
 
-    /// 토큰을 지운다. 없어도 오류가 아니다.
+    /// Removes a token. It is not an error if there is none.
     fn remove<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<()>>;
 }
 
-/// 저장소를 프로그램의 다른 곳과 함께 쓸 수 있게 한다.
+/// Lets a store be shared with other parts of the program.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -376,7 +387,7 @@ mod tests {
             "bad\ntoken",
             "tab\t",
             "\u{7f}",
-            "토큰",
+            "tokén",
             &long,
         ] {
             let error = StoredToken::new(bad, at(1)).unwrap_err();
@@ -403,7 +414,7 @@ mod tests {
             .await
             .unwrap();
 
-        // 감싼 것과 원래 것은 같은 저장소다.
+        // The wrapper and the original are the same store.
         let loaded = shared.load(&key).await.unwrap().unwrap();
         assert_eq!(loaded.expose_token(), "token");
         boxed.remove(&key).await.unwrap();

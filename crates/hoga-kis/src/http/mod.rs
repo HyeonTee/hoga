@@ -1,10 +1,11 @@
-//! HTTP 계층 (`docs/spec/kis-http.md`).
+//! The HTTP layer (`docs/spec/kis-http.md`).
 //!
-//! 요청을 조회와 변경으로 나누어 보낸다. 조회는 연결을 재사용하고 설정에 따라
-//! 재시도한다. 변경(주문, 정정, 취소)은 새 연결로 한 번만 보내고, 보내기 시작한 뒤에는
-//! 호출한 쪽이 기다리기를 그만둬도 응답까지 받는다.
+//! Requests are sent as either queries or mutations. A query reuses connections and is retried
+//! according to the settings. A mutation (order, amend, cancel) is sent once on a new
+//! connection, and once sending has started the response is received even if the caller stops
+//! waiting.
 //!
-//! 테스트 이름의 `kis_http_N`은 명세의 요구 사항 `KIS-HTTP-N`을 가리킨다.
+//! A test named `kis_http_N` refers to requirement `KIS-HTTP-N` of the spec.
 
 mod config;
 mod request;
@@ -32,41 +33,44 @@ use tracing::{Instrument, Span, field};
 
 use crate::credentials::Keys;
 
-/// 응답 본문의 최대 크기 (KIS-HTTP-23).
+/// The maximum size of a response body (KIS-HTTP-23).
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 const USER_AGENT: &str = concat!("hoga-kis/", env!("CARGO_PKG_VERSION"));
 const CONTENT_TYPE: &str = "application/json; charset=utf-8";
 
-/// 요청에 붙일 접근 토큰을 주는 곳. 토큰의 발급과 갱신은 이 계층의 일이 아니다.
+/// Supplies the access token to attach to a request. Issuing and refreshing tokens is not this
+/// layer's concern.
 ///
-/// 요청마다 불리므로 동적 디스패치와 future 하나의 할당을 감수한다. 토큰을 얻는 곳을
-/// 시험에서 바꾸기 위해서이며, 요청 하나의 왕복(수십 ms)에 비하면 무시할 만하다.
+/// It is called for every request, so it accepts dynamic dispatch and the allocation of one
+/// future. That lets tests replace the source of tokens, and the cost is negligible next to
+/// the round trip of one request (tens of milliseconds).
 pub(crate) trait TokenSource: Send + Sync + 'static {
-    /// 지금 쓸 수 있는 토큰으로 만든 `Authorization` 헤더 값. 디버그 출력에서 가려진다.
+    /// The `Authorization` header value built from a token that is usable now. It is redacted
+    /// in debug output.
     fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>>;
 
-    /// 증권사가 이 헤더 값의 토큰을 거부했음을 알린다 (KIS-AUTH-50). 그 토큰을 다시
-    /// 내주지 않게 한다.
+    /// Reports that the broker rejected the token in this header value (KIS-AUTH-50), so that
+    /// the token is not handed out again.
     fn rejected<'a>(&'a self, authorization: &'a HeaderValue) -> BoxFuture<'a, ()>;
 }
 
-/// 요청을 보내도 되는 때를 정하는 곳 (ADR-0009).
+/// Decides when a request may be sent (ADR-0009).
 ///
-/// [`TokenSource`]와 같은 이유로 동적 디스패치를 쓴다.
+/// It uses dynamic dispatch for the same reason as [`TokenSource`].
 pub(crate) trait Limiter: Send + Sync + 'static {
-    /// 차례가 올 때까지 기다린다. 오류면 요청을 보내지 않는다.
+    /// Waits for a turn. On an error the request is not sent.
     fn acquire(&self, class: RequestClass) -> BoxFuture<'_, Result<()>>;
 }
 
-/// 제한기가 우선순위를 정하는 데 쓰는 구분.
+/// The class the rate limiter uses to decide priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RequestClass {
-    /// 조회.
+    /// A query.
     Query,
-    /// 주문, 정정, 취소.
+    /// An order, amend or cancel.
     Mutation,
-    /// 토큰 발급. 토큰이 없으면 다른 요청도 나갈 수 없으므로 먼저 나간다.
+    /// Token issuance. It goes first because no other request can go out without a token.
     Issue,
 }
 
@@ -79,7 +83,8 @@ impl RequestClass {
         }
     }
 
-    /// 제한기에서 기다릴 때의 순서. 변경과 발급이 조회보다 먼저 나간다 (KIS-HTTP-42).
+    /// The order when waiting in the rate limiter. Mutations and issuance go before queries
+    /// (KIS-HTTP-42).
     const fn priority(self) -> Priority {
         match self {
             Self::Query => Priority::Normal,
@@ -97,24 +102,28 @@ impl Limiter for RateLimiter {
     }
 }
 
-/// 성공한 응답.
+/// A successful response.
 #[derive(Debug)]
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "주문 기능이 붙기 전이라 읽는 곳이 테스트뿐이다")
+    expect(
+        dead_code,
+        reason = "orders are not wired in yet, so only tests read it"
+    )
 )]
 pub(crate) struct Response<T> {
-    /// 본문을 호출한 쪽의 타입으로 해석한 값.
+    /// The body decoded into the caller's type.
     pub(crate) value: T,
-    /// 응답의 `tr_cont` 헤더 (KIS-HTTP-36). 연속 조회에서 다음 쪽이 있는지 알려 준다.
+    /// The `tr_cont` header of the response (KIS-HTTP-36). In a paginated query it tells
+    /// whether there is a next page.
     pub(crate) tr_cont: Option<String>,
-    /// 변경 요청을 보내기 시작한 시각 (KIS-HTTP-58). 조회에는 없다.
+    /// When sending the mutation started (KIS-HTTP-58). Queries have none.
     pub(crate) sent_at: Option<Timestamp>,
 }
 
-/// 성공으로 판정됐으나 아직 해석하지 않은 응답.
+/// A response judged successful but not decoded yet.
 ///
-/// 본문을 빌려 쓰는 타입으로 해석할 수 있도록 본문을 들고 있는다.
+/// It holds the body so that it can be decoded into a type that borrows from the body.
 #[derive(Debug)]
 pub(crate) struct Raw {
     path: &'static str,
@@ -124,15 +133,15 @@ pub(crate) struct Raw {
 }
 
 impl Raw {
-    /// 본문을 호출한 쪽의 타입으로 해석한다 (KIS-HTTP-35). 문자열은 본문에서 빌려 올 수
-    /// 있다.
+    /// Decodes the body into the caller's type (KIS-HTTP-35). Strings may be borrowed from the
+    /// body.
     pub(crate) fn decode<'a, T: Deserialize<'a>>(&'a self) -> Result<T> {
         serde_json::from_slice(&self.body).map_err(|error| {
-            // serde의 메시지에는 본문의 값이 들어갈 수 있으므로 위치만 적는다.
+            // serde's message can contain values from the body, so only the position is given.
             Error::new(
                 ErrorKind::Decode,
                 format!(
-                    "{}의 응답을 해석하지 못했습니다 ({}행 {}열)",
+                    "cannot decode the response of {} (line {}, column {})",
                     self.path,
                     error.line(),
                     error.column()
@@ -141,7 +150,8 @@ impl Raw {
         })
     }
 
-    /// 연속 조회의 다음 쪽이 있는지 (KIS-HTTP-36). `tr_cont`가 `M`이나 `F`이면 있다.
+    /// Whether a paginated query has a next page (KIS-HTTP-36). It has one when `tr_cont` is
+    /// `M` or `F`.
     pub(crate) fn has_next_page(&self) -> bool {
         matches!(self.tr_cont.as_deref(), Some("M" | "F"))
     }
@@ -156,14 +166,15 @@ impl Raw {
     }
 }
 
-/// 변경 요청이 실패한 결과. 주문이 나가지 않았는지, 나갔는지 모르는지를 반드시 고른다.
+/// The failure of a mutation. It always says whether the order was not placed or whether that
+/// is unknown.
 ///
-/// `From<Error>`를 구현하지 않으므로, 변경 경로에서 오류를 `?`로 그냥 넘기는 코드는
-/// 컴파일되지 않는다. 오류마다 어느 쪽인지 정해야 한다 (ADR-0007).
+/// It does not implement `From<Error>`, so code on the mutation path that passes an error on
+/// with a bare `?` does not compile. Every error has to be assigned to one side (ADR-0007).
 enum MutationFailure {
-    /// 요청이 나가지 않았거나 증권사가 거부했다.
+    /// The request did not go out, or the broker rejected it.
     NotPlaced(Error),
-    /// 요청을 보내기 시작했으나 확정 응답을 받지 못했다.
+    /// Sending the request started, but no definitive response was received.
     OutcomeUnknown(Error),
 }
 
@@ -176,9 +187,10 @@ impl MutationFailure {
     }
 }
 
-/// 한국투자증권에 요청을 보내는 곳.
+/// Sends requests to Korea Investment & Securities (KIS).
 ///
-/// 복제본은 연결과 설정을 함께 쓴다. 모든 복제본이 해제되면 연결이 닫힌다.
+/// Clones share the connections and settings. The connections close when every clone has been
+/// dropped.
 #[derive(Clone)]
 pub(crate) struct Transport {
     inner: Arc<Inner>,
@@ -186,9 +198,9 @@ pub(crate) struct Transport {
 
 struct Inner {
     base_url: BaseUrl,
-    /// 조회용. 연결을 재사용한다 (KIS-HTTP-12).
+    /// For queries. Connections are reused (KIS-HTTP-12).
     queries: reqwest::Client,
-    /// 변경용. 연결을 보관하지 않으므로 요청마다 새 연결을 맺는다 (KIS-HTTP-11).
+    /// For mutations. No connections are kept, so every request opens a new one (KIS-HTTP-11).
     mutations: reqwest::Client,
     request_timeout: Duration,
     retry: RetryPolicy,
@@ -197,27 +209,27 @@ struct Inner {
     limiter: Arc<dyn Limiter>,
 }
 
-/// 토큰 거부 뒤에 새 토큰으로 다시 보낼 기회 (KIS-AUTH-51).
+/// The one chance to resend with a new token after a token rejection (KIS-AUTH-51).
 #[derive(Clone, Copy)]
 enum FreshToken {
-    /// 아직 쓰지 않았다.
+    /// Not used yet.
     Available,
-    /// 이미 한 번 다시 보냈다.
+    /// Already resent once.
     Used,
 }
 
-/// 요청과 응답을 한 번 주고받은 결과.
+/// The result of one request-response exchange.
 enum Exchange {
-    /// 성공으로 판정된 응답.
+    /// A response judged successful.
     Success {
         body: Vec<u8>,
         tr_cont: Option<String>,
     },
-    /// 증권사가 오류로 응답함. 요청은 처리되지 않았다.
+    /// The broker answered with an error. The request was not processed.
     Rejected(Error),
-    /// 연결을 맺지 못함. 요청은 나가지 않았다.
+    /// No connection was established. The request did not go out.
     NotConnected(Error),
-    /// 보내기 시작했으나 성공인지 거부인지 판정하지 못함.
+    /// Sending started, but whether it succeeded or was rejected could not be judged.
     Undetermined(Error),
 }
 
@@ -233,8 +245,8 @@ impl Transport {
             .pool_idle_timeout(config.pool_idle_timeout)
             .build()
             .map_err(client_error)?;
-        // 연결을 풀에 두지 않으면 다시 쓸 연결이 없다. HTTP 라이브러리가 끊긴 연결을
-        // 만나 요청을 다시 보내는 것은 재사용한 연결에서만 일어난다.
+        // With no connections kept in the pool there is none to reuse. The HTTP library
+        // resends a request after hitting a dropped connection only on a reused connection.
         let mutations = client_builder(config)?
             .pool_max_idle_per_host(0)
             .build()
@@ -253,7 +265,7 @@ impl Transport {
         })
     }
 
-    /// 조회 요청을 보내고 본문을 호출한 쪽의 타입으로 해석한다.
+    /// Sends a query and decodes the body into the caller's type.
     #[cfg(test)]
     pub(crate) async fn query<T: DeserializeOwned>(
         &self,
@@ -262,22 +274,23 @@ impl Transport {
         self.query_raw(request).await?.into_response()
     }
 
-    /// 조회 요청을 보낸다. 통신 실패와 호출 제한 거부에서는 정책에 따라 재시도한다
-    /// (KIS-HTTP-50 ~ 53).
+    /// Sends a query. Transport failures and rate limit rejections are retried according to
+    /// the policy (KIS-HTTP-50 to 53).
     ///
-    /// 응답 타입마다 복제되지 않도록 해석은 호출한 쪽에 맡긴다.
+    /// Decoding is left to the caller so that this function is not duplicated per response
+    /// type.
     pub(crate) async fn query_raw(&self, request: Request<Query>) -> Result<Raw> {
         let Request {
             path,
             tr_id,
             payload,
         } = request;
-        // 주소와 쿼리 문자열은 한 번만 만든다.
+        // The URL and query string are built only once.
         let url = self.inner.base_url.join(path, &payload.params);
         let next_page = payload.next_page;
         let max_attempts = self.inner.retry.max_attempts().get();
         let mut attempt = 1_u32;
-        // 토큰 거부 뒤의 재전송은 조회 한 번에 한 번뿐이다 (KIS-AUTH-51).
+        // A query is resent after a token rejection at most once (KIS-AUTH-51).
         let mut fresh_token = FreshToken::Available;
         loop {
             let span = request_span::<Query>(path, tr_id, attempt);
@@ -295,7 +308,7 @@ impl Transport {
                         attempt,
                         kind = ?error.kind(),
                         delay_ms = duration_millis(delay),
-                        "조회 요청이 실패해 다시 시도합니다"
+                        "query failed; retrying"
                     );
                     tokio::time::sleep(delay).await;
                     attempt = attempt.saturating_add(1);
@@ -307,7 +320,7 @@ impl Transport {
                             tr_id,
                             attempts = attempt,
                             kind = ?error.kind(),
-                            "조회 요청이 재시도 뒤에도 실패했습니다"
+                            "query still failed after retries"
                         );
                     }
                     return Err(error);
@@ -324,10 +337,11 @@ impl Transport {
         }
     }
 
-    /// 변경 요청을 한 번만 보낸다 (KIS-HTTP-43).
+    /// Sends a mutation exactly once (KIS-HTTP-43).
     ///
-    /// 이 future를 보내기 전에 버리면 요청은 나가지 않는다. 보내기 시작한 뒤에 버리면
-    /// 요청과 응답의 교환은 별도 작업에서 끝까지 진행된다 (KIS-HTTP-48, 49).
+    /// If this future is dropped before sending, the request does not go out. If it is dropped
+    /// after sending has started, the exchange runs to completion in a separate task
+    /// (KIS-HTTP-48, 49).
     pub(crate) async fn mutate<T: DeserializeOwned>(
         &self,
         request: Request<Mutation>,
@@ -336,10 +350,10 @@ impl Transport {
             .mutate_raw(request)
             .await
             .map_err(MutationFailure::into_error)?;
-        // 접수는 됐지만 응답을 읽지 못했다 (KIS-HTTP-47).
+        // The order was accepted, but the response could not be read (KIS-HTTP-47).
         let sent_at = raw.sent_at;
         raw.into_response().map_err(|error| {
-            let error = outcome_unknown("응답을 해석하지 못했습니다", error);
+            let error = outcome_unknown("the response could not be decoded", error);
             match sent_at {
                 Some(at) => error.with_order_sent_at(at),
                 None => error,
@@ -355,7 +369,7 @@ impl Transport {
         let tr_id = request.tr_id;
         let span = request_span::<Mutation>(path, tr_id, 1);
 
-        // 여기까지는 버려져도 아무것도 나가지 않는다.
+        // Up to here nothing goes out if the future is dropped.
         let (prepared, authorization) = async {
             let authorization = self.inner.tokens.authorization().await?;
             let http_request = self.inner.build_mutation(request, authorization.clone());
@@ -369,28 +383,29 @@ impl Transport {
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
             MutationFailure::NotPlaced(Error::new(
                 ErrorKind::Configuration,
-                "tokio 런타임 안에서 호출해야 합니다",
+                "must be called from within a tokio runtime",
             ))
         })?;
 
-        // 제한기의 차례를 받은 뒤로는 기다리는 지점 없이 작업을 띄운다 (KIS-HTTP-54).
-        // 이 future가 버려져도 작업은 응답을 받을 때까지 남는다.
+        // After the rate limiter grants a turn, the task is spawned with no await point in
+        // between (KIS-HTTP-54). The task lives until the response arrives even if this future
+        // is dropped.
         let sent_at = Timestamp::now();
         let (sender, receiver) = oneshot::channel();
         let inner = Arc::clone(&self.inner);
         runtime.spawn(
             async move {
                 let exchange = inner.exchange(&inner.mutations, prepared).await;
-                // 변경 요청은 다시 보내지 않는다. 다음 요청이 새 토큰으로 나가게만 한다
-                // (KIS-AUTH-52). 기다리는 쪽이 없어도 한다.
+                // A mutation is never resent. This only makes the next request go out with a
+                // new token (KIS-AUTH-52), and it happens even when nobody is waiting.
                 if let Exchange::Rejected(error) = &exchange
                     && is_token_rejected(error)
                 {
                     inner.token_rejected(&authorization, error).await;
                 }
                 if let Err(exchange) = sender.send(exchange) {
-                    // 접수됐다면 주문번호를 남긴다. 받을 쪽이 없으니 여기가 아니면 사라진다
-                    // (KIS-ORDER-19).
+                    // If the order was accepted, log its order number. Nobody is receiving,
+                    // so it would be lost anywhere but here (KIS-ORDER-19).
                     let order_number = match &exchange {
                         Exchange::Success { body, .. } => accepted_order_number(body),
                         Exchange::Rejected(_)
@@ -402,7 +417,7 @@ impl Transport {
                         tr_id,
                         outcome = Outcome::of(&exchange).as_str(),
                         order_number = order_number.as_deref(),
-                        "기다리는 쪽이 없는 변경 요청이 끝났습니다. 주문 내역에서 결과를 확인해야 합니다"
+                        "a mutation nobody was waiting for has finished; check the order history for its outcome"
                     );
                 }
             }
@@ -413,7 +428,7 @@ impl Transport {
             MutationFailure::OutcomeUnknown(
                 Error::new(
                     ErrorKind::OrderOutcomeUnknown,
-                    "변경 요청을 보내던 작업이 중단되어 결과를 알 수 없습니다",
+                    "the task sending the mutation was aborted, so the outcome is unknown",
                 )
                 .with_order_sent_at(sent_at),
             )
@@ -428,15 +443,16 @@ impl Transport {
             Exchange::Rejected(error) => Err(MutationFailure::NotPlaced(order_rejected(error))),
             Exchange::NotConnected(error) => Err(MutationFailure::NotPlaced(error)),
             Exchange::Undetermined(error) => Err(MutationFailure::OutcomeUnknown(
-                outcome_unknown("확정 응답을 받지 못했습니다", error).with_order_sent_at(sent_at),
+                outcome_unknown("no definitive response was received", error)
+                    .with_order_sent_at(sent_at),
             )),
         }
     }
 }
 
 impl Inner {
-    /// 조회를 한 번 시도한다. 증권사가 토큰을 거부하면 새 토큰으로 한 번 더 보낸다
-    /// (KIS-AUTH-51).
+    /// Makes one attempt at a query. If the broker rejects the token, it is sent once more with
+    /// a new token (KIS-AUTH-51).
     async fn query_once(
         &self,
         url: &Url,
@@ -447,7 +463,7 @@ impl Inner {
         loop {
             let authorization = self.tokens.authorization().await?;
             let request = self.build_query(url, tr_id, next_page, authorization.clone());
-            // 재시도와 재전송도 매번 제한기를 다시 거친다 (KIS-HTTP-41).
+            // Retries and resends go through the rate limiter again every time (KIS-HTTP-41).
             self.limiter.acquire(RequestClass::Query).await?;
             match self.exchange(&self.queries, request).await {
                 Exchange::Success { body, tr_cont } => return Ok((body, tr_cont)),
@@ -465,16 +481,16 @@ impl Inner {
         }
     }
 
-    /// 증권사가 거부한 토큰을 버리게 한다 (KIS-AUTH-50).
+    /// Has the token the broker rejected discarded (KIS-AUTH-50).
     async fn token_rejected(&self, authorization: &HeaderValue, error: &Error) {
         tracing::warn!(
             msg_cd = error.broker().map(hoga_core::BrokerError::code),
-            "증권사가 토큰을 거부했습니다. 그 토큰을 버립니다"
+            "the broker rejected the token; discarding it"
         );
         self.tokens.rejected(authorization).await;
     }
 
-    /// 보낼 조회 요청을 만든다. 네트워크를 쓰지 않으며 실패하지 않는다.
+    /// Builds the query to send. It does not use the network and cannot fail.
     fn build_query(
         &self,
         url: &Url,
@@ -495,7 +511,7 @@ impl Inner {
         request
     }
 
-    /// 보낼 변경 요청을 만든다. 본문은 복제하지 않고 옮긴다.
+    /// Builds the mutation to send. The body is moved, not cloned.
     fn build_mutation(
         &self,
         request: Request<Mutation>,
@@ -504,7 +520,7 @@ impl Inner {
         let mut http_request =
             reqwest::Request::new(Method::POST, self.base_url.join(request.path, &[]));
         let mut headers = self.headers(request.tr_id, authorization);
-        // 변경 요청의 연결은 응답을 받은 뒤 닫는다 (KIS-HTTP-11).
+        // A mutation's connection is closed once the response has arrived (KIS-HTTP-11).
         headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
         *http_request.headers_mut() = headers;
         *http_request.body_mut() = Some(request.payload.into());
@@ -512,7 +528,8 @@ impl Inner {
         http_request
     }
 
-    /// 모든 요청에 붙는 헤더. 비밀값은 미리 만들어 둔 가려진 헤더 값을 쓴다.
+    /// The headers attached to every request. Secrets use redacted header values built in
+    /// advance.
     fn headers(&self, tr_id: &'static str, authorization: HeaderValue) -> HeaderMap {
         let mut headers = HeaderMap::with_capacity(8);
         headers.insert(header::AUTHORIZATION, authorization);
@@ -536,7 +553,7 @@ impl Inner {
         headers
     }
 
-    /// 요청을 보내고 응답을 판정한다. 결과를 현재 span에 기록한다.
+    /// Sends the request and judges the response. The result is recorded on the current span.
     async fn exchange(&self, client: &reqwest::Client, request: reqwest::Request) -> Exchange {
         let started = Instant::now();
         let exchange = self.exchange_inner(client, request).await;
@@ -559,11 +576,11 @@ impl Inner {
         let mut response = match client.execute(request).await {
             Ok(response) => response,
             Err(error) if error.is_connect() => {
-                return Exchange::NotConnected(transport_error("연결하지 못했습니다", error));
+                return Exchange::NotConnected(transport_error("could not connect", error));
             }
             Err(error) => {
                 return Exchange::Undetermined(transport_error(
-                    "요청을 보내거나 응답을 받는 중에 실패했습니다",
+                    "failed while sending the request or receiving the response",
                     error,
                 ));
             }
@@ -593,15 +610,15 @@ impl Inner {
     }
 }
 
-/// 응답 본문을 `limit` 바이트까지 읽는다 (KIS-HTTP-23).
+/// Reads up to `limit` bytes of the response body (KIS-HTTP-23).
 ///
-/// 조회, 변경, 토큰 발급이 함께 쓴다. 오류에는 본문을 담지 않는다.
+/// Queries, mutations and token issuance share it. Errors never carry the body.
 pub(crate) async fn read_body(response: &mut reqwest::Response, limit: usize) -> Result<Vec<u8>> {
     let status = response.status().as_u16();
     let too_large = || {
         Error::new(
             ErrorKind::Decode,
-            format!("응답 본문이 너무 큽니다 (HTTP {status})"),
+            format!("response body is too large (HTTP {status})"),
         )
         .with_http_status(status)
     };
@@ -620,14 +637,16 @@ pub(crate) async fn read_body(response: &mut reqwest::Response, limit: usize) ->
             }
             Ok(None) => return Ok(body),
             Err(error) => {
-                return Err(transport_error("응답 본문을 받는 중에 실패했습니다", error)
-                    .with_http_status(status));
+                return Err(
+                    transport_error("failed while receiving the response body", error)
+                        .with_http_status(status),
+                );
             }
         }
     }
 }
 
-/// 기록에 남기는 결과의 이름.
+/// The name of an outcome as it is logged.
 #[derive(Clone, Copy)]
 enum Outcome {
     Success,
@@ -656,7 +675,7 @@ impl Outcome {
     }
 }
 
-/// 두 클라이언트에 공통인 설정 (KIS-HTTP-4, 6, 7, 8).
+/// The settings common to both clients (KIS-HTTP-4, 6, 7, 8).
 pub(crate) fn client_builder(config: &HttpConfig) -> Result<reqwest::ClientBuilder> {
     Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(tls_config()?)
@@ -669,20 +688,25 @@ pub(crate) fn client_builder(config: &HttpConfig) -> Result<reqwest::ClientBuild
         .user_agent(USER_AGENT))
 }
 
-/// rustls 설정. 암호 구현은 `ring`, 신뢰할 인증서는 내장한 목록이다 (ADR-0012).
+/// The rustls configuration. The crypto provider is `ring` and the trusted certificates are
+/// the bundled list (ADR-0012).
 fn tls_config() -> Result<rustls::ClientConfig> {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
     #[expect(
         deprecated,
-        reason = "rustls가 ring 구현을 양자 내성 알고리즘이 없다는 이유로 폐기 예정으로 표시했다. ADR-0012가 ring을 정했으므로 그 결정을 다시 검토할 때까지 쓴다"
+        reason = "rustls deprecated the ring provider because it has no post-quantum algorithms. ADR-0012 chose ring, so it stays until that decision is revisited"
     )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|error| {
-            Error::new(ErrorKind::Configuration, "TLS 설정을 만들 수 없습니다").with_source(error)
+            Error::new(
+                ErrorKind::Configuration,
+                "cannot build the TLS configuration",
+            )
+            .with_source(error)
         })?
         .with_root_certificates(roots)
         .with_no_client_auth();
@@ -690,19 +714,16 @@ fn tls_config() -> Result<rustls::ClientConfig> {
 }
 
 pub(crate) fn client_error(error: reqwest::Error) -> Error {
-    Error::new(
-        ErrorKind::Configuration,
-        "HTTP 클라이언트를 만들 수 없습니다",
-    )
-    .with_source(error.without_url())
+    Error::new(ErrorKind::Configuration, "cannot build the HTTP client")
+        .with_source(error.without_url())
 }
 
-/// HTTP 라이브러리의 오류를 붙일 때는 주소를 떼어 낸다 (KIS-HTTP-62).
+/// The URL is stripped from an HTTP library error before it is attached (KIS-HTTP-62).
 pub(crate) fn transport_error(what: &str, error: reqwest::Error) -> Error {
     let timeout = error.is_timeout();
     let connect = error.is_connect();
     let message = if timeout {
-        format!("{what}: 시간 제한을 넘었습니다")
+        format!("{what}: timed out")
     } else {
         what.to_owned()
     };
@@ -715,21 +736,23 @@ pub(crate) fn transport_error(what: &str, error: reqwest::Error) -> Error {
     converted.with_source(error.without_url())
 }
 
-/// 증권사가 거부한 변경 요청의 오류를 분류한다 (KIS-ORDER-16).
+/// Classifies the error of a mutation the broker rejected (KIS-ORDER-16).
 ///
-/// 공통 분류에 없는 코드로 거부된 변경 요청은 주문의 거부다. 증권사의 코드와 메시지는
-/// 그대로 옮긴다. 공통 분류에 있는 코드(호출 제한, 인증 등)는 그 분류로 둔다.
+/// A mutation rejected with a code outside the common classification is a rejected order. The
+/// broker's code and message are carried over unchanged. A code in the common classification
+/// (rate limit, authentication and so on) keeps that classification.
 fn order_rejected(error: Error) -> Error {
     match (error.kind(), error.broker()) {
         (ErrorKind::Other, Some(broker)) => {
-            Error::new(ErrorKind::OrderRejected, "증권사가 주문을 거부했습니다")
+            Error::new(ErrorKind::OrderRejected, "the broker rejected the order")
                 .with_broker(broker.clone())
         }
         _ => error,
     }
 }
 
-/// 접수 응답에서 주문번호를 꺼낸다. 숫자가 아니면 기록에 남기지 않도록 버린다.
+/// Extracts the order number from an acceptance response. Anything but digits is discarded so
+/// that it is not logged.
 fn accepted_order_number(body: &[u8]) -> Option<String> {
     let body: serde_json::Value = serde_json::from_slice(body).ok()?;
     let number = body.get("output")?.get("ODNO")?.as_str()?;
@@ -739,33 +762,38 @@ fn accepted_order_number(body: &[u8]) -> Option<String> {
 }
 
 fn outcome_unknown(what: &str, cause: Error) -> Error {
-    // 결과를 모르는 오류는 접수되지 않았다는 표시를 받지 않는다 (ADR-0007).
+    // An error with an unknown outcome is never marked as not placed (ADR-0007).
     Error::new(
         ErrorKind::OrderOutcomeUnknown,
-        format!("변경 요청을 보냈으나 {what} 접수됐을 수 있으니 주문 내역으로 확인하세요"),
+        format!(
+            "the mutation was sent but {what}; it may have been accepted, so check the order history"
+        ),
     )
     .with_source(cause)
 }
 
-/// 접근 토큰으로 `Authorization` 헤더 값을 만든다. 디버그 출력에서 가려진다.
+/// Builds the `Authorization` header value from an access token. It is redacted in debug
+/// output.
 pub(crate) fn bearer(token: &str) -> Result<HeaderValue> {
     let mut value = HeaderValue::try_from(format!("Bearer {token}")).map_err(|_| {
         Error::new(
             ErrorKind::Decode,
-            "접근 토큰에 HTTP 헤더에 쓸 수 없는 문자가 있습니다",
+            "the access token has a character that is not allowed in an HTTP header",
         )
     })?;
     value.set_sensitive(true);
     Ok(value)
 }
 
-/// 짧은 ASCII 헤더 값만 읽는다. 서버가 보낸 값을 그대로 믿고 기록하지 않기 위해서다.
+/// Reads only short ASCII header values, so that a value sent by the server is not trusted
+/// and logged as is.
 fn short_header<'a>(headers: &'a HeaderMap, name: &'static str) -> Option<&'a str> {
     let value = headers.get(name)?.to_str().ok()?;
     (value.len() <= 64).then_some(value)
 }
 
-/// 요청 하나의 span (KIS-HTTP-60). 헤더, 본문, 쿼리 문자열은 담지 않는다 (KIS-HTTP-61).
+/// The span of one request (KIS-HTTP-60). It carries no headers, body or query string
+/// (KIS-HTTP-61).
 fn request_span<K: Kind>(path: &'static str, tr_id: &'static str, attempt: u32) -> Span {
     tracing::debug_span!(
         "kis_http",

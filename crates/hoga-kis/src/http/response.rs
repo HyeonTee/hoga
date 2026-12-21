@@ -1,6 +1,6 @@
-//! 응답의 판정과 오류의 분류 (KIS-HTTP-30 ~ KIS-HTTP-34).
+//! Judges responses and classifies errors (KIS-HTTP-30 to KIS-HTTP-34).
 //!
-//! 이 모듈은 받은 상태 코드와 본문을 해석하기만 한다.
+//! This module only interprets the status code and body it is given.
 
 use hoga_core::broker::ErrorExt;
 use hoga_core::{BrokerError, Error, ErrorKind};
@@ -8,19 +8,19 @@ use serde::Deserialize;
 
 use crate::wire::Text;
 
-/// 응답 하나를 판정한 결과.
+/// The result of judging one response.
 #[derive(Debug)]
 pub(crate) enum Judgement {
-    /// 성공 (KIS-HTTP-30).
+    /// Success (KIS-HTTP-30).
     Success,
-    /// 증권사가 오류로 응답함 (KIS-HTTP-31, 32). 요청은 처리되지 않았다.
+    /// The broker answered with an error (KIS-HTTP-31, 32). The request was not processed.
     Rejected(Error),
-    /// 성공인지 오류인지 판정할 수 없음 (KIS-HTTP-34).
+    /// Whether it is a success or an error cannot be judged (KIS-HTTP-34).
     Unjudged(Error),
 }
 
-/// 판정에 쓰는 항목. 타입이 예상과 달라도 해석이 실패하지 않는다. 문자열은 본문에서
-/// 빌려 온다.
+/// The fields used for judging. Parsing does not fail when a type is not the expected one.
+/// Strings are borrowed from the body.
 #[derive(Deserialize)]
 struct Envelope<'a> {
     #[serde(borrow)]
@@ -35,7 +35,7 @@ struct Envelope<'a> {
     error_description: Option<Text<'a>>,
 }
 
-/// 응답 하나를 판정한다. 조회, 변경, 토큰 발급이 모두 이 표를 쓴다.
+/// Judges one response. Queries, mutations and token issuance all use this table.
 pub(crate) fn judge(http_status: u16, body: &[u8]) -> Judgement {
     let Some(envelope) = parse_object(body) else {
         return unjudged(http_status);
@@ -43,7 +43,7 @@ pub(crate) fn judge(http_status: u16, body: &[u8]) -> Judgement {
 
     match (as_str(&envelope.rt_cd), as_str(&envelope.error_code)) {
         (Some("0"), _) => {
-            // 본문이 성공 모양이어도 HTTP 상태가 200이 아니면 성공이 아니다.
+            // A success-shaped body is still not a success unless the HTTP status is 200.
             if http_status == 200 {
                 Judgement::Success
             } else {
@@ -64,9 +64,10 @@ fn as_str<'b>(value: &'b Option<Text<'_>>) -> Option<&'b str> {
     value.as_ref().and_then(Text::as_str)
 }
 
-/// 본문이 JSON 객체일 때만 판정 항목을 돌려준다.
+/// Returns the fields used for judging only when the body is a JSON object.
 fn parse_object(body: &[u8]) -> Option<Envelope<'_>> {
-    // 배열도 구조체로 해석될 수 있으므로 객체로 시작하는지 먼저 본다.
+    // An array can also deserialize into a struct, so first check that the body starts as an
+    // object.
     let first = body.iter().find(|byte| !byte.is_ascii_whitespace())?;
     if *first != b'{' {
         return None;
@@ -78,7 +79,7 @@ fn rejected(http_status: u16, code: &Option<Text<'_>>, message: &Option<Text<'_>
     let code = as_str(code).unwrap_or_default();
     let kind = classify(code);
     Judgement::Rejected(
-        Error::new(kind, "증권사가 요청을 거부했습니다").with_broker(BrokerError::new(
+        Error::new(kind, "the broker rejected the request").with_broker(BrokerError::new(
             "kis",
             code,
             as_str(message).unwrap_or_default(),
@@ -98,22 +99,23 @@ fn unjudged(http_status: u16) -> Judgement {
     Judgement::Unjudged(
         Error::new(
             kind,
-            format!("증권사 응답을 판정할 수 없습니다 (HTTP {http_status})"),
+            format!("cannot judge the broker response (HTTP {http_status})"),
         )
         .with_http_status(http_status),
     )
 }
 
-/// 증권사가 요청에 붙인 토큰을 거부했는지 (KIS-AUTH-50).
+/// Whether the broker rejected the token sent with the request (KIS-AUTH-50).
 ///
-/// `EGW00121`은 유효하지 않은 토큰, `EGW00123`은 만료된 토큰이다.
+/// `EGW00121` is an invalid token and `EGW00123` is an expired token.
 pub(crate) fn is_token_rejected(error: &Error) -> bool {
     error
         .broker()
         .is_some_and(|broker| matches!(broker.code(), "EGW00121" | "EGW00123"))
 }
 
-/// 모든 요청에 공통인 증권사 오류 코드의 분류 (KIS-HTTP-33). 표에 없으면 `Other`다.
+/// Classifies the broker error codes common to all requests (KIS-HTTP-33). A code not in the
+/// table is `Other`.
 fn classify(code: &str) -> ErrorKind {
     match code {
         "EGW00201" | "EGW00133" => ErrorKind::RateLimited,
@@ -132,14 +134,14 @@ mod tests {
     fn rejected_error(http_status: u16, body: &str) -> Error {
         match judge(http_status, body.as_bytes()) {
             Judgement::Rejected(error) => error,
-            other => panic!("거부로 판정되어야 한다: {other:?}"),
+            other => panic!("expected a rejection: {other:?}"),
         }
     }
 
     fn unjudged_error(http_status: u16, body: &str) -> Error {
         match judge(http_status, body.as_bytes()) {
             Judgement::Unjudged(error) => error,
-            other => panic!("판정 불가여야 한다: {other:?}"),
+            other => panic!("expected an unjudged response: {other:?}"),
         }
     }
 
@@ -284,7 +286,7 @@ mod tests {
             r#"{"rt_cd":["0"]}"#,
             r#"{"rt_cd":"0""#,
             r#"{"error_code":7}"#,
-            r#"{"msg_cd":"EGW00201","msg1":"rt_cd가 없다"}"#,
+            r#"{"msg_cd":"EGW00201","msg1":"no rt_cd"}"#,
         ] {
             assert_eq!(
                 unjudged_error(200, body).kind(),

@@ -1,111 +1,111 @@
 # hoga
 
-한국 증권사 Open API를 하나의 인터페이스로 다루는 비동기 Rust SDK.
+An async Rust SDK that puts the Open APIs of Korean brokers behind one interface.
 
-> **상태: 설계 단계.** 이 문서는 프로젝트가 도달하려는 최종 모습을 적은 것이며, 아래 기능은 아직 구현되지 않았습니다. 코드 예시는 목표 API의 스케치이고 바뀔 수 있습니다.
+> **Status: early development.** Implemented so far, for Korea Investment & Securities and checked against its paper server: authentication, quotes, order books, candles, balance and positions, and orders (place, amend, cancel, today's orders). Realtime data, other brokers and the common interface are not implemented yet, and nothing is published on crates.io. The rest of this document describes where the project intends to end up; the code samples are sketches of the target API and may change.
 
-> **비공식 프로젝트입니다.** hoga는 어떤 증권사와도 제휴하거나 보증받지 않았습니다.
+> **This is an unofficial project.** hoga is not affiliated with or endorsed by any broker.
 
 ---
 
-## 왜 만드는가
+## Why
 
-한국 증권사들은 각자 Open API를 제공하지만 인증 방식, 요청 파라미터, 응답 구조, 실시간 프로토콜, 호출 제한이 모두 다릅니다. 그래서 자동매매 프로그램은 대개 특정 증권사 하나에 묶이고, 증권사를 바꾸거나 여러 곳을 함께 쓰려면 연동 코드를 처음부터 다시 써야 합니다.
+Every Korean broker offers an Open API, and every one differs in authentication, request parameters, response shapes, realtime protocol and rate limits. As a result an automated trading program is usually tied to one broker. Switching brokers, or using several together, means rewriting the integration from scratch.
 
-Rust에서는 선택지가 더 적습니다. 특정 증권사 하나만 다루는 크레이트는 있지만, 여러 증권사를 같은 타입과 같은 스트림으로 다루는 라이브러리는 없습니다. 실시간 시세까지 통합한 것은 다른 언어에서도 드뭅니다.
+Rust has even fewer options. There are crates that cover a single broker, but no library that handles several brokers with the same types and the same streams. A library that also unifies realtime data is rare in any language.
 
-hoga는 그 라이브러리가 되려 합니다. 전략 코드는 hoga의 공통 타입만 알면 되고, 증권사별 차이는 hoga가 흡수합니다.
+hoga aims to be that library. Strategy code only needs to know hoga's common types, and hoga absorbs the differences between brokers.
 
-## 최종 목표
+## Goals
 
-hoga 1.0이 되었을 때 참이어야 하는 것들입니다.
+These are the things that must be true when hoga reaches 1.0.
 
-### 1. 증권사를 바꿔도 전략 코드는 그대로
+### 1. Change brokers without changing strategy code
 
-- 공통 인터페이스를 기능별 trait으로 나누어 제공합니다.
-  - `MarketData`: 시세 조회, 봉 데이터, 종목 정보
-  - `Account`: 잔고와 보유 종목
-  - `Trading`: 주문·정정·취소, 주문 상태와 체결 조회
-  - `Realtime`: 실시간 체결, 호가, 체결 통보
-- 각 증권사 클라이언트는 자신이 지원하는 trait만 구현합니다. 전략 코드는 필요한 trait만 요구하면 됩니다.
-- 종목, 거래소, 가격, 수량, 주문 유형, 주문 상태를 증권사와 무관한 공통 타입으로 표현합니다.
-- 종목과 거래소를 분리합니다. `Symbol`은 종목만 가리키고, 어느 거래소(KRX, 넥스트레이드, 증권사 자동 라우팅)로 보낼지는 주문에서 따로 지정합니다. 시세와 체결 이벤트에는 발생한 거래소가 함께 담깁니다.
-- 계좌는 `AccountId` 타입으로 표현합니다. 한 클라이언트로 같은 키에 묶인 여러 계좌를 다룰 수 있고, 계좌 상품 구분도 이 타입에 포함됩니다.
-- 증권사를 바꾸는 일은 클라이언트를 만드는 코드 몇 줄을 바꾸는 것으로 끝납니다.
+- The common interface is split into traits by capability.
+  - `MarketData`: quotes, candles, symbol information
+  - `Account`: balance and positions
+  - `Trading`: place, amend and cancel orders; query order status and fills
+  - `Realtime`: realtime trades, order book, order updates
+- Each broker client implements only the traits it supports. Strategy code asks only for the traits it needs.
+- Symbols, venues, prices, quantities, order types and order statuses are common types that do not depend on the broker.
+- Symbol and venue are separate. A `Symbol` identifies the symbol only. The venue an order goes to (KRX, NXT (Nextrade), or the broker's smart order routing) is given separately on the order. Quote and trade events carry the venue they came from.
+- An account is an `AccountId`. One client can work with several accounts tied to the same key, and the account's product code is part of this type.
+- Changing brokers comes down to changing the few lines that build the client.
 
-### 2. 실시간이 일급 기능
+### 2. Realtime is a first-class feature
 
-- 체결, 호가, 내 주문의 체결 통보를 증권사와 무관한 `Stream<Item = Result<MarketEvent>>`으로 제공합니다.
-- 연결이 끊기면 자동으로 재연결하고, 구독하던 종목을 다시 구독합니다.
-- 재연결 사이에 데이터가 빠졌을 수 있다는 사실을 이벤트로 알려, 전략이 상태를 다시 맞출 수 있게 합니다.
-- 소비자가 느릴 때의 동작(버퍼 크기, 버릴지 기다릴지)을 사용자가 정할 수 있습니다.
-- 증권사별 세션당 구독 한도를 넘지 않도록 연결을 관리합니다.
+- Trades, order book updates and updates on your own orders arrive as a broker-independent `Stream<Item = Result<MarketEvent>>`.
+- When the connection drops, hoga reconnects and resubscribes to the symbols that were subscribed.
+- An event reports that data may have been missed across a reconnect, so a strategy can bring its state back in line.
+- The user decides what happens when the consumer is slow: the buffer size, and whether to drop or wait.
+- Connections are managed so that each broker's per-session subscription limit is not exceeded.
 
-### 3. 타입으로 실수를 막는다
+### 3. Types prevent mistakes
 
-- 가격과 금액은 부동소수점이 아닌 십진 타입으로 다룹니다.
-- 매수·매도, 주문 유형, 시장 구분은 문자열 코드가 아닌 enum입니다.
-- 증권사별 오류 코드를 공통 오류 타입으로 분류합니다(인증 실패, 호출 제한, 주문 거부, 장 운영 시간 외 등). 원본 코드와 메시지도 함께 보존합니다.
-- 증권사가 지원하지 않는 기능은 컴파일 시점에 드러납니다. 실시간을 제공하지 않는 증권사의 클라이언트는 `Realtime`을 구현하지 않으므로, 구독 코드는 컴파일되지 않습니다.
-- trait 안에서 일부만 빠지는 경우(특정 주문 유형, 특정 거래소 등)는 요청을 보내기 전에 `Unsupported` 오류로 거부합니다.
+- Prices and amounts are decimal types, not floating point.
+- Side, order type and market are enums, not string codes.
+- Each broker's error codes are classified into a common error type (authentication failure, rate limit, order rejected, outside market hours and so on). The original code and message are kept alongside.
+- A feature the broker does not support shows up at compile time. The client of a broker with no realtime data does not implement `Realtime`, so subscription code does not compile.
+- When only part of a trait is missing (a particular order type, a particular venue and so on), the request is refused with an `Unsupported` error before it is sent.
 
-### 4. 실제 돈이 걸린 코드에 걸맞은 안전장치
+### 4. Safeguards that fit code handling real money
 
-- **기본값은 모의투자**입니다. 실전 주문 권한은 타입으로 표현하며, 권한을 켜지 않은 클라이언트로 주문하는 코드는 컴파일되지 않습니다.
-- 증권사별 호출 제한에 맞춘 rate limiter를 내장합니다. 한 프로세스 안에서 같은 키를 쓰는 요청은 한 limiter를 공유합니다. 여러 프로세스가 같은 키를 나눠 쓰는 경우는 조율하지 않으며, 그때는 프로세스별 한도를 사용자가 낮춰 설정해야 합니다.
-- 접근 토큰을 자동으로 갱신하고 캐시합니다. 토큰을 메모리에만 둘지 파일에 저장할지는 사용자가 반드시 고르며, 고르지 않으면 컴파일되지 않습니다. 메모리에만 두면 프로세스를 다시 띄울 때마다 토큰을 새로 받아 발급 제한에 걸릴 수 있고, 파일에 저장하면 비밀값이 디스크에 남기 때문에 어느 쪽도 기본값으로 두지 않습니다. 토큰 파일은 소유자만 읽을 수 있는 권한으로 만들며, 앱 키와 시크릿은 저장하지 않습니다.
-- **주문 요청은 자동으로 재시도하지 않습니다.** 응답을 받지 못한 주문이 중복으로 나가는 일을 막기 위해서입니다. 조회 요청만 설정에 따라 재시도합니다. 주문이 실패하면 오류가 "확실히 접수되지 않았는지"를 알려 주므로, 다시 주문할지는 사용자가 판단합니다.
-- **결과를 알 수 없는 주문을 거부된 주문과 구분합니다.** 타임아웃이나 연결 끊김으로 응답을 받지 못한 주문은 `OrderOutcomeUnknown` 오류로 돌려주며, 이는 "주문이 나갔을 수도 있다"는 뜻입니다. 이 주문이 실제로 접수되었는지 주문 조회로 확인하는 방법을 함께 제공합니다.
-- 앱 키, 시크릿, 토큰, 계좌번호는 로그와 `Debug` 출력에 남지 않습니다.
+- **Paper trading is the default.** Live order permission is expressed in the type, and code that places an order through a client without that permission does not compile.
+- A rate limiter tuned to each broker's rate limits is built in. Within one process, requests that use the same key share one limiter. hoga does not coordinate several processes that share a key; in that case the user must lower the limit configured for each process.
+- Access tokens are refreshed and cached automatically. The user must choose whether the token stays in memory only or is stored in a file, and the code does not compile without that choice. Kept in memory only, the token is issued again every time the process restarts and may hit the issuance limit. Stored in a file, a secret is left on disk. So neither is the default. The token file is created with permissions that let only its owner read it, and the app key and app secret are never stored.
+- **Order requests are never retried automatically.** This prevents an order whose response was lost from going out twice. Only queries are retried, according to configuration. When an order fails, the error says whether the order was definitely not accepted, and the user decides whether to place it again.
+- **An order with an unknown outcome is distinguished from a rejected order.** An order whose response never arrived because of a timeout or a dropped connection is returned as an `OrderOutcomeUnknown` error, which means "the order may have gone out". hoga also provides a way to check through an order query whether that order was actually accepted.
+- App keys, app secrets, tokens and account numbers do not appear in logs or `Debug` output.
 
-### 5. 추상화가 막지 않는다
+### 5. The abstraction does not get in the way
 
-- 공통 인터페이스에 없는 증권사 고유 기능은 증권사별 모듈에서 직접 호출할 수 있습니다.
-- 이때도 인증, rate limiter, 오류 분류는 hoga가 그대로 처리합니다.
+- Broker-specific features that are not in the common interface can be called directly through the per-broker module.
+- hoga still handles authentication, rate limiting and error classification for those calls.
 
-### 6. 계좌 없이 테스트할 수 있다
+### 6. Testable without an account
 
-- hoga 자체의 테스트는 녹화한 응답과 mock 서버로 돌아가며, CI에 증권사 계정이 필요하지 않습니다.
-- 사용자의 전략 코드를 테스트할 수 있도록, 공통 trait을 모두 구현하고 메모리 안에서 동작하는 가짜 증권사를 제공합니다.
+- hoga's own tests run against recorded responses and a mock server. CI needs no broker account.
+- To let users test their strategy code, hoga provides a fake broker that implements every common trait and runs in memory.
 
-### 7. 운영하면서 들여다볼 수 있다
+### 7. Observable in operation
 
-- `tracing`으로 요청, 재연결, 제한 대기를 추적할 수 있습니다.
-- 호출 수, 지연 시간, 재연결 횟수 같은 지표를 꺼낼 수 있습니다.
+- Requests, reconnects and rate limit waits can be traced with `tracing`.
+- Metrics such as call counts, latency and reconnect counts can be read out.
 
-### 8. 문서가 제품의 일부다
+### 8. Documentation is part of the product
 
-- 모든 공개 API에 설명과 예제가 있습니다.
-- 증권사별 계정 준비부터 첫 호출까지의 안내서를 제공합니다.
-- 한국어를 기본으로 하고 영어 문서를 함께 제공합니다.
+- Every public API has a description and an example.
+- There is a guide for each broker, from preparing an account to the first call.
+- Documentation, comments and messages are in English. The glossary maps the Korean terms that brokers use to hoga's names.
 
-## 하지 않는 것
+## Non-goals
 
-- **전략, 백테스트, 투자 조언을 제공하지 않습니다.** hoga는 증권사와 통신하는 계층입니다.
-- **비공식 경로를 쓰지 않습니다.** 증권사가 공식으로 공개한 Open API만 사용하며, 앱이나 웹의 비공개 API를 분석해 쓰거나 화면을 긁어오지 않습니다.
-- **초저지연을 보장하지 않습니다.** 개인용 Open API 위에서 동작하므로 지연은 증권사 API의 한계를 따릅니다.
-- **게이트웨이 서버나 GUI가 아닙니다.** Rust 프로그램에 넣어 쓰는 라이브러리입니다.
+- **No strategies, backtesting or investment advice.** hoga is the layer that talks to brokers.
+- **No unofficial channels.** hoga uses only the Open APIs that brokers publish officially. It does not reverse-engineer the private APIs of apps or websites, and it does not scrape screens.
+- **No ultra-low-latency guarantee.** hoga runs on top of retail Open APIs, so latency is bounded by the broker's API.
+- **Not a gateway server or a GUI.** hoga is a library to embed in a Rust program.
 
-## 지원 계획
+## Planned support
 
-| 증권사 | 목표 범위 | 목표 버전 |
+| Broker | Target scope | Target version |
 |---|---|---|
-| 한국투자증권 | REST, 실시간, 모의투자 | v0.1 |
-| 키움증권 | REST, 실시간, 모의투자 | v0.2 |
-| 토스증권 | REST (실시간은 공식 제공 범위 확인 후 결정) | v0.3 |
-| LS증권 | REST, 실시간 | v0.4 |
+| Korea Investment & Securities (KIS) | REST, realtime, paper trading | v0.1 |
+| Kiwoom Securities | REST, realtime, paper trading | v0.2 |
+| Toss Securities | REST (realtime to be decided once the officially offered scope is confirmed) | v0.3 |
+| LS Securities | REST, realtime | v0.4 |
 
-처음에는 국내 주식에 집중합니다. 해외 주식과 파생상품은 국내 주식 지원이 안정된 뒤에 다룹니다.
+hoga focuses on Korean stocks first. Overseas stocks and derivatives come after Korean stock support is stable.
 
-## 기술 전제
+## Technical requirements
 
-- 비동기 런타임은 tokio만 지원합니다.
-- TLS는 rustls를 기본으로 씁니다.
-- 지원하는 최소 Rust 버전(MSRV)은 첫 배포 때 정해 명시하고, 올릴 때는 마이너 버전을 올립니다.
+- tokio is the only supported async runtime.
+- TLS uses rustls by default.
+- The minimum supported Rust version (MSRV) will be set and stated at the first release. Raising it is a minor version bump.
 
-## 목표 API 스케치
+## Target API sketch
 
-아직 구현되지 않았으며, 설계가 진행되면서 바뀔 수 있습니다.
+Not implemented yet, and subject to change as the design progresses.
 
 ```rust
 use futures::StreamExt;
@@ -114,19 +114,19 @@ use hoga::kis::Kis;
 
 #[tokio::main]
 async fn main() -> hoga::Result<()> {
-    // 기본값은 모의투자. 타입은 Kis<Paper>
+    // Paper trading is the default. The type is Kis<Paper>
     let broker = Kis::builder()
         .credentials_from_env()?
-        .token_cache_dir(".hoga")? // 토큰 저장 방식은 반드시 고름. 메모리에만 두려면 token_in_memory()
+        .token_cache_dir(".hoga")? // Token storage must be chosen. For memory only, use token_in_memory()
         .build()
         .await?;
 
-    // 조회 (MarketData). Symbol은 종목만 가리키고 거래소는 담지 않음
+    // Query (MarketData). A Symbol identifies the symbol only and carries no venue
     let samsung = Symbol::kr("005930")?;
     let quote = broker.quote(samsung).await?;
-    println!("{samsung} 현재가 {}", quote.price);
+    println!("{samsung} last price {}", quote.price);
 
-    // 실시간 체결 (Realtime): 증권사가 달라도 같은 이벤트 타입
+    // Realtime trades (Realtime): the same event type whatever the broker
     let mut trades = broker.subscribe_trades(&[samsung]).await?;
     while let Some(event) = trades.next().await {
         println!("{:?}", event?);
@@ -136,96 +136,96 @@ async fn main() -> hoga::Result<()> {
 }
 ```
 
-실전 주문은 명시적으로 허용해야 합니다.
+Live orders must be allowed explicitly.
 
 ```rust
-// 타입은 Kiwoom<LiveTrading>
+// The type is Kiwoom<LiveTrading>
 let broker = Kiwoom::builder()
     .live()
-    .allow_live_orders() // 이 줄이 없으면 Kiwoom<LiveReadOnly>가 되어 주문 코드가 컴파일되지 않음
+    .allow_live_orders() // Without this line the type is Kiwoom<LiveReadOnly> and order code does not compile
     .credentials_from_env()?
     .token_in_memory()
     .build()
     .await?;
 
-// 주문 권한이 필요 없는 코드에는 조회 전용으로 낮춰서 넘김. 타입은 Kiwoom<LiveReadOnly>
+// Hand code that needs no order permission a read-only client. The type is Kiwoom<LiveReadOnly>
 let viewer = broker.read_only();
 ```
 
-## 구조
+## Layout
 
-Cargo 워크스페이스로 구성합니다. 아래는 최종 모습이며, 크레이트는 로드맵 순서대로 생깁니다.
+hoga is a Cargo workspace. The table shows the final shape; crates appear in roadmap order.
 
-| 크레이트 | 역할 | 생기는 시점 |
+| Crate | Role | Appears in |
 |---|---|---|
-| `hoga-core` | 기반 타입(오류, 비밀값, 가격·수량, 종목·거래소, 토큰 저장소, rate limiter). v0.2부터 기능별 trait과 응답 타입 | v0.1 |
-| `hoga-kis` | 한국투자증권 구현 | v0.1 |
-| `hoga-kiwoom` | 키움증권 구현 | v0.2 |
-| `hoga` | 증권사 크레이트를 feature로 골라 다시 내보내는 진입점 | v0.2 |
-| `hoga-test` | 테스트용 가짜 증권사 | v0.2 |
-| `hoga-toss` | 토스증권 구현 | v0.3 |
-| `hoga-ls` | LS증권 구현 | v0.4 |
+| `hoga-core` | Foundation types (errors, secrets, price and quantity, symbol and venue, token store, rate limiter). From v0.2, the capability traits and response types | v0.1 |
+| `hoga-kis` | Korea Investment & Securities implementation | v0.1 |
+| `hoga-kiwoom` | Kiwoom Securities implementation | v0.2 |
+| `hoga` | Entry point that selects broker crates by feature and re-exports them | v0.2 |
+| `hoga-test` | Fake broker for testing | v0.2 |
+| `hoga-toss` | Toss Securities implementation | v0.3 |
+| `hoga-ls` | LS Securities implementation | v0.4 |
 
-증권사와 무관하게 이미 정해진 기반 타입은 v0.1부터 `hoga-core`에 둡니다. 공통 trait과 응답 타입은 처음부터 있지 않습니다. 키움증권을 구현한 뒤 두 구현에서 겹치는 부분을 `hoga-core`로 올립니다. v0.1에서는 `hoga-kis`에 직접 의존하며, `hoga-kis`가 `hoga-core`의 타입을 다시 내보냅니다.
+Foundation types that are already settled independently of any broker live in `hoga-core` from v0.1. The common traits and response types are not there from the start. Once Kiwoom Securities is implemented, the parts the two implementations share move up into `hoga-core`. In v0.1 you depend on `hoga-kis` directly, and `hoga-kis` re-exports the `hoga-core` types.
 
-## 설계 원칙
+## Design principles
 
-1. **추상화는 구현에서 추출한다.** 공통 trait과 응답 타입을 먼저 그리지 않습니다. 증권사 두 곳을 각각 구현한 뒤 실제로 겹치는 부분만 공통 인터페이스로 올립니다.
-2. **최소 공통분모에 갇히지 않는다.** 공통 인터페이스는 대부분의 전략에 필요한 것만 담고, 나머지는 증권사별 모듈로 열어 둡니다.
-3. **안전한 쪽이 기본값이다.** 모의투자, 주문 재시도 없음, 비밀값 마스킹은 끄려고 해야 꺼집니다.
-4. **조용히 실패하지 않는다.** 데이터 누락, 재연결, 제한 대기는 숨기지 않고 드러냅니다.
-5. **공식 명세를 따른다.** 증권사가 기계가 읽을 수 있는 명세를 공개하면 그것에서 타입을 생성합니다.
+1. **Abstractions are extracted from implementations.** The common traits and response types are not drawn up first. Two brokers are implemented separately, and only what actually overlaps moves up into the common interface.
+2. **Not confined to the lowest common denominator.** The common interface holds only what most strategies need. The rest stays open through per-broker modules.
+3. **The safe side is the default.** Paper trading, no order retries and secret masking are off only if you turn them off.
+4. **No silent failures.** Missed data, reconnects and rate limit waits are surfaced, not hidden.
+5. **Follow the official specification.** When a broker publishes a machine-readable specification, types are generated from it.
 
-## 로드맵
+## Roadmap
 
-**v0.1 — 한국투자증권 (`hoga-core`, `hoga-kis`)**
+**v0.1: Korea Investment & Securities (`hoga-core`, `hoga-kis`)**
 
-1. REST: 인증, 현재가, 봉, 잔고, 주문
-2. 실시간: 체결, 호가, 체결 통보, 재연결
-3. 문서와 예제, crates.io 배포
+1. REST: authentication, quote, candles, balance, orders
+2. Realtime: trades, order book, order updates, reconnection
+3. Documentation and examples, release on crates.io
 
-**v0.2 — 키움증권과 공통 인터페이스**
+**v0.2: Kiwoom Securities and the common interface**
 
-1. 키움증권 REST와 실시간
-2. 두 구현에서 공통 trait과 응답 타입 추출 (`hoga-core`), 진입점 크레이트 (`hoga`)
-3. 테스트용 가짜 증권사 (`hoga-test`)
+1. Kiwoom Securities REST and realtime
+2. Common traits and response types extracted from the two implementations (`hoga-core`), entry-point crate (`hoga`)
+3. Fake broker for testing (`hoga-test`)
 
-**v0.3 — 토스증권**
+**v0.3: Toss Securities**
 
-**v0.4 — LS증권**
+**v0.4: LS Securities**
 
-**이후** — 해외 주식, 파생상품, 영어 문서
+**Later**: overseas stocks, derivatives
 
-**1.0의 조건**
+**Conditions for 1.0**
 
-- 세 곳 이상의 증권사에서 공통 인터페이스가 동작한다.
-- 공개 API가 안정되어 SemVer 호환을 약속할 수 있다.
-- 모의투자 환경을 대상으로 한 통합 테스트가 정기적으로 돌아간다.
-- 실제 사용자가 일정 기간 운영에 써서 드러난 문제가 반영되었다.
+- The common interface works with three or more brokers.
+- The public API is stable enough to promise SemVer compatibility.
+- Integration tests against the paper trading environment run on a regular schedule.
+- Problems found by real users running it in operation over a period of time have been addressed.
 
-## 설계 문서
+## Design documents
 
-hoga는 명세를 먼저 쓰고 구현합니다. 결정과 그 이유, 기능 명세, 증권사 API에 대해 확인한 사실은 [`docs/`](docs/README.md)에 있습니다. 용어는 [`CONTEXT.md`](CONTEXT.md)에 정리합니다.
+hoga is built spec first: the spec is written, then the implementation. Decisions and their reasons, feature specs, and verified facts about broker APIs are in [`docs/`](docs/README.md). Terminology is collected in [`CONTEXT.md`](CONTEXT.md).
 
-## 관련 프로젝트
+## Related projects
 
-hoga와 목적이 겹치거나 참고한 프로젝트입니다.
+Projects that overlap with hoga's purpose or that hoga drew on.
 
-- [krsec](https://github.com/smallfish06/krsec) — Go로 작성된 한국 증권사 REST API 통합 게이트웨이
-- [korea-investment-api](https://github.com/Xanthorrhizol/korea-investment-api) — 한국투자증권 Rust 클라이언트
-- [kis-sdk](https://github.com/Bogyie/kis-sdk) — 한국투자증권 Rust SDK
+- [krsec](https://github.com/smallfish06/krsec): a unified REST API gateway for Korean brokers, written in Go
+- [korea-investment-api](https://github.com/Xanthorrhizol/korea-investment-api): a Rust client for Korea Investment & Securities
+- [kis-sdk](https://github.com/Bogyie/kis-sdk): a Rust SDK for Korea Investment & Securities
 
-## 주의사항
+## Disclaimer
 
-- hoga를 사용해 발생한 투자 손실과 그 밖의 손해는 사용자 본인의 책임입니다.
-- 실전 환경에서 쓰기 전에 모의투자 환경에서 충분히 검증하세요.
-- 각 증권사의 Open API 이용약관은 사용자가 직접 확인하고 지켜야 합니다.
-- 앱 키와 시크릿을 저장소에 올리지 마세요.
+- You alone are responsible for investment losses and any other damages that result from using hoga.
+- Verify thoroughly in the paper trading environment before using the live environment.
+- You must read and comply with each broker's Open API terms of use yourself.
+- Do not commit app keys or app secrets to a repository.
 
-## 기여
+## Contributing
 
-아직 설계 단계라 가장 도움이 되는 것은 의견입니다. 쓰고 있는 증권사, 필요한 기능, 기존 도구에서 불편했던 점을 이슈로 남겨 주세요.
+The project is at an early stage, so the most helpful contribution is feedback. Open an issue to tell us which broker you use, which features you need, and what was awkward in existing tools.
 
-## 라이선스
+## License
 
-`MIT OR Apache-2.0`. 사용자는 둘 중 하나를 골라 따르면 됩니다.
+`MIT OR Apache-2.0`. You may choose either one.

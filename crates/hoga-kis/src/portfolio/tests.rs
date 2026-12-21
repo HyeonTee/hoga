@@ -1,10 +1,11 @@
-//! 잔고와 보유 종목 조회의 테스트. 이름의 `kis_portfolio_N`은 명세의
-//! `KIS-PORTFOLIO-N`을 가리킨다.
+//! Tests for the balance and positions query. `kis_portfolio_N` in a test name refers to
+//! `KIS-PORTFOLIO-N` in the spec.
 //!
-//! 잔고(`output2`)의 자료는 2026-12-20에 모의투자에서 받은 응답에서 항목의 이름과 값의
-//! 형태만 남긴 것이다. 보유 종목(`output1`)의 자료는 공식 예제의 항목 이름으로 지어낸
-//! 것이며, 값의 형태가 2026-12-21에 모의투자에서 받은 응답과 같은 것을 확인했다.
-//! 계좌번호와 금액은 모두 지어낸 값이다.
+//! The balance (`output2`) fixtures are a response received from the paper server on 2026-12-20,
+//! reduced to its field names and the form of its values. The positions (`output1`) fixtures are
+//! made up from the field names in the official example; the form of their values was checked
+//! against a response received from the paper server on 2026-12-21. The account numbers and
+//! amounts are all made up.
 
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -20,14 +21,14 @@ use crate::test_log::capture_log;
 
 const NUMBER: &str = "50123456";
 const ACCOUNT: &str = "50123456-01";
-/// 연속 조회의 위치. 응답은 100자로 채워서 준다.
+/// The continuation position. The response pads it to 100 characters.
 const BLANK: &str = "                                                                                                    ";
 
 fn account() -> AccountId {
     AccountId::new(ACCOUNT).unwrap()
 }
 
-/// 잔고 요약. 읽지 않는 항목도 몇 개 남겨 두었다.
+/// The balance summary. A few fields that are not read are kept.
 fn summary() -> Value {
     json!({
         "dnca_tot_amt": "10000000",
@@ -87,12 +88,12 @@ fn reply(body: &Value, tr_cont: &str) -> Reply {
     Reply::json(200, &body.to_string()).with_header("tr_cont", tr_cont)
 }
 
-/// 다음 쪽이 없는 응답.
+/// A response with no next page.
 fn last(holdings: &[Value]) -> Reply {
     reply(&body(holdings, &[summary()], BLANK, BLANK), "E")
 }
 
-/// 다음 쪽이 있는 응답.
+/// A response with a next page.
 fn more(holdings: &[Value], fk100: &str, nk100: &str) -> Reply {
     reply(&body(holdings, &[summary()], fk100, nk100), "M")
 }
@@ -116,7 +117,7 @@ async fn client(server: &FakeServer, replies: impl IntoIterator<Item = Reply>) -
     client_with(server, RetryPolicy::none(), replies).await
 }
 
-/// 가짜 서버가 받은 조회 요청. 토큰 발급 요청은 뺀다.
+/// The queries the fake server received. Token issuance requests are left out.
 fn queries(server: &FakeServer) -> Vec<crate::http::test_server::Received> {
     server
         .requests()
@@ -144,7 +145,7 @@ fn query_pairs(target: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-// ---- 요청 ----
+// ---- Requests ----
 
 #[test]
 fn kis_portfolio_1_every_mode_can_ask_for_a_portfolio() {
@@ -152,7 +153,7 @@ fn kis_portfolio_1_every_mode_can_ask_for_a_portfolio() {
         drop(kis.portfolio(account));
     }
 
-    // 컴파일되면 통과다. 세 모드 모두에 메서드가 있다.
+    // Compiling is passing. All three modes have the method.
     let _ = check::<Paper>;
     let _ = check::<LiveReadOnly>;
     let _ = check::<LiveTrading>;
@@ -172,7 +173,7 @@ async fn kis_portfolio_2_an_account_that_is_not_ten_digits_is_rejected_before_se
         assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{text}");
         let shown = format!("{error} {error:?}");
         assert!(!shown.contains(NUMBER), "{shown}");
-        assert!(shown.contains("상품 코드"), "{shown}");
+        assert!(shown.contains("product code"), "{shown}");
     }
     assert!(queries(&server).is_empty());
 }
@@ -278,7 +279,7 @@ async fn kis_portfolio_5_later_pages_are_asked_for_with_the_position_the_broker_
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].header("tr_cont"), None);
     assert_eq!(requests[1].header("tr_cont"), Some("N"));
-    // 위치 값은 채운 공백까지 받은 그대로 돌려보낸다.
+    // The position values are sent back exactly as received, padding included.
     let second = query_pairs(&requests[1].target);
     assert!(second.contains(&("CTX_AREA_FK100".to_owned(), fk100)));
     assert!(second.contains(&("CTX_AREA_NK100".to_owned(), nk100)));
@@ -297,7 +298,7 @@ async fn kis_portfolio_5_other_tr_cont_values_end_the_query() {
         assert_eq!(queries(&server).len(), 1, "{tr_cont}");
     }
 
-    // 헤더가 없어도 마지막 쪽이다.
+    // Without the header it is still the last page.
     let server = FakeServer::start().await;
     let page = Reply::json(200, &body(&[], &[summary()], BLANK, BLANK).to_string());
     let kis = client(&server, [page, last(&[])]).await;
@@ -352,7 +353,7 @@ async fn kis_portfolio_8_the_account_number_stays_out_of_logs_and_errors() {
     let (log, _guard) = capture_log();
     let server = FakeServer::start().await;
     let mut broken = summary();
-    broken["dnca_tot_amt"] = json!("많음");
+    broken["dnca_tot_amt"] = json!("many");
     let kis = client(
         &server,
         [
@@ -376,12 +377,15 @@ async fn kis_portfolio_8_the_account_number_stays_out_of_logs_and_errors() {
             source = cause.source();
         }
     }
-    assert!(shown.contains(PATH), "기록이 모였는지 확인: {shown}");
+    assert!(
+        shown.contains(PATH),
+        "check that the log was captured: {shown}"
+    );
     assert!(!shown.contains(NUMBER), "{shown}");
     assert!(!shown.contains("CANO"), "{shown}");
 }
 
-// ---- 응답 ----
+// ---- Responses ----
 
 #[tokio::test]
 async fn kis_portfolio_10_the_balance_is_read_from_the_first_summary() {
@@ -427,7 +431,7 @@ async fn kis_portfolio_10_a_response_without_a_summary_is_a_decode_error() {
     let empty = decode_error(missing.clone()).await;
     missing.as_object_mut().unwrap().remove("output2");
     let absent = decode_error(missing).await;
-    let not_object = decode_error(body(&[], &[json!("요약")], BLANK, BLANK)).await;
+    let not_object = decode_error(body(&[], &[json!("summary")], BLANK, BLANK)).await;
 
     for error in [empty, absent, not_object] {
         assert!(error.to_string().contains("output2"), "{error}");
@@ -514,7 +518,7 @@ async fn kis_portfolio_12_a_field_that_cannot_be_read_fails_the_whole_query() {
 #[tokio::test]
 async fn kis_portfolio_12_errors_name_the_field_but_not_its_value() {
     let mut garbled = samsung();
-    garbled["hldg_qty"] = json!("987654321주");
+    garbled["hldg_qty"] = json!("987654321 shares");
     garbled["pdno"] = json!("005930");
     let quantity = decode_error(body(&[garbled], &[summary()], BLANK, BLANK)).await;
     let code = decode_error(body(
@@ -549,7 +553,7 @@ async fn kis_portfolio_13_numbers_keep_every_digit() {
     let position = &portfolio.positions[0];
     assert_eq!(position.average_price.to_string(), "176250.1234");
     assert_eq!(position.profit_loss_rate.to_string(), "-0.07");
-    // f64로는 담을 수 없는 값이다.
+    // An f64 cannot hold this value.
     assert_eq!(position.purchase_amount.to_string(), "900719925474099312");
 }
 
@@ -568,7 +572,7 @@ async fn kis_portfolio_14_positions_with_no_quantity_are_kept() {
 #[tokio::test]
 async fn kis_portfolio_15_unknown_fields_are_ignored() {
     let mut holding = samsung();
-    holding["새로_생긴_항목"] = json!({"안": ["쪽", 1]});
+    holding["a_new_field"] = json!({"inner": ["page", 1]});
     let mut summary = summary();
     summary["another_new_field"] = json!(null);
     let mut page = body(&[holding], &[summary], BLANK, BLANK);
@@ -596,7 +600,7 @@ async fn kis_portfolio_17_names_lose_the_padding_around_them() {
     assert_eq!(portfolio.positions[0].name, "삼성전자우");
 }
 
-// ---- 타입 ----
+// ---- Types ----
 
 #[test]
 fn kis_portfolio_20_the_results_are_plain_values() {
@@ -627,7 +631,10 @@ async fn kis_portfolio_22_what_the_account_holds_is_not_logged() {
     kis.portfolio(&account()).await.unwrap();
 
     let text = log.text();
-    assert!(text.contains(PATH), "기록이 모였는지 확인: {text}");
+    assert!(
+        text.contains(PATH),
+        "check that the log was captured: {text}"
+    );
     for held in ["10000000", "10359400", "삼성전자", "005930", "176250"] {
         assert!(!text.contains(held), "{held}: {text}");
     }

@@ -1,33 +1,33 @@
-# 토큰과 토큰 저장소
+# Tokens and token stores
 
-- 상태: 구현됨
-- 관련 ADR: ADR-0002, ADR-0008, ADR-0011, ADR-0015
+- Status: Implemented
+- Related ADRs: ADR-0002, ADR-0008, ADR-0011, ADR-0015
 
-## 범위
+## Scope
 
-다루는 것:
+Covers:
 
-- 토큰 한 벌의 이름(`TokenKey`)과 저장하는 값(`StoredToken`)
-- 토큰 저장소의 trait(`TokenStore`)과 두 구현(`MemoryTokenStore`, `FileTokenStore`)
+- The name of one token (`TokenKey`) and the value that is stored (`StoredToken`)
+- The token store trait (`TokenStore`) and its two implementations (`MemoryTokenStore`, `FileTokenStore`)
 
-다루지 않는 것:
+Does not cover:
 
-- 토큰을 언제 읽고 발급하고 갱신하는지. 증권사마다 다르며 각 증권사의 인증 명세(예: [kis-auth](kis-auth.md))가 다룹니다.
+- When a token is loaded, issued and refreshed. This differs by broker and is covered by each broker's authentication spec (for example [kis-auth](kis-auth.md)).
 
-증권사와 무관한 타입이라 `hoga-core`에 있고, 증권사 크레이트가 다시 내보냅니다(ADR-0016). KIS-AUTH-41~47이었던 요구 사항을 옮겨 왔습니다.
+These types do not depend on a broker, so they live in `hoga-core` and the broker crates re-export them (ADR-0016). These requirements were moved here from KIS-AUTH-41~47.
 
-## 공개 API
+## Public API
 
 ```rust
-/// 토큰 한 벌을 가리키는 이름. 비밀값을 담지 않는다.
-pub struct TokenKey { /* 증권사, 환경, 앱 키의 지문 */ }
+/// The name of one token. Holds no secret.
+pub struct TokenKey { /* broker, environment, fingerprint of the app key */ }
 
 impl TokenKey {
     pub fn new(broker: &str, environment: &str, app_key: &Secret) -> Result<Self>;
 }
 
-/// 토큰과 만료 시각. 만들 때 토큰을 검증한다.
-pub struct StoredToken { /* 토큰(비밀값), 만료 시각(jiff::Timestamp) */ }
+/// A token and its expiry time. The token is validated on construction.
+pub struct StoredToken { /* token (secret), expiry time (jiff::Timestamp) */ }
 
 impl StoredToken {
     pub fn new(token: impl Into<String>, expires_at: Timestamp) -> Result<Self>;
@@ -40,53 +40,53 @@ pub trait TokenStore: Send + Sync + 'static {
     fn remove<'a>(&'a self, key: &'a TokenKey) -> BoxFuture<'a, Result<()>>;
 }
 
-impl<T: TokenStore + ?Sized> TokenStore for Arc<T> { /* 위임 */ }
-impl<T: TokenStore + ?Sized> TokenStore for Box<T> { /* 위임 */ }
+impl<T: TokenStore + ?Sized> TokenStore for Arc<T> { /* delegates */ }
+impl<T: TokenStore + ?Sized> TokenStore for Box<T> { /* delegates */ }
 
-pub struct MemoryTokenStore { /* 비공개 */ }
-pub struct FileTokenStore { /* 비공개 */ }
+pub struct MemoryTokenStore { /* private */ }
+pub struct FileTokenStore { /* private */ }
 
 impl FileTokenStore {
     pub fn new(dir: impl Into<PathBuf>) -> Result<Self>;
 }
 ```
 
-`TokenStore`는 `dyn`으로 보관하므로 future를 박싱해 돌려줍니다. 호출이 하루에 몇 번뿐이라 박싱 비용은 문제가 되지 않습니다.
+`TokenStore` is held as `dyn`, so its methods return boxed futures. The methods are called only a few times a day, so the cost of boxing does not matter.
 
-## 요구 사항
+## Requirements
 
-### 이름과 값
+### Name and value
 
-- **CORE-TOKEN-1**: `TokenKey`는 증권사 표기, 환경 표기, 앱 키의 SHA-256 지문으로 이루어진다. 앱 키는 `Secret`으로만 받으며, 원래 값은 남기지 않는다. 인자의 순서를 바꿔 앱 키를 표기 자리에 넣는 코드는 컴파일되지 않는다.
-- **CORE-TOKEN-9**: `StoredToken`의 `Debug`와 `TokenKey`의 `Debug`, `Display`에는 토큰과 앱 키의 어떤 부분도 나타나지 않는다(ADR-0011).
-- **CORE-TOKEN-10**: `StoredToken`은 토큰이 비어 있거나, 8KiB보다 길거나, 보이는 ASCII 문자(`!`~`~`)가 아닌 문자를 포함하면 만들어지지 않고 `Decode` 오류다. 그래서 `StoredToken`의 토큰은 항상 HTTP 헤더 값이 된다. 오류에는 토큰이 들어가지 않는다.
+- **CORE-TOKEN-1**: `TokenKey` consists of a broker label, an environment label and the SHA-256 fingerprint of the app key. The app key is accepted only as a `Secret`, and its original value is not kept. Code that swaps the arguments and puts the app key where a label belongs does not compile.
+- **CORE-TOKEN-9**: The `Debug` output of `StoredToken` and the `Debug` and `Display` output of `TokenKey` show no part of the token or the app key (ADR-0011).
+- **CORE-TOKEN-10**: `StoredToken` is not constructed, and the result is a `Decode` error, when the token is empty, is longer than 8KiB, or contains a character that is not a visible ASCII character (`!`~`~`). The token in a `StoredToken` is therefore always a valid HTTP header value. The error does not contain the token.
 
-### 저장소
+### Stores
 
-- **CORE-TOKEN-2**: 저장되는 내용은 토큰, 만료 시각, 형식 버전뿐이다. 앱 키와 시크릿은 어떤 형태로도 저장하지 않는다.
-- **CORE-TOKEN-3**: `FileTokenStore`는 `TokenKey`마다 파일 하나를 쓴다. 파일 이름은 증권사, 환경, 지문의 앞 16자로 만든다. 증권사와 환경의 표기는 영문 소문자와 숫자만 받으며, 그 밖의 문자가 있으면 `TokenKey`를 만들 때 `Configuration` 오류다. 파일 이름이 디렉터리를 벗어나지 않게 하기 위해서다.
-- **CORE-TOKEN-4**: 유닉스 계열에서 토큰 파일은 권한 `0600`으로 만든다. 이미 있는 파일을 소유자 외의 사용자가 읽거나 쓸 수 있으면 읽지 않고 `Configuration` 오류를 돌려준다. 권한은 연 파일에서 확인한다.
-- **CORE-TOKEN-5**: 디렉터리가 없으면 권한 `0700`으로 만든다. 이미 있는 디렉터리를 소유자 외의 사용자가 쓸 수 있으면 `FileTokenStore::new`가 `Configuration` 오류를 돌려준다.
-- **CORE-TOKEN-6**: 저장은 같은 디렉터리의 새 임시 파일에 쓰고 동기화한 뒤 이름을 바꾸는 방식으로 한다. 쓰는 도중 프로세스가 중단되어도 기존 파일은 온전하다. 임시 파일의 이름은 프로세스 번호와 시각, 순번으로 만들며 이미 있는 파일은 건드리지 않고 다른 이름을 고른다. 이름을 바꾼 뒤 디렉터리도 동기화한다(유닉스 계열, 실패해도 무시).
-- **CORE-TOKEN-7**: 파일의 내용을 해석할 수 없거나, 형식 버전을 모르거나, 토큰이 CORE-TOKEN-10을 통과하지 못하거나, 파일이 일반 파일이 아니거나, 64KiB보다 크면 토큰이 없는 것으로 본다. 다음 저장에서 덮어쓴다.
-- **CORE-TOKEN-8**: `MemoryTokenStore`는 디스크에 아무것도 쓰지 않는다.
-- **CORE-TOKEN-11**: `Arc<T>`와 `Box<T>`는 `T`가 `TokenStore`이면 `TokenStore`다. 저장소를 프로그램의 다른 곳과 함께 쓸 수 있다.
+- **CORE-TOKEN-2**: Only the token, the expiry time and the format version are stored. The app key and the app secret are never stored in any form.
+- **CORE-TOKEN-3**: `FileTokenStore` uses one file per `TokenKey`. The file name is built from the broker, the environment and the first 16 characters of the fingerprint. The broker and environment labels accept only lowercase ASCII letters and digits; any other character is a `Configuration` error when the `TokenKey` is created. This keeps the file name from escaping the directory.
+- **CORE-TOKEN-4**: On Unix-like systems the token file is created with permissions `0600`. If an existing file can be read or written by anyone other than its owner, it is not read and a `Configuration` error is returned. Permissions are checked on the opened file.
+- **CORE-TOKEN-5**: If the directory does not exist, it is created with permissions `0700`. If an existing directory can be written by anyone other than its owner, `FileTokenStore::new` returns a `Configuration` error.
+- **CORE-TOKEN-6**: Saving writes to a new temporary file in the same directory, syncs it, and then renames it. The existing file stays intact even if the process is interrupted while writing. The temporary file's name is built from the process ID, the time and a sequence number; an existing file is left untouched and another name is chosen. After the rename the directory is synced too (Unix-like systems; a failure is ignored).
+- **CORE-TOKEN-7**: The token is treated as absent when the file's contents cannot be parsed, the format version is unknown, the token fails CORE-TOKEN-10, the file is not a regular file, or the file is larger than 64KiB. The next save overwrites it.
+- **CORE-TOKEN-8**: `MemoryTokenStore` writes nothing to disk.
+- **CORE-TOKEN-11**: `Arc<T>` and `Box<T>` are `TokenStore` when `T` is `TokenStore`. A store can be shared with other parts of the program.
 
-## 오류
+## Errors
 
-| 분류 | 경우 |
+| Kind | Case |
 |---|---|
-| `Configuration` | 표기가 잘못된 `TokenKey`, 권한이 너무 넓은 파일이나 디렉터리, 디렉터리가 아닌 경로 |
-| `Storage` | 파일을 읽거나 쓰지 못함 |
-| `Decode` | `StoredToken`에 쓸 수 없는 토큰(CORE-TOKEN-10) |
+| `Configuration` | A `TokenKey` with an invalid label; a file or directory whose permissions are too broad; a path that is not a directory |
+| `Storage` | The file could not be read or written |
+| `Decode` | A token that cannot be used in a `StoredToken` (CORE-TOKEN-10) |
 
-## 경계 조건
+## Edge cases
 
-- **권한 모델이 다른 운영체제**: CORE-TOKEN-4와 CORE-TOKEN-5의 권한 검사와 설정을 하지 않습니다.
-- **파일의 소유자**: 소유자 외의 사용자가 접근할 수 있는지는 보지만, 파일의 소유자가 지금 사용자인지는 보지 않습니다. 표준 라이브러리만으로는 `unsafe` 없이 현재 사용자의 번호를 얻을 수 없기 때문입니다. 디렉터리를 소유자만 쓸 수 있게 두면(CORE-TOKEN-5) 다른 사용자가 파일을 바꿔 놓을 수 없습니다.
-- **동시 저장**: 두 프로세스가 같은 파일을 동시에 저장하면 나중에 이름을 바꾼 쪽이 남습니다. 어느 쪽이든 온전한 파일입니다.
-- **남은 임시 파일**: 중단된 저장이 남긴 임시 파일은 지우지 않습니다. 다른 프로세스가 쓰는 중일 수 있기 때문입니다.
+- **Operating systems with a different permission model**: The permission checks and settings of CORE-TOKEN-4 and CORE-TOKEN-5 are not performed.
+- **File owner**: The store checks whether anyone other than the owner can access the file, but not whether the owner is the current user. The standard library alone cannot obtain the current user's ID without `unsafe`. When the directory is writable only by its owner (CORE-TOKEN-5), another user cannot replace the file.
+- **Concurrent saves**: When two processes save the same file at the same time, the one that renames last wins. Either way the file is intact.
+- **Leftover temporary files**: Temporary files left by an interrupted save are not deleted, because another process may be writing them.
 
-## 열린 질문
+## Open questions
 
-없음.
+None.

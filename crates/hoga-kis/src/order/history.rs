@@ -1,4 +1,4 @@
-//! 당일 주문 조회 (`docs/spec/kis-order.md`의 KIS-ORDER-50~59).
+//! Today's orders (KIS-ORDER-50 to 59 in `docs/spec/kis-order.md`).
 
 use std::str::FromStr;
 
@@ -16,70 +16,72 @@ use crate::wire::{Object, Text};
 
 const PATH: &str = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld";
 
-/// 받는 쪽의 수의 상한 (KIS-ORDER-52).
+/// The most pages fetched (KIS-ORDER-52).
 const MAX_PAGES: usize = 100;
 
-/// 대조할 때 보낸 시각보다 얼마나 이른 주문까지 후보로 볼지 (KIS-ORDER-62). 이 프로그램의
-/// 시계와 증권사의 시계가 어긋나는 만큼을 덮는다.
+/// How much earlier than the send time an order may be and still count as a candidate during
+/// reconciliation (KIS-ORDER-62). It covers the difference between this program's clock and the
+/// broker's.
 const CLOCK_MARGIN_SECONDS: i64 = 60;
 
-/// 주문 내역의 한 줄이 무엇인지.
+/// What one row of the order history is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum OrderKind {
-    /// 새로 낸 주문.
+    /// A newly placed order.
     New,
-    /// 다른 주문의 정정. 정정은 새 주문번호를 받는다.
+    /// An amend of another order. An amend gets a new order number.
     Amend,
-    /// 다른 주문의 취소.
+    /// A cancel of another order.
     Cancel,
 }
 
-/// 주문 내역의 한 줄.
+/// One row of the order history.
 ///
-/// 정정과 취소도 저마다 한 줄이다. 그 줄의 [`original`](Self::original)이 대상이 된
-/// 주문의 번호다. 정정되거나 취소된 주문의 줄은 남은 수량이 줄어 있다.
+/// Each amend and each cancel is a row of its own. Its [`original`](Self::original) is the number
+/// of the order it targeted. The row of an order that was amended or cancelled shows a reduced
+/// remaining quantity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OrderRecord {
-    /// 이 주문을 가리키는 값. 남은 수량이 있으면 그대로 [`Kis::amend`]와
-    /// [`Kis::cancel`]에 쓸 수 있다.
+    /// The reference to this order. If there is a remaining quantity, it can be passed as is to
+    /// [`Kis::amend`] and [`Kis::cancel`].
     pub order: OrderRef,
-    /// 새 주문인지, 정정인지, 취소인지.
+    /// Whether this is a new order, an amend or a cancel.
     pub kind: OrderKind,
-    /// 정정이나 취소의 대상이 된 주문의 번호. 새 주문이면 없다.
+    /// The number of the order that the amend or cancel targeted. `None` for a new order.
     pub original: Option<String>,
-    /// 주문 시각.
+    /// When the order was placed.
     pub ordered_at: Timestamp,
-    /// 종목.
+    /// The symbol.
     pub symbol: Symbol,
-    /// 종목 이름.
+    /// The symbol's name.
     pub name: String,
-    /// 매수인지 매도인지.
+    /// Whether this is a buy or a sell.
     pub side: Side,
-    /// 주문 수량.
+    /// The order quantity.
     pub quantity: Quantity,
-    /// 주문 가격. 시장가 주문과 취소에는 없다.
+    /// The order price. `None` for a market order and for a cancel.
     pub price: Option<Price>,
-    /// 체결된 수량.
+    /// The filled quantity.
     pub filled_quantity: Quantity,
-    /// 평균 체결 가격. 체결이 없으면 없다.
+    /// The average fill price. `None` when there is no fill.
     pub average_fill_price: Option<Price>,
-    /// 체결 금액.
+    /// The filled amount.
     pub filled_amount: Amount,
-    /// 남은 수량(미체결).
+    /// The remaining (unfilled) quantity.
     pub remaining_quantity: Quantity,
-    /// 취소가 확인된 수량.
+    /// The quantity whose cancellation is confirmed.
     pub canceled_quantity: Quantity,
-    /// 거부된 수량.
+    /// The rejected quantity.
     pub rejected_quantity: Quantity,
 }
 
 impl<M: Mode> Kis<M> {
-    /// 오늘 낸 주문을 조회한다.
+    /// Queries the orders placed today.
     ///
-    /// "오늘"은 한국 시각의 날짜다. 체결된 것과 체결되지 않은 것, 정정과 취소가 모두
-    /// 들어 있고 최근 것이 먼저다. 주문 권한이 없는 클라이언트로도 볼 수 있다.
+    /// "Today" is the date in Korean time (KST). The result includes filled and unfilled orders,
+    /// amends and cancels, newest first. A client without order permission can call this too.
     ///
     /// ```no_run
     /// use hoga_kis::{AccountId, Kis, Quantity};
@@ -95,7 +97,7 @@ impl<M: Mode> Kis<M> {
     /// let nothing = Quantity::from(0_u32);
     /// for record in kis.orders(&account).await? {
     ///     if record.remaining_quantity > nothing {
-    ///         println!("{} {}주 미체결", record.name, record.remaining_quantity);
+    ///         println!("{}: {} unfilled", record.name, record.remaining_quantity);
     ///     }
     /// }
     /// # Ok(())
@@ -104,11 +106,11 @@ impl<M: Mode> Kis<M> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidRequest`]: 계좌번호가 숫자 10자가 아니거나(요청은 나가지
-    ///   않는다), 한국투자증권이 그 계좌번호를 받아들이지 않는다.
-    /// - [`ErrorKind::Decode`]: 응답의 모양이 예상과 다르다.
-    /// - 그 밖에 요청이 실패한 이유. 통신 실패와 호출 제한은 설정한 정책에 따라 다시
-    ///   시도한 뒤의 결과다.
+    /// - [`ErrorKind::InvalidRequest`]: the account number is not 10 digits (no request is sent),
+    ///   or Korea Investment & Securities (KIS) does not accept the account number.
+    /// - [`ErrorKind::Decode`]: the response does not have the expected shape.
+    /// - Any other reason the request failed. Transport failures and rate limits are reported
+    ///   after the configured policy has retried.
     pub async fn orders(&self, account: &AccountId) -> Result<Vec<OrderRecord>> {
         let (number, product) = split(account)?;
         let tr_id = tr_id(Site::of::<M::Environment>());
@@ -128,23 +130,25 @@ impl<M: Mode> Kis<M> {
         }
         Err(Error::new(
             ErrorKind::Decode,
-            format!("주문 내역 응답이 {MAX_PAGES}쪽을 넘어도 끝나지 않습니다"),
+            format!("order history response: not finished after {MAX_PAGES} pages"),
         ))
     }
 
-    /// 오늘 낸 주문 가운데 그 주문과 조건이 같은 것을 찾는다.
+    /// Finds the orders placed today that have the same terms as the given order.
     ///
-    /// 결과를 알 수 없는 주문([`ErrorKind::OrderOutcomeUnknown`])이 접수됐는지 확인하는
-    /// 데 쓴다. `since`에는 [`Error::order_sent_at`]을 넘긴다. 종목, 방향, 수량, 주문
-    /// 유형과 가격이 같고 `since` 무렵부터 접수된 새 주문을 돌려준다.
+    /// Use it to check whether an order with an unknown outcome
+    /// ([`ErrorKind::OrderOutcomeUnknown`]) was accepted. Pass [`Error::order_sent_at`] as
+    /// `since`. It returns the new orders accepted from around `since` on whose symbol, side,
+    /// quantity, order type and price are the same.
     ///
-    /// 돌려주는 것은 후보다. 주문에는 보낸 쪽이 붙이는 식별자가 없어서, 같은 조건의
-    /// 주문을 여럿 냈다면 어느 것이 그 주문인지 hoga는 가릴 수 없다.
+    /// What it returns are candidates. An order carries no identifier attached by the sender, so
+    /// if several orders with the same terms were placed, hoga cannot tell which one is that
+    /// order.
     ///
-    /// - 비어 있으면 그 주문은 접수되지 않았거나 아직 내역에 나타나지 않았다. 조금 뒤에
-    ///   다시 확인한다.
-    /// - 하나면 그 주문일 가능성이 높다.
-    /// - 여럿이면 호출한 쪽이 가려야 한다.
+    /// - Empty: the order was not accepted, or has not shown up in the history yet. Check again a
+    ///   little later.
+    /// - One: it is most likely that order.
+    /// - Several: the caller has to tell them apart.
     ///
     /// ```no_run
     /// use hoga_kis::{AccountId, ErrorKind, Kis, Order, Paper};
@@ -154,7 +158,7 @@ impl<M: Mode> Kis<M> {
     ///     Err(error) if error.kind() == ErrorKind::OrderOutcomeUnknown => {
     ///         let since = error.order_sent_at().unwrap_or_else(hoga_kis::jiff::Timestamp::now);
     ///         for candidate in kis.find_orders(account, order, since).await? {
-    ///             println!("접수된 것으로 보임: {}", candidate.order.number());
+    ///             println!("looks accepted: {}", candidate.order.number());
     ///         }
     ///     }
     ///     other => drop(other?),
@@ -165,7 +169,7 @@ impl<M: Mode> Kis<M> {
     ///
     /// # Errors
     ///
-    /// [`Kis::orders`]와 같다.
+    /// The same as [`Kis::orders`].
     pub async fn find_orders(
         &self,
         account: &AccountId,
@@ -179,7 +183,7 @@ impl<M: Mode> Kis<M> {
 }
 
 impl OrderRecord {
-    /// 이 줄이 `since` 무렵에 보낸 그 주문일 수 있는지 (KIS-ORDER-61, 62).
+    /// Whether this row could be the given order, sent around `since` (KIS-ORDER-61, 62).
     fn could_be(&self, order: &Order, since: Timestamp) -> bool {
         let price = match order.order_type {
             OrderType::Limit(price) => Some(price),
@@ -201,13 +205,13 @@ const fn tr_id(site: Site) -> &'static str {
     }
 }
 
-/// 그 시각의 한국 날짜를 `YYYYMMDD`로 적는다 (KIS-ORDER-50).
+/// Writes the Korean date at the given time as `YYYYMMDD` (KIS-ORDER-50).
 fn date_of(now: Timestamp) -> String {
     let date = KST.to_datetime(now).date();
     format!("{:04}{:02}{:02}", date.year(), date.month(), date.day())
 }
 
-/// 다음 쪽의 위치. 응답이 준 값을 그대로 돌려보낸다.
+/// The position of the next page. The values the response gave are sent back unchanged.
 struct Continuation {
     fk100: String,
     nk100: String,
@@ -245,8 +249,8 @@ fn request(
         .param("CTX_AREA_NK100", nk100)
 }
 
-/// 응답의 본문. 모양이 달라도 여기서는 실패하지 않는다. 어느 항목이 틀렸는지 알려 주기
-/// 위해서다. 문자열은 본문에서 빌려 온다.
+/// The response body. Deserializing does not fail here even when the shape is wrong, so that the
+/// error can name the field at fault. Strings borrow from the body.
 #[derive(Deserialize)]
 struct Wire<'a> {
     #[serde(borrow)]
@@ -307,7 +311,7 @@ impl Wire<'_> {
             let Object::Present(row) = row else {
                 return Err(Error::new(
                     ErrorKind::Decode,
-                    "주문 내역 응답의 output1에 객체가 아닌 항목이 있습니다",
+                    "order history response: `output1` has an element that is not an object",
                 ));
             };
             records.push(row.to_record(account)?);
@@ -315,7 +319,7 @@ impl Wire<'_> {
         Ok(())
     }
 
-    /// 다음 쪽의 위치 (KIS-ORDER-52).
+    /// The position of the next page (KIS-ORDER-52).
     fn continuation(&self) -> Result<Continuation> {
         let value = |name: &'static str, text: &Option<Text<'_>>| {
             text.as_ref()
@@ -324,7 +328,10 @@ impl Wire<'_> {
                 .ok_or_else(|| {
                     Error::new(
                         ErrorKind::Decode,
-                        format!("다음 쪽이 있다는 주문 내역 응답에 {name} 항목이 없습니다"),
+                        format!(
+                            "order history response: it says there is a next page, but field \
+                             `{name}` is missing"
+                        ),
                     )
                 })
         };
@@ -353,7 +360,7 @@ impl Row<'_> {
             routing: routing_of(text("excg_id_dvsn_cd", &self.excg_id_dvsn_cd)?)
                 .ok_or_else(|| unreadable("excg_id_dvsn_cd"))?,
         };
-        // 원주문이 없으면 0으로만 채워져 온다.
+        // With no original order, the field arrives filled with zeros only.
         let original = Some(text("orgn_odno", &self.orgn_odno)?.trim())
             .filter(|number| number.bytes().any(|byte| byte != b'0'));
         let kind = match (text("cncl_yn", &self.cncl_yn)?, original) {
@@ -391,12 +398,13 @@ impl Row<'_> {
     }
 }
 
-/// 가격이 0이면 없는 것으로 본다. 시장가 주문과 취소의 가격, 체결 전의 체결 가격이 0이다.
+/// Treats a price of 0 as absent. The price of a market order or a cancel is 0, and so is the
+/// fill price before any fill.
 fn nonzero(price: Price) -> Option<Price> {
     (!price.as_decimal().is_zero()).then_some(price)
 }
 
-/// `YYYYMMDD`와 `HHMMSS`를 한국 시각으로 읽는다.
+/// Reads `YYYYMMDD` and `HHMMSS` as Korean time (KST).
 fn ordered_at(date: &str, time: &str) -> Result<Timestamp> {
     if !kst::digits(date, 8) {
         return Err(unreadable("ord_dt"));
@@ -404,13 +412,14 @@ fn ordered_at(date: &str, time: &str) -> Result<Timestamp> {
     if !kst::digits(time, 6) {
         return Err(unreadable("ord_tmd"));
     }
-    // 자릿수는 맞는데 달력에 없는 값이면 어느 쪽이 틀렸는지 가리지 않는다.
+    // When the digit counts are right but the value is not on the calendar, do not try to tell
+    // which of the two is wrong.
     kst::date(date)
         .and_then(|date| kst::timestamp(date, time))
         .ok_or_else(|| unreadable("ord_dt, ord_tmd"))
 }
 
-/// 문자열 항목 하나. 오류에는 항목의 이름만 넣는다 (KIS-ORDER-56).
+/// One string field. The error carries only the field's name (KIS-ORDER-56).
 fn text<'a>(name: &'static str, value: &'a Option<Text<'_>>) -> Result<&'a str> {
     value
         .as_ref()
@@ -418,7 +427,7 @@ fn text<'a>(name: &'static str, value: &'a Option<Text<'_>>) -> Result<&'a str> 
         .ok_or_else(|| unreadable(name))
 }
 
-/// 항목 하나를 십진 타입으로 바꾼다.
+/// Parses one field into a decimal type.
 fn field<T: FromStr>(name: &'static str, value: &Option<Text<'_>>) -> Result<T> {
     text(name, value)?.parse().map_err(|_| unreadable(name))
 }
@@ -426,7 +435,7 @@ fn field<T: FromStr>(name: &'static str, value: &Option<Text<'_>>) -> Result<T> 
 fn unreadable(name: &'static str) -> Error {
     Error::new(
         ErrorKind::Decode,
-        format!("주문 내역 응답의 {name} 항목이 없거나 해석할 수 없습니다"),
+        format!("order history response: field `{name}` is missing or unreadable"),
     )
 }
 

@@ -1,4 +1,4 @@
-//! 호가창 조회 (`docs/spec/kis-order-book.md`).
+//! Order book query (`docs/spec/kis-order-book.md`).
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -16,44 +16,46 @@ use crate::wire::{Object, Text};
 const PATH: &str = "/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn";
 const TR_ID: &str = "FHKST01010200";
 
-/// 한국투자증권이 한쪽에 주는 호가의 단계 수.
+/// The number of levels Korea Investment & Securities (KIS) gives per side.
 const DEPTH: usize = 10;
-/// 단계의 번호를 항목 이름에 적는 표기. `askp1`부터 `askp10`까지다.
+/// How the level number is spelled in field names: `askp1` through `askp10`.
 const LEVEL_NUMBERS: [&str; DEPTH] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 
-/// 한 종목의 호가창. 매도와 매수 주문이 가격별로 쌓인 표다.
+/// The order book of one symbol: a table of the sell and buy orders resting at each price.
 ///
-/// 값은 한국투자증권이 보낸 그대로다. 매도와 매수의 가격이 엇갈리지 않는지 hoga는
-/// 검사하지 않는다. 동시호가 시간에는 매수 가격이 매도 가격보다 높거나 같을 수 있다.
+/// The values are exactly what KIS sent. hoga does not check that ask and bid prices do not
+/// cross. During a call auction, a bid price can be higher than or equal to an ask price.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OrderBook {
-    /// 조회한 종목.
+    /// The symbol that was queried.
     pub symbol: Symbol,
-    /// 조회한 범위. 한 거래소이거나 통합이다.
+    /// The quote source that was queried: one venue, or consolidated.
     pub source: QuoteSource,
-    /// 매도 호가. 가장 낮은 가격(최우선 매도 호가)부터 최대 10단계다.
+    /// Asks: up to 10 levels, starting from the lowest price (the best ask).
     pub asks: Vec<Level>,
-    /// 매수 호가. 가장 높은 가격(최우선 매수 호가)부터 최대 10단계다.
+    /// Bids: up to 10 levels, starting from the highest price (the best bid).
     pub bids: Vec<Level>,
-    /// 매도 잔량의 합. 한국투자증권이 준 값이며 `asks`의 합과 같은지 검사하지 않는다.
+    /// Total ask quantity. It is the value KIS gave; hoga does not check that it equals the sum
+    /// of `asks`.
     pub total_ask_quantity: Quantity,
-    /// 매수 잔량의 합. 한국투자증권이 준 값이며 `bids`의 합과 같은지 검사하지 않는다.
+    /// Total bid quantity. It is the value KIS gave; hoga does not check that it equals the sum
+    /// of `bids`.
     pub total_bid_quantity: Quantity,
 }
 
-/// 호가창의 한 줄. 한 가격에 쌓인 주문의 수량이다.
+/// One level of an order book: the quantity of the orders resting at one price.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Level {
-    /// 가격.
+    /// Price.
     pub price: Price,
-    /// 그 가격에 쌓인 잔량.
+    /// The quantity resting at that price.
     pub quantity: Quantity,
 }
 
 impl<M: Mode> Kis<M> {
-    /// 한국거래소의 호가창을 조회한다.
+    /// Queries the order book on KRX.
     ///
     /// ```no_run
     /// use hoga_kis::{Kis, Symbol};
@@ -68,7 +70,7 @@ impl<M: Mode> Kis<M> {
     /// let samsung = Symbol::kr("005930")?;
     /// let book = kis.order_book(samsung).await?;
     /// if let (Some(ask), Some(bid)) = (book.asks.first(), book.bids.first()) {
-    ///     println!("매도 {} ({}주) / 매수 {} ({}주)", ask.price, ask.quantity, bid.price, bid.quantity);
+    ///     println!("ask {} ({}) / bid {} ({})", ask.price, ask.quantity, bid.price, bid.quantity);
     /// }
     /// # Ok(())
     /// # }
@@ -76,12 +78,12 @@ impl<M: Mode> Kis<M> {
     ///
     /// # Errors
     ///
-    /// [`order_book_on`](Self::order_book_on)과 같다.
+    /// The same as [`order_book_on`](Self::order_book_on).
     pub async fn order_book(&self, symbol: Symbol) -> Result<OrderBook> {
         self.order_book_on(symbol, Venue::Krx).await
     }
 
-    /// 고른 거래소의 호가창, 또는 두 거래소를 합친 호가창을 조회한다.
+    /// Queries the order book on the chosen venue, or the two venues' order books combined.
     ///
     /// ```no_run
     /// use hoga_kis::{Kis, QuoteSource, Symbol, Venue};
@@ -91,20 +93,20 @@ impl<M: Mode> Kis<M> {
     ///
     /// let nxt = kis.order_book_on(samsung, Venue::Nxt).await?;
     /// let all = kis.order_book_on(samsung, QuoteSource::Consolidated).await?;
-    /// println!("넥스트레이드 {}단계, 통합 {}단계", nxt.asks.len(), all.asks.len());
+    /// println!("NXT {} levels, consolidated {} levels", nxt.asks.len(), all.asks.len());
     /// # Ok(())
     /// # }
     /// ```
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::NotFound`]: 그런 종목이 없거나, 고른 거래소에서 거래되지 않는다.
-    ///   한국투자증권은 두 경우를 구분해 주지 않는다.
-    /// - [`ErrorKind::Unsupported`]: 한국 시장의 종목이 아니거나, 이 버전이 모르는
-    ///   거래소다. 요청은 나가지 않는다.
-    /// - [`ErrorKind::Decode`]: 응답의 모양이 예상과 다르다.
-    /// - 그 밖에 요청이 실패한 이유. 통신 실패와 호출 제한은 설정한 정책에 따라 다시
-    ///   시도한 뒤의 결과다.
+    /// - [`ErrorKind::NotFound`]: there is no such symbol, or it does not trade on the chosen
+    ///   venue. KIS does not tell the two cases apart.
+    /// - [`ErrorKind::Unsupported`]: the symbol is not on the Korean market, or this version does
+    ///   not know the venue. No request is sent.
+    /// - [`ErrorKind::Decode`]: the response does not have the expected shape.
+    /// - Any other reason the request failed. Transport failures and rate limits are reported
+    ///   after the configured policy has retried.
     pub async fn order_book_on(
         &self,
         symbol: Symbol,
@@ -119,7 +121,8 @@ impl<M: Mode> Kis<M> {
     }
 }
 
-/// 응답의 본문. 판정에 쓰는 항목(`rt_cd` 등)은 HTTP 계층이 이미 보았다.
+/// The response body. The HTTP layer has already looked at the fields that decide the outcome
+/// (`rt_cd` and the like).
 #[derive(Deserialize)]
 struct Wire<'a> {
     #[serde(borrow)]
@@ -134,9 +137,10 @@ struct Summary<'a> {
     stck_shrn_iscd: Option<Text<'a>>,
 }
 
-/// `output1`에서 읽는 항목. 단계마다 이름에 번호가 붙은 항목 마흔 개와 합계 둘이다.
+/// The fields read from `output1`: forty fields whose names carry the level number, and two
+/// totals.
 ///
-/// 모양이 달라도 여기서는 실패하지 않는다. 문자열은 본문에서 빌려 온다.
+/// Deserializing does not fail here even when the shape is wrong. Strings borrow from the body.
 struct Levels<'a> {
     ask_prices: [Option<Text<'a>>; DEPTH],
     ask_quantities: [Option<Text<'a>>; DEPTH],
@@ -158,17 +162,18 @@ impl<'a> Levels<'a> {
         }
     }
 
-    /// 그 이름의 항목이 들어갈 자리. 읽지 않는 항목이면 `None`이다.
+    /// The slot the named field goes into. Returns `None` for a field that is not read.
     ///
-    /// `askp_rsqn_icdc1`(잔량 증감)처럼 앞부분이 같은 다른 항목과 섞이지 않도록, 접두사
-    /// 뒤가 정확히 단계 번호일 때만 받는다.
+    /// A name is accepted only when what follows the prefix is exactly a level number, so that
+    /// other fields with the same beginning, such as `askp_rsqn_icdc1` (change in quantity), are
+    /// not mixed in.
     fn slot(&mut self, name: &str) -> Option<&mut Option<Text<'a>>> {
         match name {
             "total_askp_rsqn" => return Some(&mut self.total_ask_quantity),
             "total_bidp_rsqn" => return Some(&mut self.total_bid_quantity),
             _ => {}
         }
-        // 긴 접두사를 먼저 본다. `askp_rsqn1`은 `askp`로도 시작한다.
+        // Try the longer prefixes first. `askp_rsqn1` also starts with `askp`.
         let (column, number) = if let Some(number) = name.strip_prefix("askp_rsqn") {
             (&mut self.ask_quantities, number)
         } else if let Some(number) = name.strip_prefix("bidp_rsqn") {
@@ -197,7 +202,7 @@ impl<'de: 'a, 'a> Visitor<'de> for LevelsVisitor<'a> {
     type Value = Levels<'a>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("JSON 객체")
+        f.write_str("a JSON object")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Levels<'a>, A::Error> {
@@ -219,22 +224,22 @@ impl Wire<'_> {
         let Some(Object::Present(summary)) = &self.output2 else {
             return Err(Error::new(
                 ErrorKind::Decode,
-                "호가창 응답에 output2 객체가 없습니다",
+                "order book response: the `output2` object is missing",
             ));
         };
-        // 없는 종목에도 성공으로 응답하며, 종목 코드 항목이 빠지고 output1이 비어 온다.
-        // 다른 항목보다 먼저 본다.
+        // A missing symbol also gets a success response, with the symbol code field left out
+        // and an empty output1. Check it before any other field.
         match summary.stck_shrn_iscd.as_ref().and_then(Text::as_str) {
             None | Some("") => {
                 return Err(Error::new(
                     ErrorKind::NotFound,
-                    "그런 종목이 없거나, 고른 거래소에서 거래되지 않는 종목입니다",
+                    "no such symbol, or the symbol does not trade on the chosen venue",
                 ));
             }
             Some(code) if code != symbol.code() => {
                 return Err(Error::new(
                     ErrorKind::Decode,
-                    "호가창 응답이 요청한 종목의 것이 아닙니다",
+                    "order book response: it is not for the requested symbol",
                 ));
             }
             Some(_) => {}
@@ -242,7 +247,7 @@ impl Wire<'_> {
         let Some(Object::Present(levels)) = &self.output1 else {
             return Err(Error::new(
                 ErrorKind::Decode,
-                "호가창 응답에 output1 객체가 없습니다",
+                "order book response: the `output1` object is missing",
             ));
         };
 
@@ -259,7 +264,8 @@ impl Wire<'_> {
     }
 }
 
-/// 한쪽의 호가를 1단계부터 읽는다. 가격이 0인 단계는 호가가 없는 것이라 담지 않는다.
+/// Reads one side's levels starting from level 1. A level whose price is 0 has no order, so it
+/// is left out.
 fn side(
     prefix: &str,
     prices: &[Option<Text<'_>>; DEPTH],
@@ -277,16 +283,16 @@ fn side(
     Ok(levels)
 }
 
-/// 항목 하나를 십진 타입으로 바꾼다. 없거나 해석할 수 없으면 `None`이다.
+/// Parses one field into a decimal type. Returns `None` when it is missing or unreadable.
 fn field<T: FromStr>(value: &Option<Text<'_>>) -> Option<T> {
     value.as_ref().and_then(Text::as_str)?.parse().ok()
 }
 
-/// 오류에는 항목의 이름만 넣는다. 값은 넣지 않는다.
+/// The error carries only the field's name, never its value.
 fn unreadable(name: &str) -> Error {
     Error::new(
         ErrorKind::Decode,
-        format!("호가창 응답의 {name} 항목이 없거나 해석할 수 없습니다"),
+        format!("order book response: field `{name}` is missing or unreadable"),
     )
 }
 

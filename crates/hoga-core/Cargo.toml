@@ -1,7 +1,7 @@
 [package]
 name = "hoga-core"
 version = "0.0.0"
-description = "hoga의 기반 타입. 오류, 비밀값, 값 타입, 모드, 토큰 저장소, 호출 제한기, 재시도 정책."
+description = "Foundation types for hoga: errors, secrets, value types, modes, token stores, the rate limiter and the retry policy."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

@@ -1,7 +1,7 @@
-//! 받은 연결 수와 요청 수를 세는 가짜 서버 (ADR-0014).
+//! A fake server that counts the connections and requests it receives (ADR-0014).
 //!
-//! HTTP/1.1의 필요한 부분만 다룬다. 요청마다 미리 정해 둔 응답을 차례로 돌려주고,
-//! 정해 둔 것이 없으면 기본 응답을 돌려준다.
+//! It handles only the parts of HTTP/1.1 that are needed. Each request gets the next scripted
+//! reply in order, or the default reply when nothing is scripted.
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -13,22 +13,22 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
-/// 요청 하나에 대해 서버가 할 일.
+/// What the server does for one request.
 #[derive(Debug, Clone)]
 pub(crate) enum Reply {
-    /// 상태 코드, 추가 헤더, 본문으로 응답한다.
+    /// Responds with a status code, extra headers and a body.
     Respond {
         status: u16,
         headers: Vec<(&'static str, String)>,
         body: Vec<u8>,
     },
-    /// 기다린 뒤 응답한다.
+    /// Waits, then responds.
     Delayed(Duration, Box<Reply>),
-    /// 응답하지 않고 연결을 끊는다.
+    /// Closes the connection without responding.
     Close,
-    /// 응답하지 않고 연결을 열어 둔다.
+    /// Keeps the connection open without responding.
     Stall,
-    /// 응답을 보낸 뒤 연결을 끊는다.
+    /// Responds, then closes the connection.
     ThenClose(Box<Reply>),
 }
 
@@ -75,15 +75,15 @@ impl Reply {
     }
 }
 
-/// 서버가 받은 요청 하나.
+/// One request the server received.
 #[derive(Debug, Clone)]
 pub(crate) struct Received {
-    /// 이 요청이 들어온 연결의 번호. 0부터 센다.
+    /// The number of the connection this request arrived on, counted from 0.
     pub(crate) connection: usize,
     pub(crate) method: String,
-    /// 경로와 쿼리 문자열.
+    /// The path and query string.
     pub(crate) target: String,
-    /// 이름은 소문자로 바꿔 둔다.
+    /// Names are lowercased.
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
 }
@@ -145,22 +145,22 @@ impl FakeServer {
         format!("http://{}", self.address)
     }
 
-    /// 다음 요청들에 차례로 쓸 응답을 더한다.
+    /// Adds replies to use, in order, for the next requests.
     pub(crate) fn script(&self, replies: impl IntoIterator<Item = Reply>) {
         self.state.script.lock().unwrap().extend(replies);
     }
 
-    /// 지금까지 받은 연결의 수.
+    /// The number of connections received so far.
     pub(crate) fn connections(&self) -> usize {
         self.state.connections.load(Ordering::SeqCst)
     }
 
-    /// 지금 열려 있는 연결의 수.
+    /// The number of connections open now.
     pub(crate) fn open_connections(&self) -> usize {
         self.state.open.load(Ordering::SeqCst)
     }
 
-    /// 지금까지 끝까지 써 보낸 응답의 수.
+    /// The number of responses written out in full so far.
     pub(crate) fn responses(&self) -> usize {
         self.state.responses.load(Ordering::SeqCst)
     }
@@ -169,7 +169,7 @@ impl FakeServer {
         self.state.requests.lock().unwrap().clone()
     }
 
-    /// 조건이 참이 될 때까지 기다린다. 2초 안에 참이 되지 않으면 실패한다.
+    /// Waits until the condition holds. Fails if it does not hold within 2 seconds.
     pub(crate) async fn wait_until(&self, what: &str, condition: impl Fn(&Self) -> bool) {
         for _ in 0..400 {
             if condition(self) {
@@ -177,7 +177,7 @@ impl FakeServer {
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        panic!("기다리던 일이 일어나지 않았다: {what}");
+        panic!("the awaited event did not happen: {what}");
     }
 }
 
@@ -206,7 +206,7 @@ async fn serve(mut stream: TcpStream, connection: usize, state: &State) {
     }
 }
 
-/// 응답을 수행한다. 연결을 계속 쓸 수 있으면 참이다.
+/// Carries out a reply. Returns true if the connection can still be used.
 async fn perform(stream: &mut TcpStream, reply: Reply, state: &State) -> bool {
     let mut reply = reply;
     let mut close_after = false;
@@ -222,7 +222,7 @@ async fn perform(stream: &mut TcpStream, reply: Reply, state: &State) -> bool {
             }
             Reply::Close => return false,
             Reply::Stall => {
-                // 상대가 끊을 때까지 기다린다.
+                // Wait until the peer closes the connection.
                 let mut sink = [0_u8; 64];
                 while matches!(stream.read(&mut sink).await, Ok(n) if n > 0) {}
                 return false;
@@ -232,8 +232,8 @@ async fn perform(stream: &mut TcpStream, reply: Reply, state: &State) -> bool {
                 headers,
                 body,
             } => {
-                // 응답이 content-length를 직접 정하면 그 값을 쓴다. 본문보다 길게 정하면
-                // 본문이 다 오지 않는 응답이 된다.
+                // If the reply sets content-length itself, that value is used. Setting it
+                // longer than the body makes a response whose body never fully arrives.
                 let mut head = format!("HTTP/1.1 {status} X\r\n");
                 if !headers.iter().any(|(name, _)| *name == "content-length") {
                     head.push_str(&format!("content-length: {}\r\n", body.len()));
@@ -258,7 +258,7 @@ async fn perform(stream: &mut TcpStream, reply: Reply, state: &State) -> bool {
     }
 }
 
-/// 요청 하나를 읽는다. 연결이 닫혔거나 요청이 깨졌으면 `None`이다.
+/// Reads one request. Returns `None` if the connection was closed or the request is malformed.
 async fn read_request(
     stream: &mut TcpStream,
     buffer: &mut Vec<u8>,

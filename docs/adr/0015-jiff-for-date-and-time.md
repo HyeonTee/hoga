@@ -1,41 +1,41 @@
-# ADR-0015: 날짜와 시각은 jiff의 타입으로 다룬다
+# ADR-0015: Represent dates and times with jiff types
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-공개 API에 날짜와 시각이 나옵니다. 거래일, 일봉의 날짜, 주문 시각, 체결 시각, 토큰의 만료 시각입니다. 증권사는 이 값을 시간대 표시가 없는 한국 시간 문자열로 줍니다(예: `2026-12-18 14:35:11`). 이것을 UTC로 잘못 읽으면 아홉 시간이 어긋납니다.
+Dates and times appear in the public API: trading days, the dates of daily candles, order times, fill times and token expiry times. Brokers give these values as Korean time (KST) strings with no time zone marker (for example `2026-12-18 14:35:11`). Reading one as UTC by mistake is off by nine hours.
 
-한국 시간은 UTC+9로 고정이지만, 해외 주식을 다루면 서머타임이 있는 시간대가 나오므로 시간대 데이터베이스가 필요합니다.
+Korean time is fixed at UTC+9, but overseas stocks bring in time zones with daylight saving time, so a time zone database is needed.
 
-여기 쓰는 타입은 공개 API에 드러나므로 1.0 뒤에는 바꾸기 어렵습니다. 2026-12-17에 확인한 최신 버전은 `jiff` 1.1.1, `chrono` 0.4.46, `time` 0.3.55입니다.
+The types used here appear in the public API, so they are hard to change after 1.0. The latest versions checked on 2026-12-17 were `jiff` 1.1.1, `chrono` 0.4.46 and `time` 0.3.55.
 
-## 결정
+## Decision
 
-- 날짜와 시각은 `jiff`의 타입으로 표현하고 공개 API에 드러냅니다.
-- 뜻에 따라 타입을 나눕니다.
+- Dates and times are represented with `jiff` types, which appear in the public API.
+- The type depends on the meaning.
 
-| 뜻 | 타입 | 예 |
+| Meaning | Type | Examples |
 |---|---|---|
-| 시간대와 무관한 한 시점 | `jiff::Timestamp` | 체결 시각, 주문 시각, 토큰 만료 시각 |
-| 달력의 날짜 | `jiff::civil::Date` | 거래일, 일봉의 날짜 |
-| 시간대가 붙은 시각 | `jiff::ZonedDateTime` | 거래소 현지 시각으로 보여 줄 때 |
+| An instant, independent of time zone | `jiff::Timestamp` | Fill time, order time, token expiry time |
+| A calendar date | `jiff::civil::Date` | Trading day, the date of a daily candle |
+| A time with a time zone attached | `jiff::ZonedDateTime` | Showing a time in the venue's local time |
 
-- 증권사가 준 시간대 없는 문자열은 그 증권사가 쓰는 시간대를 붙여 곧바로 `Timestamp`로 바꿉니다. 시간대 없는 시각(`civil::DateTime`)을 공개 API로 돌려주지 않습니다.
-- 길이(타임아웃, 재시도 간격 같은 설정)는 `std::time::Duration`으로 받습니다.
-- 현재 시각이 필요한 내부 코드는 시각을 인자로 받거나 주입할 수 있게 만들어, 테스트가 실제 시계에 의존하지 않게 합니다.
+- A string with no time zone from a broker has that broker's time zone attached and is converted straight to a `Timestamp`. A time without a time zone (`civil::DateTime`) is never returned through the public API.
+- Durations (settings such as timeouts and retry intervals) are taken as `std::time::Duration`.
+- Internal code that needs the current time takes the time as an argument or allows it to be injected, so that tests do not depend on the real clock.
 
-## 검토한 대안
+## Alternatives considered
 
-- **`chrono`**: 가장 널리 쓰여 사용자 코드에 이미 있을 가능성이 높습니다. 하지만 아직 0.x라서, 주 버전이 바뀌면 hoga도 주 버전을 올려야 합니다.
-- **`time`**: 가볍지만 0.x이고, 시간대 데이터베이스를 따로 붙여야 합니다.
-- **자체 타입만 공개하고 변환은 기능 플래그로**: 외부 크레이트에 묶이지 않지만, 날짜 계산을 hoga가 다시 만들거나 사용자가 매번 변환해야 합니다. `Decimal`을 숨기지 않은 것(ADR-0005)과 같은 이유로 택하지 않습니다.
-- **표준 라이브러리의 `SystemTime`만 사용**: 의존성이 없지만 달력 날짜와 시간대를 표현할 수 없습니다.
+- **`chrono`**: the most widely used, so it is likely to be in user code already. But it is still 0.x, so if its major version changes, hoga's major version has to go up too.
+- **`time`**: lightweight, but it is 0.x and needs a time zone database attached separately.
+- **Exposing only our own types, with conversions behind feature flags**: not tied to an external crate, but either hoga reimplements date arithmetic or users convert every time. Rejected for the same reason `Decimal` is not hidden (ADR-0005).
+- **Only `SystemTime` from the standard library**: no dependency, but it cannot express calendar dates or time zones.
 
-## 결과
+## Consequences
 
-- `jiff`가 공개 API에 드러나는 의존성이 됩니다. 이 크레이트의 주 버전이 오르면 hoga도 주 버전을 올려야 합니다.
-- `jiff` 1.1.1의 라이선스는 `Unlicense OR MIT`이고 요구하는 Rust 버전은 1.85입니다. hoga의 MSRV는 이보다 낮아질 수 없습니다.
-- `chrono`나 `time`을 쓰는 사용자는 변환해야 합니다. 요구가 있으면 변환을 기능 플래그로 추가합니다.
-- 한국 시간 문자열을 직접 해석하던 코드가 사라집니다.
+- `jiff` becomes a dependency that appears in the public API. When that crate's major version goes up, hoga's major version must go up too.
+- `jiff` 1.1.1 is licensed `Unlicense OR MIT` and requires Rust 1.85. hoga's MSRV cannot be lower than that.
+- Users of `chrono` or `time` have to convert. If there is demand, conversions are added behind feature flags.
+- Code that parsed Korean time strings by hand goes away.

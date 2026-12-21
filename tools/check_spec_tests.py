@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""명세의 요구 사항과 테스트 이름이 어긋나지 않는지 본다.
+"""Check that spec requirements and test names agree.
 
-- 명세가 "구현됨"이라고 적은 요구 사항(예: KIS-AUTH-16)마다 다음 중 하나가 있어야 한다.
-  - 그 식별자를 이름에 담은 테스트(`kis_auth_16_…`)
-  - 그 식별자를 적은 문서 주석 안의 예제(컴파일되지 않아야 하는 것을 `compile_fail`로 확인)
-  - 명세의 "코드 검토로 확인하는 요구 사항: …" 줄
-- 테스트 이름이 가리키는 식별자는 명세에 정의되어 있어야 한다.
-- 코드 검토로 확인한다고 적은 식별자는 명세에 정의되어 있어야 하고, 테스트가 생겼으면
-  그 줄에서 빼야 한다.
+- Every requirement a spec marks "Implemented" (for example KIS-AUTH-16) needs one of:
+  - a test whose name carries the ID (`kis_auth_16_…`)
+  - an example in a doc comment that cites the ID (a `compile_fail` example shows that
+    something must not compile)
+  - the spec's "Requirements verified by code review: …" line
+- An ID that a test name points at must be defined in a spec.
+- An ID listed as verified by code review must be defined in a spec, and must come off that
+  line once a test exists.
 
-`--strict`를 주면 어긋남이 있을 때 실패한다. 없으면 경고만 낸다.
+With `--strict` any mismatch fails the run. Without it mismatches are only warnings.
 """
 
 import os
@@ -24,13 +25,13 @@ CODE_DIR = ROOT / "crates"
 DEFINED = re.compile(r"^- \*\*([A-Z]+-[A-Z]+)-(\d+)\*\*", re.MULTILINE)
 RANGE_HEAD = re.compile(r"([A-Z]+-[A-Z]+)-(\d+)(?:~(\d+))?")
 RANGE_TAIL = re.compile(r"\s*,\s*(\d+)(?:~(\d+))?(?![\d-])")
-REVIEWED = re.compile(r"^코드 검토로 확인하는 요구 사항:([^.]*)\.", re.MULTILINE)
+REVIEWED = re.compile(r"^Requirements verified by code review:([^.]*)\.", re.MULTILINE)
 DOC_LINE = re.compile(r"^\s*//[/!]")
 TEST_NAME = re.compile(r"\bfn ((?:kis|core)_[a-z]+)_(\d+)_\w+")
 
 
 def ids_in(text):
-    """`KIS-AUTH-1~5, 10~16, 48` 같은 표기를 식별자 집합으로 푼다."""
+    """Expand a notation such as `KIS-AUTH-1~5, 10~16, 48` into a set of IDs."""
     found = set()
     position = 0
     while True:
@@ -59,11 +60,11 @@ def read_specs():
         here = {(prefix, int(number)) for prefix, number in DEFINED.findall(text)}
         for requirement in here:
             defined[requirement] = path.name
-        rows = [line for line in text.splitlines() if line.startswith("| 구현됨 |")]
+        rows = [line for line in text.splitlines() if line.startswith("| Implemented |")]
         if rows:
             for row in rows:
                 implemented |= ids_in(row) & here
-        elif re.search(r"^- 상태: 구현됨", text, re.MULTILINE):
+        elif re.search(r"^- Status: Implemented", text, re.MULTILINE):
             implemented |= here
         for listed in REVIEWED.findall(text):
             for requirement in ids_in(listed):
@@ -72,7 +73,7 @@ def read_specs():
 
 
 def doc_examples(text):
-    """예제가 든 문서 주석 덩어리에 적힌 식별자."""
+    """IDs cited in doc-comment blocks that contain an example."""
     found, block = set(), []
     for line in text.splitlines() + [""]:
         if DOC_LINE.match(line):
@@ -112,19 +113,19 @@ def main():
     for requirement in sorted(implemented - set(named) - exemplified - set(reviewed)):
         where = f"docs/spec/{defined[requirement]}"
         problems.append(
-            (where, None, f"{label(requirement)}: 구현됨으로 적혀 있지만 가리키는 테스트나 문서 예제가 없습니다")
+            (where, None, f"{label(requirement)}: marked Implemented, but no test or doc example points at it")
         )
 
     for requirement, spec in sorted(reviewed.items()):
         where = f"docs/spec/{spec}"
         if requirement not in defined:
-            problems.append((where, None, f"{label(requirement)}: 코드 검토로 확인한다고 적혀 있지만 명세에 정의가 없습니다"))
+            problems.append((where, None, f"{label(requirement)}: listed as verified by code review, but no spec defines it"))
         elif requirement in named:
-            problems.append((where, None, f"{label(requirement)}: 테스트가 있으므로 코드 검토 목록에서 빼야 합니다"))
+            problems.append((where, None, f"{label(requirement)}: has a test, so take it off the code-review line"))
 
     for requirement in sorted(set(named) - set(defined)):
         path, line = named[requirement]
-        problems.append((str(path), line, f"{label(requirement)}: 테스트가 가리키지만 명세에 정의가 없습니다"))
+        problems.append((str(path), line, f"{label(requirement)}: a test points at it, but no spec defines it"))
 
     for where, line, message in problems:
         if annotate:
@@ -134,10 +135,10 @@ def main():
             print(f"{where}{f':{line}' if line else ''}: {message}")
 
     print(
-        f"요구 사항 {len(defined)}개 중 구현됨 {len(implemented)}개 "
-        f"(테스트 {len(implemented & set(named))}, "
-        f"문서 예제 {len((implemented & exemplified) - set(named))}, "
-        f"코드 검토 {len(set(reviewed) & implemented)}), 어긋남 {len(problems)}개"
+        f"{len(implemented)} of {len(defined)} requirements implemented "
+        f"({len(implemented & set(named))} by test, "
+        f"{len((implemented & exemplified) - set(named))} by doc example, "
+        f"{len(set(reviewed) & implemented)} by code review), {len(problems)} mismatches"
     )
     return 1 if strict and problems else 0
 

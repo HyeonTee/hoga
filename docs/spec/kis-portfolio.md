@@ -1,38 +1,38 @@
-# 한국투자증권 잔고와 보유 종목 조회
+# KIS balance and positions
 
-- 상태: 초안
-- 관련 ADR: ADR-0002, ADR-0003, ADR-0005, ADR-0010, ADR-0011
-- 관련 명세: [core-types](core-types.md), [kis-http](kis-http.md), [kis-client](kis-client.md)
-- 증권사 사실: [docs/brokers/kis.md](../brokers/kis.md)의 "잔고 조회"
+- Status: Draft
+- Related ADRs: ADR-0002, ADR-0003, ADR-0005, ADR-0010, ADR-0011
+- Related specs: [core-types](core-types.md), [kis-http](kis-http.md), [kis-client](kis-client.md)
+- Broker facts: "Balance query" in [docs/brokers/kis.md](../brokers/kis.md)
 
-## 요구 사항별 상태
+## Requirement status
 
-| 상태 | 요구 사항 |
+| Status | Requirements |
 |---|---|
-| 구현됨 | KIS-PORTFOLIO-1~8, 10~17, 20~22 |
-| 구현 전 | 주문 가능 금액 조회, 주문 내역과 체결 내역 조회, 한국투자증권 전용 상세(응답의 나머지 항목) |
+| Implemented | KIS-PORTFOLIO-1~8, 10~17, 20~22 |
+| Not implemented | Orderable amount query, order history and fill history queries, KIS-specific details (the remaining response fields) |
 
-## 범위
+## Scope
 
-다루는 것:
+Covers:
 
-- 국내 주식 계좌 하나의 잔고(현금과 평가 금액)와 보유 종목을 한 번에 조회
+- Querying, in one call, the balance (cash and valuation) and the positions of one domestic stock account at Korea Investment & Securities (KIS)
 
-다루지 않는 것:
+Does not cover:
 
-- 주문 가능 금액, 주문 내역, 체결 내역. 각각의 명세에서 다룹니다.
-- 응답의 나머지 항목(전일·금일 매매 금액, 대출, 대주, 증거금률 등). 한국투자증권 전용 조회로 따로 둡니다.
-- 해외 주식, 선물옵션, 연금 계좌의 전용 조회.
+- Orderable amount, order history, fill history. Each has its own spec.
+- The remaining response fields (previous-day and same-day traded amounts, loans, stock lending, margin rate and so on). These are left for a separate KIS-specific query.
+- Overseas stocks, futures and options, and the dedicated queries for pension accounts.
 
-한국투자증권은 잔고와 보유 종목을 한 응답에 함께 줍니다. 둘을 따로 조회하면 요청이 두 번 나가고 두 값의 시점이 달라지므로, 한 번에 받아 한 값으로 돌려줍니다.
+KIS returns the balance and the positions together in one response. Querying them separately would send two requests and give the two values different points in time, so they are fetched once and returned as one value.
 
-ADR-0002에 따라 `Portfolio`, `Balance`, `Position`은 지금 `hoga-kis`에 있습니다. 두 번째 증권사를 구현한 뒤 겹치는 부분을 `hoga-core`로 올립니다.
+Following ADR-0002, `Portfolio`, `Balance` and `Position` live in `hoga-kis` for now. Once a second broker is implemented, the overlapping parts move up to `hoga-core`.
 
-## 공개 API
+## Public API
 
 ```rust
 impl<M: Mode> Kis<M> {
-    /// 계좌의 잔고와 보유 종목.
+    /// The account's balance and positions.
     pub async fn portfolio(&self, account: &AccountId) -> Result<Portfolio>;
 }
 
@@ -47,12 +47,12 @@ pub struct Portfolio {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Balance {
-    pub deposit: Amount,          // 예수금
-    pub purchase_amount: Amount,  // 보유 종목의 매입 금액 합계
-    pub valuation: Amount,        // 보유 종목의 평가 금액 합계
-    pub profit_loss: Amount,      // 보유 종목의 평가 손익 합계
-    pub total_valuation: Amount,  // 총평가금액
-    pub net_assets: Amount,       // 순자산
+    pub deposit: Amount,          // deposit
+    pub purchase_amount: Amount,  // total purchase amount of the positions
+    pub valuation: Amount,        // total valuation of the positions
+    pub profit_loss: Amount,      // total unrealized profit and loss of the positions
+    pub total_valuation: Amount,  // total valuation of the account
+    pub net_assets: Amount,       // net assets
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,51 +60,51 @@ pub struct Balance {
 pub struct Position {
     pub symbol: Symbol,
     pub name: String,
-    pub quantity: Quantity,           // 보유 수량
-    pub orderable_quantity: Quantity, // 주문 가능 수량
-    pub average_price: Price,         // 매입 평균 가격
-    pub purchase_amount: Amount,      // 매입 금액
-    pub price: Price,                 // 현재가
-    pub valuation: Amount,            // 평가 금액
-    pub profit_loss: Amount,          // 평가 손익
-    pub profit_loss_rate: Percent,    // 평가 손익률
+    pub quantity: Quantity,           // quantity held
+    pub orderable_quantity: Quantity, // orderable quantity
+    pub average_price: Price,         // average purchase price
+    pub purchase_amount: Amount,      // purchase amount
+    pub price: Price,                 // last price
+    pub valuation: Amount,            // valuation
+    pub profit_loss: Amount,          // unrealized profit and loss
+    pub profit_loss_rate: Percent,    // unrealized profit and loss rate
 }
 ```
 
-계좌는 클라이언트가 아니라 호출마다 정합니다. 한 클라이언트로 같은 키에 묶인 여러 계좌를 다룹니다.
+The account is chosen per call, not per client. One client handles several accounts tied to the same key.
 
-## 요구 사항
+## Requirements
 
-### 요청
+### Request
 
-- **KIS-PORTFOLIO-1**: `portfolio`는 모든 모드의 클라이언트에 있다. 조회 전용 클라이언트도 자기 계좌를 볼 수 있다(ADR-0003).
-- **KIS-PORTFOLIO-2**: 계좌번호는 숫자 10자(종합계좌번호 8자와 상품 코드 2자)여야 한다. 아니면 요청을 보내지 않고 `InvalidRequest` 오류를 돌려준다. 상품 코드를 hoga가 대신 채우지 않는다. 오류에는 계좌번호가 들어가지 않는다.
-- **KIS-PORTFOLIO-3**: 요청은 `GET /uapi/domestic-stock/v1/trading/inquire-balance`다. `tr_id`는 모의투자에서 `VTTC8434R`, 실전에서 `TTTC8434R`이며 클라이언트의 모드에서 정해진다. 쿼리는 다음과 같다.
+- **KIS-PORTFOLIO-1**: `portfolio` exists on clients of every mode. A read-only client can also see its own account (ADR-0003).
+- **KIS-PORTFOLIO-2**: The account number must be 10 digits (the 8-digit account number and the 2-digit product code). Otherwise an `InvalidRequest` error is returned without sending a request. hoga does not fill in the product code on the caller's behalf. The error does not contain the account number.
+- **KIS-PORTFOLIO-3**: The request is `GET /uapi/domestic-stock/v1/trading/inquire-balance`. `tr_id` is `VTTC8434R` for paper trading and `TTTC8434R` for live, and is determined by the client's mode. The query parameters are as follows.
 
-  | 이름 | 값 | 뜻 |
+  | Name | Value | Meaning |
   |---|---|---|
-  | `CANO` | 계좌번호의 앞 8자 | 종합계좌번호 |
-  | `ACNT_PRDT_CD` | 계좌번호의 뒤 2자 | 상품 코드 |
-  | `AFHR_FLPR_YN` | `N` | 시간외 단일가가 아닌 기본 가격 |
-  | `OFL_YN` | 빈 값 | |
-  | `INQR_DVSN` | `02` | 종목별 |
+  | `CANO` | First 8 characters of the account number | The 8-digit account number |
+  | `ACNT_PRDT_CD` | Last 2 characters of the account number | Product code |
+  | `AFHR_FLPR_YN` | `N` | Regular price, not the after-hours single price |
+  | `OFL_YN` | Empty | |
+  | `INQR_DVSN` | `02` | By symbol |
   | `UNPR_DVSN` | `01` | |
-  | `FUND_STTL_ICLD_YN` | `N` | 펀드 결제분 제외 |
+  | `FUND_STTL_ICLD_YN` | `N` | Exclude fund settlement amounts |
   | `FNCG_AMT_AUTO_RDPT_YN` | `N` | |
-  | `PRCS_DVSN` | `00` | 전일 매매 포함 |
-  | `CTX_AREA_FK100`, `CTX_AREA_NK100` | 첫 쪽은 빈 값 | 연속 조회의 위치 |
+  | `PRCS_DVSN` | `00` | Include the previous day's trades |
+  | `CTX_AREA_FK100`, `CTX_AREA_NK100` | Empty for the first page | Continuation key |
 
-- **KIS-PORTFOLIO-4**: 요청은 조회다. 호출 제한기를 거치고 설정한 정책에 따라 재시도한다(kis-http). 쪽마다 따로 조회다.
-- **KIS-PORTFOLIO-5**: 응답의 `tr_cont` 헤더가 `M`이나 `F`이면 다음 쪽이 있다. 다음 쪽은 요청 헤더 `tr_cont`를 `N`으로 두고, 응답 본문의 `ctx_area_fk100`과 `ctx_area_nk100`을 받은 그대로 쿼리에 넣어 요청한다(KIS-HTTP-39). 그 밖의 값이거나 헤더가 없으면 마지막 쪽이다.
-- **KIS-PORTFOLIO-6**: 100쪽을 받고도 다음 쪽이 있으면 `Decode` 오류다. 증권사가 끝을 알리지 않아도 끝없이 요청하지 않는다. 다음 쪽이 있다는 응답에 위치 값이 없어도 `Decode` 오류다.
-- **KIS-PORTFOLIO-7**: `portfolio`의 future는 `Send`다. 중간에 버려도 클라이언트의 상태가 깨지지 않는다.
-- **KIS-PORTFOLIO-8**: 계좌번호는 쿼리 문자열로만 나간다. `tracing`과 오류에는 들어가지 않는다(KIS-HTTP-60~62).
+- **KIS-PORTFOLIO-4**: The request is a query. It goes through the rate limiter and is retried according to the configured policy (kis-http). Each page is a separate query.
+- **KIS-PORTFOLIO-5**: If the response's `tr_cont` header is `M` or `F`, there is a next page. The next page is requested with the request header `tr_cont` set to `N` and with `ctx_area_fk100` and `ctx_area_nk100` from the response body put into the query parameters exactly as received (KIS-HTTP-39). With any other value, or without the header, it is the last page.
+- **KIS-PORTFOLIO-6**: If there is still a next page after 100 pages have been received, the result is a `Decode` error. Requests do not go on forever even if the broker never signals the end. If a response that says there is a next page has no continuation keys, that is also a `Decode` error.
+- **KIS-PORTFOLIO-7**: The future returned by `portfolio` is `Send`. Dropping it partway does not corrupt the client's state.
+- **KIS-PORTFOLIO-8**: The account number leaves only in the query string. It does not appear in `tracing` or in errors (KIS-HTTP-60~62).
 
-### 응답
+### Response
 
-- **KIS-PORTFOLIO-10**: 잔고는 응답의 `output2` 배열의 첫 항목에서 읽는다. 여러 쪽이면 `output2`에 항목이 있는 첫 쪽의 것을 쓴다. 어느 쪽에도 없으면 `Decode` 오류다.
+- **KIS-PORTFOLIO-10**: The balance is read from the first element of the response's `output2` array. With several pages, the one from the first page whose `output2` has an element is used. If no page has one, the result is a `Decode` error.
 
-  | `Balance`의 항목 | 응답의 항목 | 타입 |
+  | `Balance` field | Response field | Type |
   |---|---|---|
   | `deposit` | `dnca_tot_amt` | `Amount` |
   | `purchase_amount` | `pchs_amt_smtl_amt` | `Amount` |
@@ -113,11 +113,11 @@ pub struct Position {
   | `total_valuation` | `tot_evlu_amt` | `Amount` |
   | `net_assets` | `nass_amt` | `Amount` |
 
-- **KIS-PORTFOLIO-11**: 보유 종목은 모든 쪽의 `output1` 배열을 받은 순서대로 이은 것이다. `output1`이 없거나 비어 있으면 보유 종목이 없는 것이다.
+- **KIS-PORTFOLIO-11**: The positions are the `output1` arrays of all pages joined in the order received. If `output1` is missing or empty, there are no positions.
 
-  | `Position`의 항목 | 응답의 항목 | 타입 |
+  | `Position` field | Response field | Type |
   |---|---|---|
-  | `symbol` | `pdno` | `Symbol` (한국 시장) |
+  | `symbol` | `pdno` | `Symbol` (Korean market) |
   | `name` | `prdt_name` | `String` |
   | `quantity` | `hldg_qty` | `Quantity` |
   | `orderable_quantity` | `ord_psbl_qty` | `Quantity` |
@@ -128,43 +128,43 @@ pub struct Position {
   | `profit_loss` | `evlu_pfls_amt` | `Amount` |
   | `profit_loss_rate` | `evlu_pfls_rt` | `Percent` |
 
-- **KIS-PORTFOLIO-12**: 위 표의 항목이 없거나, 문자열이 아니거나, 그 타입으로 해석할 수 없으면 `Decode` 오류다. 오류에는 항목의 이름만 담고 값은 담지 않는다. 일부만 채운 결과를 돌려주지 않는다.
-- **KIS-PORTFOLIO-13**: 숫자는 부동소수점을 거치지 않고 십진 타입으로 바꾼다(ADR-0005).
-- **KIS-PORTFOLIO-14**: 보유 수량이 0인 항목도 그대로 돌려준다. 한국투자증권은 당일 전량 매도한 종목을 수량 0으로 며칠 더 보여 준다. 거르는 것은 호출한 쪽의 선택이다.
-- **KIS-PORTFOLIO-15**: 표에 없는 항목과 모르는 항목은 무시한다. 항목이 늘어도 실패하지 않는다.
-- **KIS-PORTFOLIO-16**: `Portfolio`의 `account`는 요청한 계좌다. 응답에는 계좌번호가 없다.
-- **KIS-PORTFOLIO-17**: 종목 이름은 받은 그대로 담되 앞뒤 공백은 뗀다.
+- **KIS-PORTFOLIO-12**: If a field in the tables above is missing, is not a string, or cannot be parsed as its type, the result is a `Decode` error. The error carries only the field's name, not its value. A partially filled result is not returned.
+- **KIS-PORTFOLIO-13**: Numbers are converted to decimal types without passing through floating point (ADR-0005).
+- **KIS-PORTFOLIO-14**: An entry with a held quantity of 0 is returned as is. KIS keeps showing a symbol that was sold in full that day, with a quantity of 0, for a few more days. Filtering is the caller's choice.
+- **KIS-PORTFOLIO-15**: Fields not in the tables and unknown fields are ignored. Added fields do not cause a failure.
+- **KIS-PORTFOLIO-16**: `account` in `Portfolio` is the requested account. The response has no account number.
+- **KIS-PORTFOLIO-17**: The symbol name is stored as received, with leading and trailing whitespace trimmed.
 
-### 타입
+### Types
 
-- **KIS-PORTFOLIO-20**: `Portfolio`, `Balance`, `Position`은 `Clone`, `Debug`, `PartialEq`, `Eq`이고 `#[non_exhaustive]`다.
-- **KIS-PORTFOLIO-21**: `Portfolio`의 `Debug` 출력에는 계좌번호의 뒤 네 자리만 나온다(CORE-TYPE-42). 금액과 수량은 가리지 않는다. 그 값을 기록할지는 `Portfolio`를 가진 쪽이 정한다.
-- **KIS-PORTFOLIO-22**: hoga는 `Portfolio`의 내용을 `tracing`에 남기지 않는다(ADR-0011).
+- **KIS-PORTFOLIO-20**: `Portfolio`, `Balance` and `Position` are `Clone`, `Debug`, `PartialEq` and `Eq`, and are `#[non_exhaustive]`.
+- **KIS-PORTFOLIO-21**: The `Debug` output of `Portfolio` shows only the last four digits of the account number (CORE-TYPE-42). Amounts and quantities are not masked. Whether to log those values is decided by whoever holds the `Portfolio`.
+- **KIS-PORTFOLIO-22**: hoga does not write the contents of `Portfolio` to `tracing` (ADR-0011).
 
-## 오류
+## Errors
 
-| 상황 | 분류 |
+| Situation | Classification |
 |---|---|
-| 계좌번호가 숫자 10자가 아님 | `InvalidRequest` (요청을 보내지 않음) |
-| 증권사가 계좌번호를 받아들이지 않음 (`OPSQ2000`) | `InvalidRequest` |
-| 필수 쿼리 항목이 빠짐 (`OPSQ2001`) | `InvalidRequest` |
-| 응답의 모양이 예상과 다름, 쪽이 끝나지 않음 | `Decode` |
-| 그 밖 | kis-http와 kis-auth의 분류 |
+| Account number is not 10 digits | `InvalidRequest` (no request sent) |
+| Broker does not accept the account number (`OPSQ2000`) | `InvalidRequest` |
+| Required query parameter missing (`OPSQ2001`) | `InvalidRequest` |
+| Response shape differs from what is expected, pages never end | `Decode` |
+| Anything else | Classification from kis-http and kis-auth |
 
-## 경계 조건
+## Edge cases
 
-- **쪽 사이의 시점**: 보유 종목이 한 쪽을 넘으면(모의투자 20개, 실전 50개) 쪽마다 따로 요청합니다. 그 사이에 체결이 있으면 쪽들이 서로 다른 시점의 값일 수 있습니다. 모의투자에서는 쪽 사이에 호출 간격 1초가 들어갑니다.
-- **쪽을 받다 실패한 경우**: 어느 쪽이든 실패하면 전체가 실패합니다. 받은 쪽만 돌려주지 않습니다.
-- **상품 코드**: 모의투자 서버는 상품 코드를 `99`로 보내도 같은 응답을 줍니다. 실전에서도 그런지는 모릅니다. hoga는 상품 코드를 검사하거나 채우지 않고 받은 대로 보냅니다.
-- **주식이 아닌 상품**: 종목 코드가 `Symbol`의 형식(숫자와 영문 대문자 12자 이하)에 맞지 않는 보유 상품이 있으면 `Decode` 오류입니다. 그런 상품이 실제로 오는지는 확인하지 못했습니다.
-- **손익률의 단위**: `profit_loss_rate`는 백분율입니다(`Percent`).
+- **Point in time across pages**: When the positions exceed one page (20 on paper trading, 50 on live), each page is requested separately. If a fill happens in between, the pages may hold values from different points in time. On paper trading, the 1-second call interval falls between pages.
+- **Failure while fetching pages**: If any page fails, the whole query fails. The pages already received are not returned on their own.
+- **Product code**: The paper server gives the same response even when the product code is sent as `99`. Whether live does the same is unknown. hoga neither checks nor fills in the product code and sends it as received.
+- **Products that are not stocks**: If a held product's symbol code does not fit the format of `Symbol` (digits and uppercase letters, 12 characters or fewer), the result is a `Decode` error. Whether such products actually arrive has not been verified.
+- **Unit of the profit and loss rate**: `profit_loss_rate` is a percentage (`Percent`).
 
-## 검증 방법
+## Verification
 
-루프백의 가짜 서버로 확인합니다. 잔고(`output2`)의 응답 자료는 모의투자에서 받은 응답에서 항목의 이름과 값의 형태만 남긴 것입니다. 보유 종목(`output1`)의 자료는 공식 예제의 항목 이름으로 지어낸 것이며, 값의 형태가 2026-12-21에 모의투자에서 받은 응답(보유 종목 1개)과 같은 것을 확인했습니다.
+Verified with a fake server on loopback. The fixture for the balance (`output2`) is a response received from paper trading, reduced to the field names and the form of the values. The fixture for the positions (`output1`) is made up from the field names in the official example, and the form of its values was confirmed to match a response received from paper trading on 2026-12-21 (one position).
 
-## 열린 질문
+## Open questions
 
-- 잔고 조회의 연속 조회가 공식 예제대로 동작하는지. 보유 종목이 20개를 넘는 계좌가 있어야 확인할 수 있습니다. 같은 방식의 연속 조회는 당일 주문 조회에서 확인했습니다([증권사 사실](../brokers/kis.md)).
-- `dnca_tot_amt`(예수금총금액)가 주문에 쓸 수 있는 금액과 어떻게 다른지. 주문 가능 금액 조회를 구현할 때 확인합니다.
-- 실전 환경에서 응답이 같은지. 실전 키로 확인합니다.
+- Whether continuation of the balance query works as in the official example. Verifying it needs an account with more than 20 positions. The same style of continuation has been verified on the today's orders query ([broker facts](../brokers/kis.md)).
+- How `dnca_tot_amt` (total deposit amount) differs from the amount available for orders. To be verified when the orderable amount query is implemented.
+- Whether the response is the same in the live environment. To be verified with a live key.

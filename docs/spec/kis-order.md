@@ -1,36 +1,36 @@
-# 한국투자증권 주문, 정정, 취소, 당일 주문 조회
+# KIS orders: place, amend, cancel and today's orders
 
-- 상태: 초안
-- 관련 ADR: ADR-0002, ADR-0003, ADR-0004, ADR-0006, ADR-0007, ADR-0010, ADR-0011, ADR-0015
-- 관련 명세: [core-types](core-types.md), [core-mode](core-mode.md), [kis-http](kis-http.md), [kis-portfolio](kis-portfolio.md)
-- 증권사 사실: [docs/brokers/kis.md](../brokers/kis.md)의 "주문", "정정과 취소", "당일 주문 조회"
+- Status: Draft
+- Related ADRs: ADR-0002, ADR-0003, ADR-0004, ADR-0006, ADR-0007, ADR-0010, ADR-0011, ADR-0015
+- Related specs: [core-types](core-types.md), [core-mode](core-mode.md), [kis-http](kis-http.md), [kis-portfolio](kis-portfolio.md)
+- Broker facts: "Placing orders", "Amending and cancelling" and "Today's orders" in [docs/brokers/kis.md](../brokers/kis.md)
 
-## 요구 사항별 상태
+## Requirement status
 
-| 상태 | 요구 사항 |
+| Status | Requirements |
 |---|---|
-| 구현됨 | KIS-ORDER-1~6, 10~19, 20~23, 30~34, 40~43, 50~59, 60~65 |
-| 구현 전 | 일부 수량의 정정과 취소, 주문 유형을 바꾸는 정정, 지정가와 시장가 밖의 주문 유형, 신용 주문, 예약 주문, 지난 날의 주문 조회 |
+| Implemented | KIS-ORDER-1~6, 10~19, 20~23, 30~34, 40~43, 50~59, 60~65 |
+| Not implemented | Amending and cancelling part of the quantity, amending to a different order type, order types other than limit and market, credit orders, reserved orders, querying orders of past days |
 
-## 범위
+## Scope
 
-다루는 것:
+Covers:
 
-- 국내 주식의 현금 매수와 매도 주문 (지정가, 시장가)
-- 접수된 주문의 정정(남은 수량 전부의 가격)과 취소(남은 수량 전부)
-- 오늘 낸 주문의 조회
-- 결과를 모르는 주문을 주문 내역과 대조해 후보를 찾는 것(ADR-0007)
+- Cash buy and sell orders for domestic stocks at Korea Investment & Securities (KIS) (limit, market)
+- Amending an accepted order (the price of the whole remaining quantity) and cancelling it (the whole remaining quantity)
+- Querying the orders placed today
+- Reconciling an order with an unknown outcome against the order history to find candidates (ADR-0007)
 
-다루지 않는 것:
+Does not cover:
 
-- 일부 수량만 정정하거나 취소하는 것. 일부를 정정하면 원주문과 새 주문이 함께 살아 있게 되어 추적할 주문이 둘이 됩니다. 필요해지면 메서드를 더합니다.
-- 정정으로 주문 유형을 바꾸는 것(지정가에서 시장가로). 모의투자에서 확인하지 못했습니다.
-- 조건부지정가, 최유리, 최우선, IOC, FOK 같은 주문 유형과 신용, 예약 주문.
-- 실시간 체결 통보.
+- Amending or cancelling only part of the quantity. Amending part of an order leaves the original order and the new order both alive, so there are two orders to track. A method will be added when it is needed.
+- Changing the order type by amending (from limit to market). It could not be verified on paper trading.
+- Order types such as conditional limit, best price, top priority, IOC and FOK, and credit and reserved orders.
+- Realtime order updates.
 
-ADR-0002에 따라 주문과 응답의 타입은 지금 `hoga-kis`에 있습니다. 두 번째 증권사를 구현한 뒤 겹치는 부분을 `hoga-core`로 올립니다. `Routing`만 기반 타입이라 `hoga-core`에 있습니다(CORE-TYPE-50~52).
+Following ADR-0002, the order and response types live in `hoga-kis` for now. Once a second broker is implemented, the overlapping parts move up to `hoga-core`. Only `Routing` is a foundation type and so lives in `hoga-core` (CORE-TYPE-50~52).
 
-## 공개 API
+## Public API
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,21 +39,21 @@ pub enum Side { Buy, Sell }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum OrderType {
-    Limit(Price), // 지정가. 가격이 반드시 있다
-    Market,       // 시장가. 가격이 있을 수 없다
+    Limit(Price), // limit: always has a price
+    Market,       // market: cannot have a price
 }
 
-/// 보낼 주문. 만들 때 검사를 마친 값이다.
+/// An order to send. It was validated when it was built.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Order { /* 종목, 방향, 수량, 주문 유형, 라우팅 */ }
+pub struct Order { /* symbol, side, quantity, order type, routing */ }
 
 impl Order {
     pub fn buy(symbol: Symbol, quantity: Quantity) -> OrderBuilder;
     pub fn sell(symbol: Symbol, quantity: Quantity) -> OrderBuilder;
 
-    /// 특정 거래소로 보낸다. 기본은 한국거래소다.
+    /// Sends the order to a specific venue. The default is KRX.
     pub fn on(self, venue: Venue) -> Self;
-    /// 증권사의 자동주문전송(SOR)에 맡긴다.
+    /// Leaves the order to the broker's smart order routing (SOR).
     pub fn smart(self) -> Self;
 
     pub fn symbol(&self) -> Symbol;
@@ -63,21 +63,21 @@ impl Order {
     pub fn routing(&self) -> Routing;
 }
 
-/// 주문 유형을 아직 고르지 않은 주문. 이것으로는 주문을 보낼 수 없다.
+/// An order whose order type has not been chosen yet. It cannot be sent.
 #[must_use]
-pub struct OrderBuilder { /* 종목, 방향, 수량 */ }
+pub struct OrderBuilder { /* symbol, side, quantity */ }
 
 impl OrderBuilder {
     pub fn limit(self, price: Price) -> Result<Order>;
     pub fn market(self) -> Result<Order>;
 }
 
-/// 접수된 주문을 가리키는 값. 정정과 취소에 쓴다.
+/// A reference to an accepted order. Used to amend and cancel.
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct OrderRef { /* 계좌, 주문 지점 번호, 주문번호, 라우팅 */ }
+pub struct OrderRef { /* account, branch number, order number, routing */ }
 
 impl OrderRef {
-    /// 저장해 둔 조각으로 되살린다.
+    /// Restores a reference from stored parts.
     pub fn new(account: AccountId, branch: &str, number: &str, routing: Routing) -> Result<Self>;
     pub fn account(&self) -> &AccountId;
     pub fn branch(&self) -> &str;
@@ -86,18 +86,19 @@ impl OrderRef {
 }
 
 impl<M: OrdersAllowed> Kis<M> {
-    /// 주문을 낸다. 접수된 주문을 가리키는 값을 돌려준다.
+    /// Places an order. Returns a reference to the accepted order.
     pub async fn place(&self, account: &AccountId, order: &Order) -> Result<OrderRef>;
-    /// 남은 수량 전부의 가격을 바꾼다. 새 주문을 가리키는 값을 돌려준다.
+    /// Changes the price of the whole remaining quantity. Returns a reference to the new order.
     pub async fn amend(&self, order: &OrderRef, price: Price) -> Result<OrderRef>;
-    /// 남은 수량 전부를 취소한다.
+    /// Cancels the whole remaining quantity.
     pub async fn cancel(&self, order: &OrderRef) -> Result<()>;
 }
 
 impl<M: Mode> Kis<M> {
-    /// 오늘 낸 주문. 정정과 취소도 한 줄씩 들어 있다.
+    /// The orders placed today. Amendments and cancellations each appear as a row too.
     pub async fn orders(&self, account: &AccountId) -> Result<Vec<OrderRecord>>;
-    /// 오늘 낸 주문 가운데 그 주문과 조건이 같은 것. 결과를 모르는 주문의 후보다.
+    /// The orders placed today that match that order's terms: the candidates for an order with
+    /// an unknown outcome.
     pub async fn find_orders(&self, account: &AccountId, order: &Order, since: Timestamp)
         -> Result<Vec<OrderRecord>>;
 }
@@ -111,191 +112,191 @@ pub enum OrderKind { New, Amend, Cancel }
 pub struct OrderRecord {
     pub order: OrderRef,
     pub kind: OrderKind,
-    pub original: Option<String>,          // 정정·취소의 대상이 된 주문의 번호
-    pub ordered_at: Timestamp,             // 주문 시각
+    pub original: Option<String>,          // number of the order that was amended or cancelled
+    pub ordered_at: Timestamp,             // order time
     pub symbol: Symbol,
     pub name: String,
     pub side: Side,
-    pub quantity: Quantity,                // 주문 수량
-    pub price: Option<Price>,              // 주문 가격. 시장가와 취소는 없다
-    pub filled_quantity: Quantity,         // 체결 수량
-    pub average_fill_price: Option<Price>, // 평균 체결 가격. 체결이 없으면 없다
-    pub filled_amount: Amount,             // 체결 금액
-    pub remaining_quantity: Quantity,      // 남은 수량(미체결)
-    pub canceled_quantity: Quantity,       // 취소가 확인된 수량
-    pub rejected_quantity: Quantity,       // 거부된 수량
+    pub quantity: Quantity,                // ordered quantity
+    pub price: Option<Price>,              // order price; none for market orders and cancellations
+    pub filled_quantity: Quantity,         // filled quantity
+    pub average_fill_price: Option<Price>, // average fill price; none if there is no fill
+    pub filled_amount: Amount,             // filled amount
+    pub remaining_quantity: Quantity,      // remaining (unfilled) quantity
+    pub canceled_quantity: Quantity,       // quantity whose cancellation is confirmed
+    pub rejected_quantity: Quantity,       // rejected quantity
 }
 ```
 
-## 요구 사항
+## Requirements
 
-### 주문 값
+### Order values
 
-- **KIS-ORDER-1**: 주문은 `Order::buy`나 `Order::sell`로 시작해 `limit`이나 `market`으로 끝내야 만들어진다. `OrderBuilder`는 주문이 아니므로, 주문 유형을 고르지 않은 채 `place`에 넘기는 코드는 컴파일되지 않는다. 지정가는 가격을 반드시 가지고 시장가는 가격을 가질 수 없다(`OrderType`).
-- **KIS-ORDER-2**: 수량은 1 이상의 정수여야 한다. 0이거나 소수 부분이 있으면 `limit`과 `market`이 `InvalidRequest` 오류를 돌려준다.
-- **KIS-ORDER-3**: 지정가의 가격은 0보다 커야 한다. 아니면 `limit`이 `InvalidRequest` 오류를 돌려준다. 호가 단위와 상·하한가는 검사하지 않는다. 종목과 가격대에 따라 달라지므로 증권사의 판정에 맡긴다.
-- **KIS-ORDER-4**: 주문의 라우팅은 기본이 한국거래소다(ADR-0004). `on`과 `smart`로 바꾼다.
-- **KIS-ORDER-5**: `Order`는 `Clone`, `Debug`, `PartialEq`, `Eq`다. 담은 값은 접근 메서드로 읽는다. 항목을 직접 바꿀 수 없으므로 검사를 통과하지 않은 주문은 존재하지 않는다.
-- **KIS-ORDER-6**: `Side`는 `Buy`와 `Sell`뿐이며 늘어나지 않는다. `OrderType`은 늘어날 수 있다(`#[non_exhaustive]`).
+- **KIS-ORDER-1**: An order is built only by starting with `Order::buy` or `Order::sell` and finishing with `limit` or `market`. `OrderBuilder` is not an order, so code that passes one to `place` without choosing an order type does not compile. A limit order always has a price and a market order cannot have one (`OrderType`).
+- **KIS-ORDER-2**: The quantity must be an integer of at least 1. If it is 0 or has a fractional part, `limit` and `market` return an `InvalidRequest` error.
+- **KIS-ORDER-3**: The price of a limit order must be greater than 0. Otherwise `limit` returns an `InvalidRequest` error. Tick size and the upper and lower price limits are not checked. They depend on the symbol and the price band, so the decision is left to the broker.
+- **KIS-ORDER-4**: The default routing of an order is KRX (ADR-0004). `on` and `smart` change it.
+- **KIS-ORDER-5**: `Order` is `Clone`, `Debug`, `PartialEq` and `Eq`. Its values are read through accessor methods. Fields cannot be changed directly, so an order that has not passed validation does not exist.
+- **KIS-ORDER-6**: `Side` has only `Buy` and `Sell` and will not grow. `OrderType` may grow (`#[non_exhaustive]`).
 
-### 주문 내기
+### Placing orders
 
-- **KIS-ORDER-10**: `place`, `amend`, `cancel`은 주문 권한이 있는 모드(`Paper`, `LiveTrading`)의 클라이언트에만 있다. `Kis<LiveReadOnly>`로 부르는 코드는 컴파일되지 않는다(ADR-0006).
-- **KIS-ORDER-11**: 계좌번호는 숫자 10자여야 한다(KIS-PORTFOLIO-2와 같다). 종목은 한국 시장의 것이어야 하고, 라우팅은 이 버전이 아는 것이어야 한다. 어긋나면 요청을 보내지 않고 `InvalidRequest`(계좌)나 `Unsupported`(종목, 라우팅) 오류를 돌려준다. 이 오류는 주문이 접수되지 않았음을 알려 준다(`order_definitely_not_placed`).
-- **KIS-ORDER-12**: 요청은 `POST /uapi/domestic-stock/v1/trading/order-cash`다. `tr_id`는 클라이언트의 모드와 주문의 방향에서 정해진다.
+- **KIS-ORDER-10**: `place`, `amend` and `cancel` exist only on clients of a mode with order permission (`Paper`, `LiveTrading`). Code that calls them on `Kis<LiveReadOnly>` does not compile (ADR-0006).
+- **KIS-ORDER-11**: The account number must be 10 digits (same as KIS-PORTFOLIO-2). The symbol must be on the Korean market, and the routing must be one this version knows. Otherwise an `InvalidRequest` (account) or `Unsupported` (symbol, routing) error is returned without sending a request. This error reports that the order was not accepted (`order_definitely_not_placed`).
+- **KIS-ORDER-12**: The request is `POST /uapi/domestic-stock/v1/trading/order-cash`. `tr_id` is determined by the client's mode and the order's side.
 
-  | | 매수 | 매도 |
+  | | Buy | Sell |
   |---|---|---|
-  | 모의투자 | `VTTC0012U` | `VTTC0011U` |
-  | 실전 | `TTTC0012U` | `TTTC0011U` |
+  | Paper trading | `VTTC0012U` | `VTTC0011U` |
+  | Live | `TTTC0012U` | `TTTC0011U` |
 
-  본문은 JSON 객체이고 값은 모두 문자열이다.
+  The body is a JSON object and every value is a string.
 
-  | 이름 | 값 |
+  | Name | Value |
   |---|---|
-  | `CANO` | 계좌번호의 앞 8자 |
-  | `ACNT_PRDT_CD` | 계좌번호의 뒤 2자 |
-  | `PDNO` | 종목 코드 |
-  | `ORD_DVSN` | 지정가 `00`, 시장가 `01` |
-  | `ORD_QTY` | 수량 |
-  | `ORD_UNPR` | 지정가의 가격. 시장가는 `0` |
-  | `EXCG_ID_DVSN_CD` | 한국거래소 `KRX`, 넥스트레이드 `NXT`, 자동주문전송 `SOR` |
-  | `SLL_TYPE`, `CNDT_PRIC` | 빈 값 |
+  | `CANO` | First 8 characters of the account number |
+  | `ACNT_PRDT_CD` | Last 2 characters of the account number |
+  | `PDNO` | Symbol code |
+  | `ORD_DVSN` | `00` for limit, `01` for market |
+  | `ORD_QTY` | Quantity |
+  | `ORD_UNPR` | Price of a limit order. `0` for market |
+  | `EXCG_ID_DVSN_CD` | `KRX` for KRX, `NXT` for NXT, `SOR` for smart order routing |
+  | `SLL_TYPE`, `CNDT_PRIC` | Empty |
 
-- **KIS-ORDER-13**: 주문, 정정, 취소는 변경 요청이다. 한 번만 보내고 어떤 경우에도 다시 보내지 않는다(ADR-0007, KIS-HTTP-43~49). 재시도 정책은 적용되지 않는다.
-- **KIS-ORDER-14**: 증권사가 접수하면 응답의 `output`에서 `KRX_FWDG_ORD_ORGNO`(주문 지점 번호)와 `ODNO`(주문번호)를 읽어 `OrderRef`를 돌려준다. 계좌와 라우팅은 보낸 것을 담는다. 접수는 체결이 아니다. 시장가 주문도 같은 응답을 받으며, 체결은 `orders`로 확인한다.
-- **KIS-ORDER-15**: 접수 응답에서 두 번호를 읽지 못하면 `OrderOutcomeUnknown` 오류다. 주문은 접수됐지만 가리킬 번호를 모르기 때문이다(KIS-HTTP-47).
-- **KIS-ORDER-16**: 증권사가 변경 요청을 거부했고 그 코드가 kis-http의 공통 분류에 없으면 `OrderRejected`다. 증권사의 코드와 메시지는 `Error::broker`에 그대로 담긴다. 거부된 주문은 접수되지 않았다(`order_definitely_not_placed`가 참). 공통 분류에 있는 코드(호출 제한, 인증 등)는 그 분류를 따르며 이때도 접수되지 않았다.
-- **KIS-ORDER-17**: hoga는 종목이 그 거래소에서 거래되는지, 모드가 그 거래소를 지원하는지를 미리 검사하지 않는다(ADR-0004). 모의투자에서 넥스트레이드로 보낸 주문은 증권사가 거부하며 `OrderRejected`가 된다.
-- **KIS-ORDER-18**: 세 메서드의 future는 `Send`다. 보내기 전에 버리면 요청은 나가지 않는다. 보내기 시작한 뒤에 버리면 응답까지 받고 결과를 기록한다(KIS-HTTP-48, 49).
-- **KIS-ORDER-19**: 보낸 뒤 버려진 변경 요청이 접수되면, 그 주문번호를 `tracing`에 `warn` 수준으로 남긴다(ADR-0007). 계좌번호는 남기지 않는다. 버려지지 않은 요청의 주문번호는 hoga가 기록하지 않는다. 돌려받은 쪽이 정한다.
+- **KIS-ORDER-13**: Placing, amending and cancelling are mutations. They are sent once and are never resent under any circumstances (ADR-0007, KIS-HTTP-43~49). The retry policy does not apply.
+- **KIS-ORDER-14**: When the broker accepts the order, `KRX_FWDG_ORD_ORGNO` (the branch number) and `ODNO` (the order number) are read from the response's `output` and an `OrderRef` is returned. The account and the routing are the ones that were sent. Accepted does not mean filled. A market order gets the same response, and fills are checked with `orders`.
+- **KIS-ORDER-15**: If the two numbers cannot be read from the acceptance response, the result is an `OrderOutcomeUnknown` error, because the order was accepted but the number that refers to it is unknown (KIS-HTTP-47).
+- **KIS-ORDER-16**: If the broker rejects a mutation and its code is not in the common classification of kis-http, the result is `OrderRejected`. The broker's code and message are carried in `Error::broker` as is. A rejected order was not accepted (`order_definitely_not_placed` is true). A code that is in the common classification (rate limit, authentication and so on) follows that classification, and in that case too the order was not accepted.
+- **KIS-ORDER-17**: hoga does not check in advance whether the symbol trades on that venue or whether the mode supports that venue (ADR-0004). An order sent to NXT on paper trading is rejected by the broker and becomes `OrderRejected`.
+- **KIS-ORDER-18**: The futures of the three methods are `Send`. If one is dropped before sending, the request does not go out. If it is dropped after sending has started, the response is still received and the result is logged (KIS-HTTP-48, 49).
+- **KIS-ORDER-19**: When a mutation that was dropped after being sent is accepted, its order number is written to `tracing` at the `warn` level (ADR-0007). The account number is not written. hoga does not log the order number of a request that was not dropped. That is decided by whoever receives it.
 
-### 주문을 가리키는 값
+### Order references
 
-- **KIS-ORDER-20**: `OrderRef`는 정정과 취소에 필요한 것을 모두 담는다. 계좌, 주문 지점 번호, 주문번호, 라우팅이다. 그래서 `amend`와 `cancel`은 계좌나 거래소를 따로 받지 않고, 다른 계좌나 다른 거래소의 값과 섞어 보낼 수 없다(ADR-0004).
-- **KIS-ORDER-21**: `OrderRef::new`는 저장해 둔 조각으로 값을 되살린다. 주문 지점 번호와 주문번호는 ASCII 숫자 1자 이상 20자 이하여야 하고, 계좌번호는 숫자 10자여야 한다. 어긋나면 `InvalidRequest` 오류이며 메시지에 받은 값이 들어가지 않는다.
-- **KIS-ORDER-22**: 번호는 증권사가 준 표기 그대로 담는다. 주문번호는 앞을 0으로 채운 10자다. 두 `OrderRef`는 네 값이 모두 같을 때 같다.
-- **KIS-ORDER-23**: `OrderRef`는 `Clone`, `Eq`, `Hash`다. `Debug` 출력에는 계좌번호의 뒤 네 자리만 나오고(CORE-TYPE-42) 두 번호와 라우팅은 그대로 나온다.
+- **KIS-ORDER-20**: `OrderRef` holds everything needed to amend and cancel: the account, the branch number, the order number and the routing. So `amend` and `cancel` do not take an account or a venue separately, and a reference cannot be sent mixed with another account's or another venue's values (ADR-0004).
+- **KIS-ORDER-21**: `OrderRef::new` restores a value from stored parts. The branch number and the order number must each be 1 to 20 ASCII digits, and the account number must be 10 digits. Otherwise the result is an `InvalidRequest` error, and its message does not contain the values received.
+- **KIS-ORDER-22**: The numbers are stored exactly as the broker wrote them. The order number is 10 characters, left-padded with zeros. Two `OrderRef`s are equal when all four values are equal.
+- **KIS-ORDER-23**: `OrderRef` is `Clone`, `Eq` and `Hash`. Its `Debug` output shows only the last four digits of the account number (CORE-TYPE-42) and shows the two numbers and the routing in full.
 
-### 정정
+### Amending
 
-- **KIS-ORDER-30**: `amend`는 주문의 남은 수량 전부의 가격을 바꾼다. 가격은 0보다 커야 하며 아니면 요청을 보내지 않고 `InvalidRequest` 오류다.
-- **KIS-ORDER-31**: 요청은 `POST /uapi/domestic-stock/v1/trading/order-rvsecncl`이고 `tr_id`는 모의투자 `VTTC0013U`, 실전 `TTTC0013U`다. 본문은 다음과 같다.
+- **KIS-ORDER-30**: `amend` changes the price of the whole remaining quantity of an order. The price must be greater than 0; otherwise the result is an `InvalidRequest` error without sending a request.
+- **KIS-ORDER-31**: The request is `POST /uapi/domestic-stock/v1/trading/order-rvsecncl` and `tr_id` is `VTTC0013U` for paper trading and `TTTC0013U` for live. The body is as follows.
 
-  | 이름 | 정정 | 취소 |
+  | Name | Amend | Cancel |
   |---|---|---|
-  | `CANO`, `ACNT_PRDT_CD` | `OrderRef`의 계좌 | 같음 |
-  | `KRX_FWDG_ORD_ORGNO` | 주문 지점 번호 | 같음 |
-  | `ORGN_ODNO` | 주문번호 | 같음 |
+  | `CANO`, `ACNT_PRDT_CD` | Account of the `OrderRef` | Same |
+  | `KRX_FWDG_ORD_ORGNO` | Branch number | Same |
+  | `ORGN_ODNO` | Order number | Same |
   | `ORD_DVSN` | `00` | `00` |
   | `RVSE_CNCL_DVSN_CD` | `01` | `02` |
   | `ORD_QTY` | `0` | `0` |
-  | `ORD_UNPR` | 새 가격 | `0` |
+  | `ORD_UNPR` | New price | `0` |
   | `QTY_ALL_ORD_YN` | `Y` | `Y` |
-  | `EXCG_ID_DVSN_CD` | `OrderRef`의 라우팅 | 같음 |
+  | `EXCG_ID_DVSN_CD` | Routing of the `OrderRef` | Same |
 
-- **KIS-ORDER-32**: 정정이 접수되면 증권사는 새 주문번호를 준다. `amend`는 그 번호를 담은 새 `OrderRef`를 돌려주며 계좌와 라우팅은 원주문의 것이다. 다음 정정과 취소는 새 값으로 한다.
-- **KIS-ORDER-33**: 정정된 원주문의 `OrderRef`로 다시 정정하거나 취소하면 증권사가 거부하고 `OrderRejected`가 된다. hoga는 어떤 값이 낡았는지 기억하지 않는다.
-- **KIS-ORDER-34**: 응답과 오류의 처리는 주문과 같다(KIS-ORDER-13~16, 18, 19).
+- **KIS-ORDER-32**: When an amendment is accepted, the broker issues a new order number. `amend` returns a new `OrderRef` holding that number, with the account and the routing of the original order. Later amendments and cancellations use the new value.
+- **KIS-ORDER-33**: Amending or cancelling again with the `OrderRef` of an original order that has been amended is rejected by the broker and becomes `OrderRejected`. hoga does not remember which values are stale.
+- **KIS-ORDER-34**: Responses and errors are handled as for placing an order (KIS-ORDER-13~16, 18, 19).
 
-### 취소
+### Cancelling
 
-- **KIS-ORDER-40**: `cancel`은 주문의 남은 수량 전부를 취소한다. 요청의 본문은 KIS-ORDER-31의 표와 같다.
-- **KIS-ORDER-41**: 취소가 접수되면 `Ok(())`다. 증권사는 취소에도 번호를 주지만 그 번호로 할 수 있는 일이 없으므로 돌려주지 않는다. 취소의 기록은 `orders`에서 볼 수 있다.
-- **KIS-ORDER-42**: 이미 모두 체결됐거나 취소된 주문의 취소는 증권사가 거부하고 `OrderRejected`가 된다.
-- **KIS-ORDER-43**: 응답과 오류의 처리는 주문과 같다(KIS-ORDER-13, 16, 18, 19). 접수 응답을 읽지 못해도 취소는 접수된 것이므로 `OrderOutcomeUnknown`이 아니라 `Ok(())`다.
+- **KIS-ORDER-40**: `cancel` cancels the whole remaining quantity of an order. The request body is as in the table of KIS-ORDER-31.
+- **KIS-ORDER-41**: When the cancellation is accepted, the result is `Ok(())`. The broker issues a number for a cancellation too, but nothing can be done with that number, so it is not returned. The record of the cancellation can be seen in `orders`.
+- **KIS-ORDER-42**: Cancelling an order that is already fully filled or cancelled is rejected by the broker and becomes `OrderRejected`.
+- **KIS-ORDER-43**: Responses and errors are handled as for placing an order (KIS-ORDER-13, 16, 18, 19). If the acceptance response cannot be read, the cancellation was still accepted, so the result is `Ok(())`, not `OrderOutcomeUnknown`.
 
-### 당일 주문 조회
+### Today's orders
 
-- **KIS-ORDER-50**: `orders`는 모든 모드의 클라이언트에 있다(ADR-0003). 한국 시각(UTC+9)으로 오늘 낸 주문을 모두 돌려준다. 순서는 증권사가 준 순서이며 최근 것이 먼저다.
-- **KIS-ORDER-51**: 요청은 `GET /uapi/domestic-stock/v1/trading/inquire-daily-ccld`다. `tr_id`는 모의투자 `VTTC0081R`, 실전 `TTTC0081R`이다. 쿼리는 다음과 같다.
+- **KIS-ORDER-50**: `orders` exists on clients of every mode (ADR-0003). It returns all orders placed today in Korean time (KST, UTC+9). The order is the one the broker gives, most recent first.
+- **KIS-ORDER-51**: The request is `GET /uapi/domestic-stock/v1/trading/inquire-daily-ccld`. `tr_id` is `VTTC0081R` for paper trading and `TTTC0081R` for live. The query parameters are as follows.
 
-  | 이름 | 값 | 뜻 |
+  | Name | Value | Meaning |
   |---|---|---|
-  | `CANO`, `ACNT_PRDT_CD` | 계좌번호의 앞 8자와 뒤 2자 | |
-  | `INQR_STRT_DT`, `INQR_END_DT` | 오늘 (`YYYYMMDD`) | |
-  | `SLL_BUY_DVSN_CD` | `00` | 매도와 매수 모두 |
-  | `CCLD_DVSN` | `00` | 체결과 미체결 모두 |
-  | `INQR_DVSN` | `00` | 역순 |
-  | `INQR_DVSN_3` | `00` | 전체 |
-  | `PDNO`, `ORD_GNO_BRNO`, `ODNO`, `INQR_DVSN_1` | 빈 값 | |
-  | `CTX_AREA_FK100`, `CTX_AREA_NK100` | 첫 쪽은 빈 값 | 연속 조회의 위치 |
+  | `CANO`, `ACNT_PRDT_CD` | First 8 and last 2 characters of the account number | |
+  | `INQR_STRT_DT`, `INQR_END_DT` | Today (`YYYYMMDD`) | |
+  | `SLL_BUY_DVSN_CD` | `00` | Both sells and buys |
+  | `CCLD_DVSN` | `00` | Both filled and unfilled |
+  | `INQR_DVSN` | `00` | Reverse order |
+  | `INQR_DVSN_3` | `00` | All |
+  | `PDNO`, `ORD_GNO_BRNO`, `ODNO`, `INQR_DVSN_1` | Empty | |
+  | `CTX_AREA_FK100`, `CTX_AREA_NK100` | Empty for the first page | Continuation key |
 
-- **KIS-ORDER-52**: 요청은 조회이며 쪽마다 호출 제한기를 거치고 정책에 따라 재시도한다. 계좌번호의 검사(KIS-PORTFOLIO-2), 연속 조회(KIS-PORTFOLIO-5), 100쪽 상한과 위치 값이 없을 때의 오류(KIS-PORTFOLIO-6)는 잔고 조회와 같다.
-- **KIS-ORDER-53**: 주문은 `output1` 배열에서 읽는다. 주문이 없으면 빈 `Vec`이다. `output1`이 없어도 빈 `Vec`이다.
+- **KIS-ORDER-52**: The request is a query; each page goes through the rate limiter and is retried according to the policy. Validation of the account number (KIS-PORTFOLIO-2), continuation (KIS-PORTFOLIO-5), and the 100-page cap and the error when the continuation keys are missing (KIS-PORTFOLIO-6) are the same as for the balance query.
+- **KIS-ORDER-53**: Orders are read from the `output1` array. If there are no orders, the result is an empty `Vec`. If `output1` is missing, the result is also an empty `Vec`.
 
-  | `OrderRecord`의 항목 | 응답의 항목 |
+  | `OrderRecord` field | Response field |
   |---|---|
-  | `order` | `ord_gno_brno`, `odno`, `excg_id_dvsn_cd`와 요청한 계좌 |
-  | `original` | `orgn_odno`. 비었거나 0뿐이면 없음 |
-  | `ordered_at` | `ord_dt`(`YYYYMMDD`)와 `ord_tmd`(`HHMMSS`). 한국 시각으로 읽는다 |
-  | `symbol`, `name` | `pdno`, `prdt_name`(앞뒤 공백을 뗀다) |
-  | `side` | `sll_buy_dvsn_cd`. `01` 매도, `02` 매수 |
+  | `order` | `ord_gno_brno`, `odno`, `excg_id_dvsn_cd` and the requested account |
+  | `original` | `orgn_odno`. None if empty or all zeros |
+  | `ordered_at` | `ord_dt` (`YYYYMMDD`) and `ord_tmd` (`HHMMSS`), read as Korean time (KST) |
+  | `symbol`, `name` | `pdno`, `prdt_name` (leading and trailing whitespace trimmed) |
+  | `side` | `sll_buy_dvsn_cd`. `01` sell, `02` buy |
   | `quantity` | `ord_qty` |
-  | `price` | `ord_unpr`. 0이면 없음 |
+  | `price` | `ord_unpr`. None if 0 |
   | `filled_quantity` | `tot_ccld_qty` |
-  | `average_fill_price` | `avg_prvs`. 0이면 없음 |
+  | `average_fill_price` | `avg_prvs`. None if 0 |
   | `filled_amount` | `tot_ccld_amt` |
   | `remaining_quantity` | `rmn_qty` |
   | `canceled_quantity` | `cncl_cfrm_qty` |
   | `rejected_quantity` | `rjct_qty` |
 
-- **KIS-ORDER-54**: `kind`는 이렇게 정한다. `cncl_yn`이 `Y`이면 `Cancel`, 아니고 원주문이 있으면 `Amend`, 둘 다 아니면 `New`다.
-- **KIS-ORDER-55**: `order`의 라우팅은 `excg_id_dvsn_cd`에서 읽는다. `KRX`, `NXT`, `SOR`이다. 돌려받은 `OrderRecord::order`는 그대로 `amend`와 `cancel`에 쓸 수 있다.
-- **KIS-ORDER-56**: 읽는 항목이 없거나 값을 해석할 수 없으면(모르는 매수·매도 코드, 모르는 거래소, 날짜나 시각이 아닌 값 포함) 전체가 `Decode` 오류다. 오류는 항목의 이름을 알려 주고 값은 담지 않는다. 읽지 않는 항목과 모르는 항목은 무시한다.
-- **KIS-ORDER-57**: 수는 부동소수점을 거치지 않는다.
-- **KIS-ORDER-58**: `OrderRecord`와 `OrderKind`는 `Clone`, `Debug`, `PartialEq`, `Eq`이고 `#[non_exhaustive]`다. `Debug` 출력에는 계좌번호의 뒤 네 자리만 나온다.
-- **KIS-ORDER-59**: `orders`의 future는 `Send`이고 중간에 버려도 된다. 계좌번호와 주문의 내용은 `tracing`과 오류에 들어가지 않는다.
+- **KIS-ORDER-54**: `kind` is decided as follows: `Cancel` if `cncl_yn` is `Y`; otherwise `Amend` if there is an original order; `New` if neither.
+- **KIS-ORDER-55**: The routing of `order` is read from `excg_id_dvsn_cd`. It is `KRX`, `NXT` or `SOR`. A returned `OrderRecord::order` can be passed to `amend` and `cancel` as is.
+- **KIS-ORDER-56**: If a field that is read is missing or its value cannot be parsed (including an unknown buy/sell code, an unknown venue, and a value that is not a date or a time), the whole result is a `Decode` error. The error names the field and does not carry the value. Fields that are not read and unknown fields are ignored.
+- **KIS-ORDER-57**: Numbers do not pass through floating point.
+- **KIS-ORDER-58**: `OrderRecord` and `OrderKind` are `Clone`, `Debug`, `PartialEq` and `Eq`, and are `#[non_exhaustive]`. The `Debug` output shows only the last four digits of the account number.
+- **KIS-ORDER-59**: The future returned by `orders` is `Send` and may be dropped partway. The account number and the contents of the orders do not appear in `tracing` or in errors.
 
-### 결과를 모르는 주문의 대조
+### Reconciling an order with an unknown outcome
 
-- **KIS-ORDER-60**: 주문, 정정, 취소의 `OrderOutcomeUnknown` 오류는 요청을 보내기 시작한 시각을 담는다(`Error::order_sent_at`, KIS-HTTP-58). 접수 응답에서 번호를 읽지 못한 경우(KIS-ORDER-15)도 같다. 오류는 주문의 내용을 담지 않는다. 주문과 계좌는 호출한 쪽이 `place`에 넘긴 값을 그대로 쓴다.
-- **KIS-ORDER-61**: `find_orders`는 `orders`의 결과에서 다음이 모두 맞는 줄만 돌려준다. 새 주문이고(`OrderKind::New`), 종목과 방향과 수량이 같고, 가격이 같다(지정가는 그 가격, 시장가는 가격 없음). 순서는 `orders`와 같다.
-- **KIS-ORDER-62**: 주문 시각이 `since`보다 60초 넘게 이른 줄은 뺀다. 60초는 이 프로그램의 시계와 증권사의 시계가 어긋나는 만큼을 덮는 여유다. 증권사의 주문 시각은 초 단위다.
-- **KIS-ORDER-63**: 라우팅은 비교하지 않는다. 모의투자는 자동주문전송으로 보낸 주문을 한국거래소 주문으로 기록하므로, 비교하면 접수된 주문을 놓친다.
-- **KIS-ORDER-64**: 결과는 후보의 목록이다. 0개, 1개, 여러 개일 수 있고 hoga는 그중 하나를 골라 확정하지 않는다(ADR-0007). `find_orders`는 조회이며 모든 모드에 있고, 요청과 오류는 `orders`와 같다.
-- **KIS-ORDER-65**: 정정과 취소의 결과를 모를 때는 `orders`에서 `original`이 그 주문의 번호인 줄을 찾는다. 정정과 취소는 대상 주문의 번호를 담으므로 조건으로 추정할 필요가 없다. 이를 위한 메서드는 따로 두지 않는다.
+- **KIS-ORDER-60**: The `OrderOutcomeUnknown` error of placing, amending and cancelling carries the time at which sending the request started (`Error::order_sent_at`, KIS-HTTP-58). The same holds when the numbers could not be read from the acceptance response (KIS-ORDER-15). The error does not carry the contents of the order. For the order and the account, the caller uses the values it passed to `place`.
+- **KIS-ORDER-61**: `find_orders` returns only the rows of the `orders` result for which all of the following hold: it is a new order (`OrderKind::New`), the symbol, side and quantity are the same, and the price is the same (that price for a limit order, no price for a market order). The order is the same as in `orders`.
+- **KIS-ORDER-62**: Rows whose order time is more than 60 seconds earlier than `since` are left out. The 60 seconds are a margin that covers the difference between this program's clock and the broker's clock. The broker's order time has a resolution of one second.
+- **KIS-ORDER-63**: The routing is not compared. Paper trading records an order sent through smart order routing as a KRX order, so comparing it would miss an accepted order.
+- **KIS-ORDER-64**: The result is a list of candidates. There may be none, one or several, and hoga does not pick one of them as the answer (ADR-0007). `find_orders` is a query and exists in every mode, and its requests and errors are the same as those of `orders`.
+- **KIS-ORDER-65**: When the outcome of an amendment or a cancellation is unknown, look in `orders` for the row whose `original` is that order's number. Amendments and cancellations carry the number of the order they target, so there is no need to infer from the terms. No separate method is provided for this.
 
-## 오류
+## Errors
 
-| 상황 | 분류 | 주문이 접수됐는가 |
+| Situation | Classification | Was the order accepted? |
 |---|---|---|
-| 수량이나 가격이 규칙에 어긋남 | `InvalidRequest` (`Order`를 만들 때) | 아니오 |
-| 계좌번호가 숫자 10자가 아님 | `InvalidRequest` (요청을 보내지 않음) | 아니오 |
-| 한국 시장의 종목이 아님, 모르는 라우팅 | `Unsupported` (요청을 보내지 않음) | 아니오 |
-| 증권사가 거부함 (숫자 8자 코드 등 공통 분류에 없는 코드) | `OrderRejected` | 아니오 |
-| 음수나 소수 수량 (`IGW00013`), 토큰과 다른 계좌 (`IGW00002`) | `OrderRejected` | 아니오 |
-| 호출 제한, 인증 실패 등 공통 분류의 코드 | 그 분류 | 아니오 |
-| 연결을 맺지 못함 | `Transport` | 아니오 |
-| 보냈으나 확정 응답을 받지 못함, 접수 응답에서 번호를 읽지 못함 | `OrderOutcomeUnknown` | 모름 |
+| Quantity or price breaks the rules | `InvalidRequest` (when building the `Order`) | No |
+| Account number is not 10 digits | `InvalidRequest` (no request sent) | No |
+| Symbol not on the Korean market, unknown routing | `Unsupported` (no request sent) | No |
+| Broker rejects it (a code not in the common classification, such as an 8-digit code) | `OrderRejected` | No |
+| Negative or fractional quantity (`IGW00013`), account different from the token's (`IGW00002`) | `OrderRejected` | No |
+| Code in the common classification, such as rate limit or authentication failure | That classification | No |
+| Connection could not be established | `Transport` | No |
+| Sent but no definite response received, numbers could not be read from the acceptance response | `OrderOutcomeUnknown` | Unknown |
 
-실측한 거부 코드는 [증권사 사실](../brokers/kis.md)에 있습니다. hoga는 이 코드들을 하나씩 분류하지 않습니다. 증권사가 코드를 더해도 주문의 거부는 `OrderRejected`로 남고, 사유는 `Error::broker`의 코드와 메시지로 봅니다.
+The measured rejection codes are in the [broker facts](../brokers/kis.md). hoga does not classify these codes one by one. Even if the broker adds codes, an order rejection stays `OrderRejected`, and the reason is read from the code and message in `Error::broker`.
 
-## 경계 조건
+## Edge cases
 
-- **접수와 체결**: `place`의 성공은 접수입니다. 시장가 주문도 체결을 알려 주지 않습니다. 체결은 `orders`로 확인합니다.
-- **느린 응답**: 장중의 모의투자 서버는 주문 응답에 3~5초가 자주 걸렸고 10초가 걸린 적도 있습니다. 요청 시간 제한을 낮추면 결과 불명이 늘어납니다(kis-http).
-- **모의투자의 거래소**: 모의투자 서버는 넥스트레이드 주문을 거부하고, 자동주문전송(`SOR`)은 접수하되 한국거래소 주문으로 처리합니다. 그 주문은 `orders`에서 한국거래소로 보입니다. 실전에서의 동작은 확인하지 못했습니다.
-- **낡은 `OrderRef`**: 정정하면 원주문의 값은 쓸 수 없게 됩니다. `amend`가 값을 소비하지 않는 것은, 정정이 거부되거나 결과 불명일 때 원주문의 값이 계속 필요하기 때문입니다.
-- **정정과 취소의 경합**: 정정이나 취소를 보내는 사이에 주문이 체결될 수 있습니다. 그러면 증권사가 남은 수량이 없다고 거부합니다.
-- **정정·취소 가능 수량의 사전 조회**: 공식 문서는 정정·취소 전에 가능 수량을 조회하라고 하지만 그 조회는 모의투자에 없습니다. hoga는 미리 조회하지 않고 증권사의 판정을 따릅니다.
-- **`orders`의 쪽**: 한 쪽은 15건입니다(모의투자). 주문이 많으면 쪽마다 호출 간격만큼 걸립니다. 쪽 사이에 주문이 생기면 쪽들이 서로 다른 시점의 값일 수 있습니다.
-- **자정 무렵의 `orders`**: "오늘"은 요청을 만들 때의 한국 날짜입니다.
-- **대조의 시점**: 결과를 모르는 주문은 조금 뒤에야 내역에 나타날 수 있습니다. `find_orders`가 비어 있다고 바로 접수되지 않았다고 볼 수 없습니다. 모의투자에서는 주문 1~2초 뒤의 조회에 그 주문이 있었습니다.
-- **대조의 한계**: 같은 조건의 주문을 60초 안에 여럿 냈다면 후보가 여럿입니다. 자정을 넘기면 어제의 주문은 `orders`에 없으므로 찾지 못합니다.
-- **취소의 줄**: 취소는 `orders`에 `kind`가 `Cancel`이고 가격이 없는 줄로 나옵니다. 원주문의 줄은 `remaining_quantity`가 줄고 `canceled_quantity`가 늡니다.
+- **Accepted and filled**: Success of `place` means accepted. Even a market order does not report a fill. Fills are checked with `orders`.
+- **Slow responses**: During market hours the paper server often took 3 to 5 seconds to respond to an order, and once took 10 seconds. Lowering the request timeout increases unknown outcomes (kis-http).
+- **Venues on paper trading**: The paper server rejects NXT orders, and it accepts smart order routing (`SOR`) but handles the order as a KRX order. That order appears as KRX in `orders`. The behaviour on live has not been verified.
+- **Stale `OrderRef`**: After an amendment the original order's value can no longer be used. `amend` does not consume the value because the original order's value is still needed when the amendment is rejected or its outcome is unknown.
+- **Race between amending and cancelling and a fill**: The order can be filled while an amendment or a cancellation is being sent. The broker then rejects it, saying there is no remaining quantity.
+- **Querying the amendable or cancellable quantity beforehand**: The official documentation says to query the available quantity before amending or cancelling, but that query does not exist on paper trading. hoga does not query in advance and follows the broker's decision.
+- **Pages of `orders`**: One page holds 15 orders (paper trading). With many orders, each page takes one call interval. If an order is placed between pages, the pages may hold values from different points in time.
+- **`orders` around midnight**: "Today" is the Korean date at the time the request is built.
+- **Timing of reconciliation**: An order with an unknown outcome may appear in the history only a little later. An empty `find_orders` result does not immediately mean the order was not accepted. On paper trading, a query 1 to 2 seconds after the order contained it.
+- **Limits of reconciliation**: If several orders with the same terms were placed within 60 seconds, there are several candidates. After midnight, yesterday's orders are not in `orders` and so cannot be found.
+- **Row of a cancellation**: A cancellation appears in `orders` as a row whose `kind` is `Cancel` and which has no price. In the original order's row, `remaining_quantity` decreases and `canceled_quantity` increases.
 
-## 검증 방법
+## Verification
 
-루프백의 가짜 서버로 확인합니다. 응답 자료는 2026-12-21에 모의투자에서 받은 응답에서 항목의 이름과 값의 형태만 남긴 것이며, 계좌번호와 주문번호는 지어낸 값입니다.
+Verified with a fake server on loopback. The fixtures are responses received from paper trading on 2026-12-21, reduced to the field names and the form of the values; the account numbers and order numbers are made up.
 
-컴파일되지 않아야 하는 것(KIS-ORDER-1, 10)은 공개 문서의 `compile_fail` 예제로 확인합니다.
+What must not compile (KIS-ORDER-1, 10) is verified with `compile_fail` examples in the public documentation.
 
-코드 검토로 확인하는 요구 사항: KIS-ORDER-17, 33, 65. 증권사의 판정에 맡기거나 메서드를 두지 않는 것이라 hoga에는 시험할 동작이 없습니다. 실측 기록이 증권사 사실에 있습니다.
+Requirements verified by code review: KIS-ORDER-17, 33, 65. These are left to the broker's decision or deliberately have no method, so hoga has no behaviour to test. The measurements are recorded in the broker facts.
 
-## 열린 질문
+## Open questions
 
-- 실전 환경에서 응답과 거부 코드가 같은지. 실전 키로 확인합니다.
-- 실전에서 넥스트레이드와 자동주문전송 주문의 응답(`SOR_ODNO` 등)과 정정·취소가 어떻게 다른지.
-- 접수 응답의 `ORD_TMD`(주문 시각)를 돌려줄지. 지금은 `orders`의 `ordered_at`으로만 볼 수 있습니다.
-- 부분 체결된 주문의 `orders` 모습. 모의투자에서 1주 주문만 체결해 봤습니다.
+- Whether the responses and rejection codes are the same in the live environment. To be verified with a live key.
+- How the responses (`SOR_ODNO` and so on) and amending and cancelling differ for NXT and smart order routing orders on live.
+- Whether to return `ORD_TMD` (the order time) from the acceptance response. For now it can be seen only through `ordered_at` in `orders`.
+- What a partially filled order looks like in `orders`. Only a 1-share order has been filled on paper trading.

@@ -1,4 +1,4 @@
-//! 파일 저장소 (CORE-TOKEN-2 ~ CORE-TOKEN-7).
+//! The file token store (CORE-TOKEN-2 to CORE-TOKEN-7).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -13,32 +13,34 @@ use super::{BoxFuture, StoredToken, TokenKey, TokenStore};
 use crate::error::{Error, ErrorKind, Result};
 use crate::secret::Secret;
 
-/// 파일 형식의 버전. 형식을 바꾸면 올린다. 모르는 버전의 파일은 없는 것으로 본다.
+/// The version of the file format. Bump it when the format changes. A file with an unknown
+/// version is treated as absent.
 const FORMAT_VERSION: u32 = 1;
 
-/// 임시 파일 이름이 한 프로세스 안에서 겹치지 않게 하는 번호.
+/// A counter that keeps temporary file names from colliding within one process.
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// 읽는 토큰 파일의 최대 크기. 정상 파일은 500바이트 안팎이다.
+/// The largest token file that is read. A normal file is around 500 bytes.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
-/// 임시 파일 이름이 겹칠 때 다른 이름으로 다시 시도하는 횟수.
+/// How many times to try again with a different name when a temporary file name collides.
 const TEMP_ATTEMPTS: u32 = 16;
 
-/// 토큰을 파일에 두는 저장소.
+/// A token store that keeps tokens in files.
 ///
-/// 프로그램을 다시 실행해도 토큰을 다시 발급받지 않게 해 준다. 같은 디렉터리를 쓰는
-/// 여러 프로세스는 토큰을 함께 쓴다.
+/// It saves the program from issuing a new token every time it restarts. Processes that use
+/// the same directory share the tokens.
 ///
-/// 디렉터리 하나를 받아, 토큰 이름마다 파일 하나를 둔다. 파일에는 토큰, 만료 시각,
-/// 형식 버전만 들어가며 앱 키와 시크릿은 들어가지 않는다.
+/// The store takes one directory and keeps one file per token key. A file contains only the
+/// token, the expiry time and the format version. It never contains the app key or the app
+/// secret.
 ///
-/// # 권한
+/// # Permissions
 ///
-/// 유닉스 계열에서는 파일을 소유자만 읽고 쓸 수 있게(`0600`) 만든다. 이미 있는 파일이나
-/// 디렉터리의 권한이 그보다 넓으면 쓰지 않고 오류를 낸다. 권한 모델이 다른
-/// 운영체제에서는 이 검사와 설정을 하지 않으므로, 디렉터리의 접근 권한을 직접 관리해야
-/// 한다.
+/// On Unix-like systems, files are created readable and writable by the owner only (`0600`).
+/// If an existing file or directory has broader permissions, the store does not use it and
+/// returns an error. On operating systems with a different permission model these checks and
+/// settings are skipped, so you must manage access to the directory yourself.
 ///
 /// ```no_run
 /// use hoga_core::FileTokenStore;
@@ -52,15 +54,15 @@ pub struct FileTokenStore {
 }
 
 impl FileTokenStore {
-    /// 토큰 파일을 둘 디렉터리로 저장소를 만든다.
+    /// Creates a store that keeps token files in `dir`.
     ///
-    /// 디렉터리가 없으면 소유자만 접근할 수 있게(`0700`) 만든다.
+    /// If the directory does not exist, it is created accessible by the owner only (`0700`).
     ///
     /// # Errors
     ///
-    /// - 경로가 디렉터리가 아니거나, 소유자 외의 사용자가 쓸 수 있는 디렉터리면
-    ///   [`ErrorKind::Configuration`]
-    /// - 디렉터리를 확인하거나 만들지 못하면 [`ErrorKind::Storage`]
+    /// - [`ErrorKind::Configuration`] if the path is not a directory, or is a directory that
+    ///   users other than the owner can write to
+    /// - [`ErrorKind::Storage`] if the directory cannot be checked or created
     pub fn new(dir: impl Into<PathBuf>) -> Result<Self> {
         let dir = dir.into();
         match fs::metadata(&dir) {
@@ -68,11 +70,11 @@ impl FileTokenStore {
             Ok(_) => {
                 return Err(Error::new(
                     ErrorKind::Configuration,
-                    format!("토큰 저장 경로가 디렉터리가 아닙니다: {}", dir.display()),
+                    format!("token store path is not a directory: {}", dir.display()),
                 ));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => create_private_dir(&dir)?,
-            Err(error) => return Err(storage_error("디렉터리를 확인할 수 없습니다", &dir, error)),
+            Err(error) => return Err(storage_error("cannot check the directory", &dir, error)),
         }
         Ok(Self { dir })
     }
@@ -100,7 +102,7 @@ impl TokenStore for FileTokenStore {
     }
 }
 
-/// 파일에 쓰는 모양. 토큰을 복사하지 않도록 빌려서 쓴다.
+/// The shape written to a file. It borrows the token so that the token is not copied.
 #[derive(Serialize)]
 struct RecordRef<'a> {
     version: u32,
@@ -108,7 +110,7 @@ struct RecordRef<'a> {
     expires_at: u64,
 }
 
-/// 파일에서 읽는 모양. 만료 시각은 유닉스 시각(초)이다.
+/// The shape read from a file. The expiry time is a Unix time in seconds.
 #[derive(Deserialize)]
 struct Record {
     version: u32,
@@ -116,16 +118,17 @@ struct Record {
     expires_at: u64,
 }
 
-/// 파일 입출력을 비동기 실행기의 작업 스레드 밖에서 돌린다.
+/// Runs file I/O off the worker threads of the async executor.
 async fn run_blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     match tokio::task::spawn_blocking(work).await {
         Ok(result) => result,
-        Err(error) => Err(
-            Error::new(ErrorKind::Storage, "토큰 저장소 작업이 끝나지 못했습니다")
-                .with_source(error),
-        ),
+        Err(error) => Err(Error::new(
+            ErrorKind::Storage,
+            "token store task did not run to completion",
+        )
+        .with_source(error)),
     }
 }
 
@@ -133,15 +136,16 @@ fn load(path: &Path) -> Result<Option<StoredToken>> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(storage_error("토큰 파일을 열 수 없습니다", path, error)),
+        Err(error) => return Err(storage_error("cannot open the token file", path, error)),
     };
-    // 경로가 아니라 연 파일의 권한을 본다. 검사와 읽기 사이에 파일이 바뀌어도 읽는 것은
-    // 검사한 그 파일이다.
+    // Check the permissions of the open file, not of the path. Even if the file is replaced
+    // between the check and the read, what is read is the file that was checked.
     let metadata = file
         .metadata()
-        .map_err(|error| storage_error("토큰 파일을 확인할 수 없습니다", path, error))?;
+        .map_err(|error| storage_error("cannot inspect the token file", path, error))?;
     check_file_permissions(&metadata, path)?;
-    // 일반 파일이 아니거나(FIFO 등) 지나치게 큰 파일은 읽지 않는다 (CORE-TOKEN-7).
+    // A file that is not a regular file (a FIFO, for example) or is far too large is not read
+    // (CORE-TOKEN-7).
     if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
         return Ok(None);
     }
@@ -149,9 +153,9 @@ fn load(path: &Path) -> Result<Option<StoredToken>> {
     let mut contents = Zeroizing::new(Vec::new());
     file.take(MAX_FILE_BYTES)
         .read_to_end(&mut contents)
-        .map_err(|error| storage_error("토큰 파일을 읽을 수 없습니다", path, error))?;
+        .map_err(|error| storage_error("cannot read the token file", path, error))?;
 
-    // 해석할 수 없는 파일은 없는 것으로 본다 (CORE-TOKEN-7).
+    // A file that cannot be decoded is treated as absent (CORE-TOKEN-7).
     let Ok(record) = serde_json::from_slice::<Record>(&contents) else {
         return Ok(None);
     };
@@ -165,7 +169,8 @@ fn load(path: &Path) -> Result<Option<StoredToken>> {
     let Some(expires_at) = expires_at else {
         return Ok(None);
     };
-    // 헤더에 쓸 수 없는 토큰이 든 파일도 없는 것으로 본다. 새로 받은 토큰이 덮어쓴다.
+    // A file whose token cannot be used as a header value is treated as absent too. A newly
+    // issued token will overwrite it.
     Ok(StoredToken::from_secret(token, expires_at).ok())
 }
 
@@ -173,7 +178,7 @@ fn save(path: &Path, token: &StoredToken) -> Result<()> {
     let expires_at = u64::try_from(token.expires_at().as_second()).map_err(|_| {
         Error::new(
             ErrorKind::Storage,
-            "만료 시각이 1970년보다 이른 토큰은 저장할 수 없습니다",
+            "cannot store a token that expires before 1970",
         )
     })?;
     let record = RecordRef {
@@ -181,24 +186,27 @@ fn save(path: &Path, token: &StoredToken) -> Result<()> {
         access_token: token.expose_token(),
         expires_at,
     };
-    let contents =
-        Zeroizing::new(serde_json::to_vec(&record).map_err(|_| {
-            Error::new(ErrorKind::Storage, "토큰을 파일 형식으로 바꿀 수 없습니다")
-        })?);
+    let contents = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| {
+        Error::new(
+            ErrorKind::Storage,
+            "cannot serialize the token to the file format",
+        )
+    })?);
 
-    // 같은 디렉터리의 임시 파일에 다 쓴 뒤 이름을 바꾼다. 도중에 중단되어도 기존 파일은
-    // 온전하다 (CORE-TOKEN-6).
+    // Write everything to a temporary file in the same directory, then rename it. If the
+    // write is interrupted, the existing file stays intact (CORE-TOKEN-6).
     let temp = write_temp_file(path, &contents)
-        .map_err(|error| storage_error("토큰 파일을 쓸 수 없습니다", path, error))?;
+        .map_err(|error| storage_error("cannot write the token file", path, error))?;
     if let Err(error) = fs::rename(&temp, path) {
         let _ = fs::remove_file(&temp);
-        return Err(storage_error("토큰 파일을 쓸 수 없습니다", path, error));
+        return Err(storage_error("cannot write the token file", path, error));
     }
     sync_parent(path);
     Ok(())
 }
 
-/// 이름 바꾸기를 디스크에 남긴다. 실패해도 파일 내용은 이미 온전하므로 무시한다.
+/// Persists the rename to disk. A failure is ignored because the file contents are already
+/// intact.
 fn sync_parent(path: &Path) {
     #[cfg(unix)]
     if let Some(dir) = path.parent()
@@ -214,13 +222,13 @@ fn remove(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(storage_error("토큰 파일을 지울 수 없습니다", path, error)),
+        Err(error) => Err(storage_error("cannot remove the token file", path, error)),
     }
 }
 
 fn temp_path(path: &Path) -> PathBuf {
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    // 컨테이너마다 프로세스 번호가 같을 수 있으므로 시각도 섞는다.
+    // Process ids can be the same across containers, so the time is mixed in as well.
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.subsec_nanos());
@@ -232,7 +240,8 @@ fn temp_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// 새 임시 파일에 쓰고 그 경로를 돌려준다. 다른 프로세스의 임시 파일은 건드리지 않는다.
+/// Writes to a new temporary file and returns its path. Temporary files of other processes
+/// are left untouched.
 fn write_temp_file(path: &Path, contents: &[u8]) -> io::Result<PathBuf> {
     let mut attempts = 0;
     loop {
@@ -276,7 +285,7 @@ fn create_private_dir(dir: &Path) -> Result<()> {
     }
     builder
         .create(dir)
-        .map_err(|error| storage_error("디렉터리를 만들 수 없습니다", dir, error))
+        .map_err(|error| storage_error("cannot create the directory", dir, error))
 }
 
 #[cfg(unix)]
@@ -287,7 +296,7 @@ fn check_dir_permissions(metadata: &fs::Metadata, dir: &Path) -> Result<()> {
         return Err(Error::new(
             ErrorKind::Configuration,
             format!(
-                "토큰 디렉터리를 소유자 외의 사용자가 쓸 수 있습니다: {}",
+                "token directory is writable by users other than the owner: {}",
                 dir.display()
             ),
         ));
@@ -308,7 +317,7 @@ fn check_file_permissions(metadata: &fs::Metadata, path: &Path) -> Result<()> {
         return Err(Error::new(
             ErrorKind::Configuration,
             format!(
-                "토큰 파일을 소유자 외의 사용자가 읽거나 쓸 수 있습니다: {}",
+                "token file is readable or writable by users other than the owner: {}",
                 path.display()
             ),
         ));
@@ -552,7 +561,7 @@ mod tests {
         let store = store_in(&dir);
         let key = key("paper");
         store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
-        // 쓰다가 중단된 프로세스가 남긴 임시 파일.
+        // A temporary file left behind by a process that was interrupted while writing.
         let leftover = dir
             .path()
             .join("tokens")
@@ -651,7 +660,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
-        // 다른 프로세스가 쓰는 중인 임시 파일이라고 본다.
+        // Treat this as a temporary file that another process is still writing.
         let foreign = dir
             .path()
             .join("tokens")
@@ -713,7 +722,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let store = store_in(&dir);
         let key = key("paper");
-        // 토큰 파일이 있어야 할 자리에 디렉터리가 있으면 쓸 수 없다.
+        // If a directory sits where the token file should be, the file cannot be written.
         fs::create_dir(store.path_for(&key)).unwrap();
 
         let error = store.save(&key, &stored(TOKEN, at(100))).await.unwrap_err();

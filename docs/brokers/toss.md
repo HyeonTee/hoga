@@ -1,23 +1,23 @@
-# 토스증권
+# Toss Securities
 
-- 개발자 문서: <https://developers.tossinvest.com>
-- OpenAPI 명세: <https://openapi.tossinvest.com/openapi-docs/latest/openapi.json>
+- Developer documentation: <https://developers.tossinvest.com>
+- OpenAPI spec: <https://openapi.tossinvest.com/openapi-docs/latest/openapi.json>
 
-v0.3 대상입니다. 아래는 지원 범위를 판단하려고 먼저 모은 것이며, 구현 전에 다시 확인해야 합니다. 확인 수준의 뜻은 [README](README.md)를 봅니다.
+Toss Securities is targeted for v0.3. The facts below were collected early to judge the scope of support and must be verified again before implementation. See the [README](README.md) for what the confidence levels mean.
 
-| 사실 | 값 | 확인 수준 | 확인일 | 출처 |
+| Fact | Value | Confidence | Verified on | Source |
 |---|---|---|---|---|
-| 정식 출시 | 2026-08-13, 전체 고객 대상 | 2차 | 2026-12-17 | [아시아경제](https://view.asiae.co.kr/en/article/2026081310375054345) |
-| 제공 범위 | 국내와 미국 주식의 시세, 종목 정보, 계좌, 주문을 하나의 API로 제공 | 2차 | 2026-12-17 | [아시아경제](https://view.asiae.co.kr/en/article/2026081310375054345) |
-| 기계가 읽을 수 있는 명세 | OpenAPI JSON을 공개함 | 2차 | 2026-12-17 | 위 명세 링크 (내용은 아직 읽지 않음) |
-| 인증 방식 | OAuth2 client credentials, 허용 IP 등록 필요 | 2차 | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/toss-securities-open-api-guide-2026) |
-| 계좌 지정 방식 | 계좌 단위 호출에 `X-Tossinvest-Account` 헤더 | 2차 | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/toss-securities-open-api-guide-2026) |
-| 실시간(WebSocket) 제공 여부 | 자료마다 다름. 제공한다는 글과 REST만 제공한다는 글이 함께 있음 | 미확인 | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/toss-open-api-websocket-realtime-2026) |
-| 모의투자 제공 여부 | | 미확인 | | |
-| 명세 파일의 재배포와 코드 생성 허용 조건 | | 미확인 | | |
+| General availability | 2026-08-13, for all customers | Secondary | 2026-12-17 | [Asia Economy](https://view.asiae.co.kr/en/article/2026081310375054345) |
+| Coverage | One API provides market data, symbol information, accounts and orders for Korean and US stocks | Secondary | 2026-12-17 | [Asia Economy](https://view.asiae.co.kr/en/article/2026081310375054345) |
+| Machine-readable spec | An OpenAPI JSON file is published | Secondary | 2026-12-17 | The spec link above (contents not read yet) |
+| Authentication | OAuth2 client credentials; allowed IP addresses must be registered | Secondary | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/toss-securities-open-api-guide-2026) |
+| How the account is specified | An `X-Tossinvest-Account` header on account-level calls | Secondary | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/toss-securities-open-api-guide-2026) |
+| Whether realtime (WebSocket) is offered | Sources disagree. Some say it is offered, others say only REST is offered | Unverified | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/toss-open-api-websocket-realtime-2026) |
+| Whether paper trading is offered | | Unverified | | |
+| Terms for redistributing the spec file and generating code from it | | Unverified | | |
 
-## hoga에 주는 영향
+## Impact on hoga
 
-- 실시간 제공 여부가 확정되지 않았으므로 `Realtime` 구현 여부는 v0.3 착수 때 정합니다(ADR-0003).
-- 모의투자가 없다면 빌더에 `Paper` 모드가 없고 `.live()`를 호출해야 합니다(ADR-0006).
-- OpenAPI 명세가 있으므로 README의 설계 원칙 5번(공식 명세에서 타입 생성)을 처음 적용할 후보입니다. 재배포 조건을 먼저 확인합니다(ADR-0013).
+- Whether realtime is offered is not settled, so whether to implement `Realtime` is decided when v0.3 work starts (ADR-0003).
+- If there is no paper trading, the builder has no `Paper` mode and `.live()` must be called (ADR-0006).
+- Because an OpenAPI spec exists, Toss Securities is the first candidate for applying design principle 5 in the README (generate types from the official spec). The redistribution terms are checked first (ADR-0013).

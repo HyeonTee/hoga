@@ -1,6 +1,8 @@
-//! 호가창 조회의 테스트. 이름의 `kis_book_N`은 명세의 `KIS-BOOK-N`을 가리킨다.
+//! Tests for the order book query. `kis_book_N` in a test name refers to `KIS-BOOK-N` in the
+//! spec.
 //!
-//! 응답 자료는 2026-12-21 장중에 모의투자에서 받은 응답에서 값만 남긴 것이다.
+//! The fixtures are responses received from the paper server during market hours on 2026-12-21,
+//! reduced to their values.
 
 use std::time::Duration;
 
@@ -17,8 +19,8 @@ const ASK_QUANTITIES: [u32; 10] = [
 ];
 const BID_QUANTITIES: [u32; 10] = [7277, 5619, 4891, 4457, 4963, 4145, 4067, 3185, 892, 7092];
 
-/// 삼성전자의 한국거래소 `output1`. 매도는 181000부터 100원씩 오르고 매수는 180900부터
-/// 100원씩 내린다. 읽지 않는 항목도 남겨 두었다.
+/// The KRX `output1` for Samsung Electronics. Asks rise from 181000 in steps of 100 won and bids
+/// fall from 180900 in steps of 100 won. Fields that are not read are kept.
 fn samsung_levels() -> Value {
     let mut output = json!({
         "aspr_acpt_hour": "120103",
@@ -39,7 +41,7 @@ fn samsung_levels() -> Value {
         fields.insert(format!("bidp{level}"), json!((180_900 - step).to_string()));
         fields.insert(format!("askp_rsqn{level}"), json!(ask.to_string()));
         fields.insert(format!("bidp_rsqn{level}"), json!(bid.to_string()));
-        // 잔량 증감. 이름의 앞부분이 잔량과 같다.
+        // Change in quantity. The name begins the same way as the quantity field.
         fields.insert(format!("askp_rsqn_icdc{level}"), json!("35"));
         fields.insert(format!("bidp_rsqn_icdc{level}"), json!("-2000"));
     }
@@ -76,7 +78,7 @@ fn samsung_reply() -> Reply {
     success(&samsung_levels(), &samsung_summary())
 }
 
-/// 없는 종목의 응답. `output1`이 비고 `output2`에서 종목 코드가 빠진다.
+/// The response for a missing symbol. `output1` is empty and `output2` has no symbol code.
 fn missing_reply() -> Reply {
     success(
         &json!({}),
@@ -88,7 +90,7 @@ fn samsung() -> Symbol {
     Symbol::kr("005930").unwrap()
 }
 
-/// 토큰을 받은 클라이언트. 호출 제한은 꺼 둔다.
+/// A client that already holds a token. The rate limit is turned off.
 async fn client_with(
     server: &FakeServer,
     retry: RetryPolicy,
@@ -108,7 +110,8 @@ async fn client(server: &FakeServer, replies: impl IntoIterator<Item = Reply>) -
     client_with(server, RetryPolicy::none(), replies).await
 }
 
-/// 가짜 서버가 받은 조회 요청의 대상(경로와 쿼리). 토큰 발급 요청은 뺀다.
+/// The targets (path and query string) of the queries the fake server received. Token issuance
+/// requests are left out.
 fn targets(server: &FakeServer) -> Vec<String> {
     server
         .requests()
@@ -144,7 +147,7 @@ fn level(price: u32, quantity: u32) -> Level {
     }
 }
 
-// ---- 요청 ----
+// ---- Requests ----
 
 #[test]
 fn kis_book_1_every_mode_can_ask_for_an_order_book() {
@@ -154,7 +157,7 @@ fn kis_book_1_every_mode_can_ask_for_an_order_book() {
         assert_send(&kis.order_book_on(Symbol::kr("005930").unwrap(), Venue::Nxt));
     }
 
-    // 컴파일되면 통과다. 세 모드 모두에 메서드가 있다.
+    // Compiling is passing. All three modes have the methods.
     let _ = check::<Paper>;
     let _ = check::<LiveReadOnly>;
     let _ = check::<LiveTrading>;
@@ -244,8 +247,9 @@ async fn kis_book_3_a_failed_query_is_retried_by_the_configured_policy() {
 
 #[tokio::test]
 async fn kis_book_4_every_source_that_exists_today_becomes_a_request() {
-    // 한국 시장이 아닌 종목과 모르는 거래소는 `hoga-core`의 `#[non_exhaustive]` enum에
-    // 항목이 생겨야 만들 수 있다. 지금 만들 수 있는 값은 모두 요청이 된다.
+    // A symbol outside the Korean market or an unknown venue cannot be built until the
+    // `#[non_exhaustive]` enums in `hoga-core` gain variants. Every value that can be built today
+    // becomes a request.
     let server = FakeServer::start().await;
     let kis = client(&server, [samsung_reply(), samsung_reply(), samsung_reply()]).await;
 
@@ -268,7 +272,7 @@ async fn kis_book_4_every_source_that_exists_today_becomes_a_request() {
     );
 }
 
-// ---- 응답 ----
+// ---- Responses ----
 
 #[tokio::test]
 async fn kis_book_10_the_measured_response_becomes_an_order_book() {
@@ -293,7 +297,7 @@ async fn kis_book_11_levels_keep_the_order_of_their_numbers() {
     assert_eq!(asks, ASK_QUANTITIES.map(Quantity::from));
     assert_eq!(bids, BID_QUANTITIES.map(Quantity::from));
 
-    // 값이 뒤섞여 와도 다시 매기지 않는다. 번호가 순서다.
+    // Values that arrive shuffled are not re-ranked. The number is the order.
     let swapped = with(samsung_levels(), "askp1", json!("999000"));
     let book = book_of(success(&swapped, &samsung_summary()))
         .await
@@ -308,7 +312,7 @@ async fn kis_book_12_levels_without_a_price_are_left_out() {
     for name in ["askp9", "askp10", "askp_rsqn9", "askp_rsqn10"] {
         levels = with(levels, name, json!("0"));
     }
-    // 가격이 0이면 잔량이 적혀 있어도 호가가 아니다.
+    // A price of 0 is not a level even when a quantity is given.
     levels = with(levels, "bidp10", json!("0"));
 
     let book = book_of(success(&levels, &samsung_summary())).await.unwrap();
@@ -317,7 +321,7 @@ async fn kis_book_12_levels_without_a_price_are_left_out() {
     assert_eq!(book.asks[7], level(181_700, 9617));
     assert_eq!(book.bids.len(), 9);
 
-    // 한쪽이 통째로 비어도 호가창이다.
+    // It is still an order book when one side is entirely empty.
     let mut levels = samsung_levels();
     for number in 1..=10 {
         levels = with(levels, &format!("askp{number}"), json!("0"));
@@ -348,7 +352,7 @@ async fn kis_book_14_a_response_without_the_code_is_not_found() {
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert!(!error.is_retryable());
 
-    // 다른 항목의 모양보다 먼저 본다.
+    // This is checked before the shape of any other field.
     for reply in [
         success(&json!("x"), &json!({"stck_shrn_iscd": ""})),
         success(&json!({"askp1": 1}), &json!({"stck_shrn_iscd": null})),
@@ -389,7 +393,7 @@ async fn kis_book_16_each_field_is_required() {
 
         assert_eq!(error.kind(), ErrorKind::Decode, "{name}");
         assert!(
-            error.to_string().contains(&format!("{name} ")),
+            error.to_string().contains(&format!("`{name}`")),
             "{name}: {error}"
         );
     }
@@ -423,7 +427,7 @@ async fn kis_book_16_malformed_values_are_decode_errors_that_hide_the_value() {
         }
     }
 
-    // 가격이 0이라 담지 않을 단계의 잔량도 읽을 수 있어야 한다.
+    // The quantity of a level that will be left out for its price of 0 must still be readable.
     let levels = with(samsung_levels(), "askp10", json!("0"));
     let levels = with(levels, "askp_rsqn10", json!("x"));
     let error = book_of(success(&levels, &samsung_summary()))

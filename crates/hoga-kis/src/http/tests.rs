@@ -1,4 +1,4 @@
-//! 가짜 서버를 상대로 한 HTTP 계층의 시험.
+//! Tests of the HTTP layer against the fake server.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -47,7 +47,7 @@ impl TokenSource for FixedToken {
     }
 }
 
-/// 거부당할 때마다 다음 토큰을 내주는 곳. 거부된 토큰을 적어 둔다.
+/// Hands out the next token each time one is rejected, and records the rejected tokens.
 struct RotatingTokens {
     current: AtomicUsize,
     rejected: std::sync::Mutex<Vec<String>>,
@@ -97,7 +97,7 @@ async fn kis_auth_51_a_query_rejected_for_its_token_is_resent_once_with_a_new_to
         let server = FakeServer::start().await;
         server.script([Reply::json(500, rejection), Reply::ok()]);
         let tokens = RotatingTokens::new();
-        // 재시도를 꺼도 이 재전송은 나간다.
+        // This resend goes out even with retries turned off.
         let transport = Setup::new(&server.url())
             .tokens(Arc::clone(&tokens))
             .build();
@@ -129,7 +129,7 @@ async fn kis_auth_51_a_second_token_rejection_is_an_auth_error() {
     assert_eq!(error.kind(), ErrorKind::Auth);
     assert_eq!(error.broker().unwrap().code(), "EGW00121");
     assert_eq!(server.requests().len(), 2);
-    // 두 번째로 거부된 토큰도 버린다 (KIS-AUTH-50).
+    // The token rejected second is discarded too (KIS-AUTH-50).
     assert_eq!(tokens.dropped(), ["Bearer token-1", "Bearer token-2"]);
 }
 
@@ -163,7 +163,7 @@ async fn kis_auth_51_the_error_of_a_failed_reissue_comes_back() {
                 if self.0.load(Ordering::SeqCst) == 0 {
                     bearer(TOKEN)
                 } else {
-                    Err(Error::new(ErrorKind::RateLimited, "발급이 막혀 있습니다"))
+                    Err(Error::new(ErrorKind::RateLimited, "issuance is blocked"))
                 }
             })
         }
@@ -203,7 +203,7 @@ async fn kis_auth_52_a_mutation_rejected_for_its_token_is_not_resent() {
     assert_eq!(server.requests().len(), 1);
     assert_eq!(tokens.dropped(), ["Bearer token-1"]);
 
-    // 다음 요청은 새 토큰으로 나간다.
+    // The next request goes out with a new token.
     transport.mutate::<Out>(order()).await.unwrap();
     assert_eq!(sent_tokens(&server), ["Bearer token-1", "Bearer token-2"]);
 }
@@ -221,7 +221,7 @@ async fn kis_auth_52_the_token_is_dropped_even_when_nobody_waits_for_the_mutatio
         tokio::time::timeout(Duration::from_millis(30), transport.mutate::<Out>(order())).await;
     assert!(abandoned.is_err());
     server
-        .wait_until("응답을 보냄", |server| server.responses() == 1)
+        .wait_until("the response was sent", |server| server.responses() == 1)
         .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -232,7 +232,7 @@ struct NoToken;
 
 impl TokenSource for NoToken {
     fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>> {
-        Box::pin(async { Err(Error::new(ErrorKind::Auth, "토큰을 얻지 못했습니다")) })
+        Box::pin(async { Err(Error::new(ErrorKind::Auth, "could not get a token")) })
     }
 
     fn rejected<'a>(&'a self, _: &'a HeaderValue) -> BoxFuture<'a, ()> {
@@ -262,11 +262,11 @@ struct RejectingLimiter;
 
 impl Limiter for RejectingLimiter {
     fn acquire(&self, _: RequestClass) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async { Err(Error::new(ErrorKind::RateLimited, "한도에 도달했습니다")) })
+        Box::pin(async { Err(Error::new(ErrorKind::RateLimited, "the limit was reached")) })
     }
 }
 
-/// 열어 줄 때까지 모든 요청을 붙잡아 두는 제한기.
+/// A rate limiter that holds every request until it is opened.
 struct GatedLimiter {
     gate: Semaphore,
     waiting: AtomicUsize,
@@ -361,7 +361,7 @@ fn order() -> Request<Mutation> {
     .unwrap()
 }
 
-/// 아무도 듣지 않는 루프백 주소.
+/// A loopback address nobody is listening on.
 async fn closed_address() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -371,11 +371,11 @@ async fn closed_address() -> String {
 
 fn assert_no_secrets(text: &str) {
     for secret in [APP_KEY, APP_SECRET, TOKEN, "eyJ0", ACCOUNT, "005930"] {
-        assert!(!text.contains(secret), "{secret}이(가) 드러났다: {text}");
+        assert!(!text.contains(secret), "{secret} was exposed: {text}");
     }
 }
 
-// ---- 요청 구성 ----
+// ---- Building requests ----
 
 #[tokio::test]
 async fn kis_http_3_every_request_carries_the_required_headers() {
@@ -451,7 +451,7 @@ async fn kis_http_6_redirects_are_not_followed() {
     assert_eq!(server.requests().len(), 1);
 }
 
-// ---- 연결 ----
+// ---- Connections ----
 
 #[tokio::test]
 async fn kis_http_12_queries_reuse_a_connection() {
@@ -496,12 +496,12 @@ async fn kis_http_11_every_mutation_uses_a_new_connection_and_closes_it() {
 
     let requests = server.requests();
     let connections: Vec<_> = requests.iter().map(|request| request.connection).collect();
-    // 조회는 0번 연결을 계속 쓰고, 변경은 매번 새 연결이다.
+    // Queries keep using connection 0, and each mutation gets a new connection.
     assert_eq!(connections, [0, 1, 2, 0]);
     assert_eq!(requests[1].header("connection"), Some("close"));
     assert_eq!(requests[2].header("connection"), Some("close"));
     server
-        .wait_until("변경 요청의 연결이 닫힘", |server| {
+        .wait_until("the mutation connections were closed", |server| {
             server.open_connections() == 1
         })
         .await;
@@ -517,15 +517,17 @@ async fn kis_http_13_dropping_the_transport_closes_its_connections() {
 
     drop(transport);
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(server.open_connections(), 1, "복제본이 남아 있다");
+    assert_eq!(server.open_connections(), 1, "a clone is still alive");
 
     drop(clone);
     server
-        .wait_until("연결이 닫힘", |server| server.open_connections() == 0)
+        .wait_until("the connection was closed", |server| {
+            server.open_connections() == 0
+        })
         .await;
 }
 
-// ---- 시간 제한 ----
+// ---- Timeouts ----
 
 #[tokio::test]
 async fn kis_http_20_transport_rejects_zero_timeouts() {
@@ -548,13 +550,13 @@ async fn kis_http_21_a_query_that_gets_no_response_in_time_is_a_transport_error(
 
     assert_eq!(error.kind(), ErrorKind::Transport);
     assert!(error.is_retryable());
-    assert!(error.to_string().contains("시간 제한"));
+    assert!(error.to_string().contains("timed out"));
 }
 
 #[tokio::test]
 async fn kis_http_21_the_time_limit_covers_the_body_too() {
     let server = FakeServer::start().await;
-    // 헤더는 바로 오지만 본문이 약속한 길이만큼 오지 않는다.
+    // The headers arrive at once, but the body never reaches the promised length.
     server.script([Reply::json(200, "").with_header("content-length", "100")]);
     let transport = Setup::new(&server.url())
         .request_timeout(Duration::from_millis(100))
@@ -563,7 +565,7 @@ async fn kis_http_21_the_time_limit_covers_the_body_too() {
     let error = transport.query::<Out>(quote()).await.unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Transport);
-    assert!(error.to_string().contains("시간 제한"), "{error}");
+    assert!(error.to_string().contains("timed out"), "{error}");
 }
 
 #[tokio::test]
@@ -601,7 +603,7 @@ async fn kis_http_23_a_body_over_16_mib_is_a_decode_error() {
     assert!(!mutation.order_definitely_not_placed());
 }
 
-// ---- 응답 판정 ----
+// ---- Judging responses ----
 
 #[tokio::test]
 async fn kis_http_30_a_successful_response_is_decoded_into_the_callers_type() {
@@ -710,7 +712,7 @@ async fn kis_http_37_an_empty_success_is_still_a_success() {
     assert_eq!(response.value.output, serde_json::json!({}));
 }
 
-// ---- 조회와 변경 ----
+// ---- Queries and mutations ----
 
 #[tokio::test]
 async fn kis_http_41_every_attempt_goes_through_the_limiter() {
@@ -732,11 +734,11 @@ async fn kis_http_41_every_attempt_goes_through_the_limiter() {
 #[tokio::test]
 async fn kis_http_42_a_waiting_mutation_goes_out_before_waiting_queries() {
     let server = FakeServer::start().await;
-    // 간격을 넉넉히 두어 느린 기계에서도 조회 둘이 먼저 줄을 서게 한다.
+    // A generous interval lets the two queries queue up first even on a slow machine.
     let interval = Duration::from_millis(200);
     let limiter = RateLimiter::isolated(RateLimit::every(interval).unwrap());
     let transport = Setup::new(&server.url()).limiter(Arc::new(limiter)).build();
-    // 첫 차례를 써서 뒤의 요청이 모두 제한기에서 기다리게 한다.
+    // Use up the first turn so that every later request waits in the rate limiter.
     transport.query::<Out>(quote()).await.unwrap();
 
     let queries: Vec<_> = (0..2)
@@ -803,7 +805,8 @@ async fn kis_http_43_a_mutation_is_sent_once_when_the_server_drops_the_connectio
 #[tokio::test]
 async fn kis_http_43_a_mutation_is_sent_once_after_earlier_connections_were_closed() {
     let server = FakeServer::start().await;
-    // 앞선 조회와 변경의 연결을 서버가 닫은 뒤에 변경 요청이 응답 없이 끊긴다.
+    // After the server has closed the connections of the earlier query and mutation, the
+    // mutation is cut off without a response.
     server.script([
         Reply::ok().then_close(),
         Reply::ok().then_close(),
@@ -966,9 +969,9 @@ async fn kis_http_48_a_mutation_dropped_while_waiting_for_its_turn_is_never_sent
 
     let pending = Box::pin(transport.mutate::<Out>(order()));
     let waited = tokio::time::timeout(Duration::from_millis(100), pending).await;
-    assert!(waited.is_err(), "차례를 기다리는 중이어야 한다");
+    assert!(waited.is_err(), "it should still be waiting for its turn");
     assert_eq!(limiter.waiting.load(Ordering::SeqCst), 1);
-    // timeout이 future를 버렸다. 이제 차례를 열어 줘도 나가는 것이 없어야 한다.
+    // The timeout dropped the future. Opening the gate now must send nothing.
     limiter.gate.add_permits(10);
     tokio::time::sleep(Duration::from_millis(100)).await;
 
@@ -985,25 +988,25 @@ async fn kis_http_49_a_mutation_dropped_after_sending_still_completes_and_is_rec
 
     let mut pending = Box::pin(transport.mutate::<Out>(order()));
     tokio::select! {
-        _ = &mut pending => panic!("응답이 오기 전이다"),
-        () = server.wait_until("요청이 도착함", |server| server.requests().len() == 1) => {}
+        _ = &mut pending => panic!("the response has not arrived yet"),
+        () = server.wait_until("the request arrived", |server| server.requests().len() == 1) => {}
     }
     drop(pending);
     drop(transport);
 
     server
-        .wait_until("응답을 끝까지 보냄", |server| {
+        .wait_until("the response was sent in full", |server| {
             server.responses() == 1
         })
         .await;
     for _ in 0..200 {
-        if log.text().contains("기다리는 쪽이 없는 변경 요청") {
+        if log.text().contains("a mutation nobody was waiting for") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let text = log.text();
-    assert!(text.contains("기다리는 쪽이 없는 변경 요청"), "{text}");
+    assert!(text.contains("a mutation nobody was waiting for"), "{text}");
     assert!(text.contains("outcome=\"success\""), "{text}");
     assert!(text.contains(ORDER_PATH), "{text}");
     assert_no_secrets(&text);
@@ -1018,13 +1021,15 @@ async fn kis_http_55_a_dropped_query_stops_its_exchange() {
 
     let mut pending = Box::pin(transport.query::<Out>(quote()));
     tokio::select! {
-        _ = &mut pending => panic!("응답이 오지 않는다"),
-        () = server.wait_until("요청이 도착함", |server| server.requests().len() == 1) => {}
+        _ = &mut pending => panic!("no response ever arrives"),
+        () = server.wait_until("the request arrived", |server| server.requests().len() == 1) => {}
     }
     drop(pending);
 
     server
-        .wait_until("연결이 닫힘", |server| server.open_connections() == 0)
+        .wait_until("the connection was closed", |server| {
+            server.open_connections() == 0
+        })
         .await;
 }
 
@@ -1042,7 +1047,7 @@ async fn kis_http_56_query_errors_say_nothing_about_orders() {
     assert_eq!(not_connected.kind(), ErrorKind::Transport);
 }
 
-// ---- 조회의 재시도 ----
+// ---- Retrying queries ----
 
 #[tokio::test]
 async fn kis_http_50_queries_are_retried_on_rate_limit_and_transport_errors() {
@@ -1068,7 +1073,7 @@ async fn kis_http_50_queries_are_not_retried_on_other_errors() {
             500,
             r#"{"rt_cd":"1","msg_cd":"EGW00105","msg1":"유효하지 않은 AppSecret입니다."}"#,
         ),
-        Reply::json(200, r#"{"rt_cd":"0","output":"모양이 다르다"}"#),
+        Reply::json(200, r#"{"rt_cd":"0","output":"wrong shape"}"#),
         Reply::json(404, ""),
     ]);
     let transport = Setup::new(&server.url()).retry(4).build();
@@ -1103,7 +1108,7 @@ async fn kis_http_53_the_last_error_is_returned_when_every_attempt_fails() {
     assert_eq!(error.broker().unwrap().code(), "EGW00201");
     assert_eq!(server.requests().len(), 3);
     let text = log.text();
-    assert!(text.contains("재시도 뒤에도 실패"), "{text}");
+    assert!(text.contains("still failed after retries"), "{text}");
     assert!(text.contains("attempts=3"), "{text}");
 }
 
@@ -1118,7 +1123,7 @@ async fn kis_http_53_no_retry_policy_sends_once() {
     assert_eq!(server.requests().len(), 1);
 }
 
-// ---- 기록 ----
+// ---- Logging ----
 
 #[tokio::test]
 async fn kis_http_60_each_request_is_recorded_with_its_outcome() {
@@ -1152,7 +1157,7 @@ async fn kis_http_60_each_request_is_recorded_with_its_outcome() {
         "outcome=\"rejected\"",
         "elapsed_ms=",
     ] {
-        assert!(text.contains(expected), "{expected}이(가) 없다: {text}");
+        assert!(text.contains(expected), "{expected} is missing: {text}");
     }
 }
 

@@ -1,39 +1,39 @@
-# 호출 제한기
+# Rate limiter
 
-- 상태: 초안
-- 관련 ADR: ADR-0002, ADR-0007, ADR-0009
-- 증권사 사실: [docs/brokers/kis.md](../brokers/kis.md)의 "호출 제한"
+- Status: Draft
+- Related ADRs: ADR-0002, ADR-0007, ADR-0009
+- Broker facts: "Rate limits" in [docs/brokers/kis.md](../brokers/kis.md)
 
-## 요구 사항별 상태
+## Requirement status
 
-| 상태 | 요구 사항 |
+| Status | Requirements |
 |---|---|
-| 구현됨 | CORE-RATE-1~8, 10~13, 20~27, 30~32 |
-| 구현 전 | 지표로 대기를 드러내는 것(ADR-0009). 지표를 내보내는 방법이 정해지지 않았습니다. 지금은 `tracing`과 `acquire`의 반환값으로만 드러납니다 |
+| Implemented | CORE-RATE-1~8, 10~13, 20~27, 30~32 |
+| Not implemented | Exposing waits as metrics (ADR-0009). How metrics are exported has not been decided. For now waits are visible only through `tracing` and the return value of `acquire` |
 
-## 범위
+## Scope
 
-다루는 것:
+Covers:
 
-- 요청 사이의 간격을 지키는 방법
-- 기다리는 요청이 나가는 순서
-- 같은 키를 쓰는 클라이언트 사이의 공유
+- How the interval between requests is kept
+- The order in which waiting requests go out
+- Sharing between clients that use the same key
 
-다루지 않는 것:
+Does not cover:
 
-- 증권사와 환경별 기본 간격. 증권사 명세와 `docs/brokers/`에서 정합니다.
-- 기본값보다 빠른 간격을 골랐을 때의 경고. 기본값을 아는 증권사 크레이트의 빌더가 합니다.
-- 증권사가 호출 제한으로 거부한 뒤의 재시도. 요청을 보내는 계층에서 다룹니다([kis-http](kis-http.md)).
-- 여러 프로세스 사이의 조율(ADR-0009).
-- 실시간 연결의 구독 한도.
+- The default interval per broker and environment. The broker specs and `docs/brokers/` define it.
+- The warning when an interval shorter than the default is chosen. The builder of the broker crate, which knows the default, issues it.
+- Retrying after the broker rejects a request for exceeding its rate limit. The layer that sends requests handles it ([kis-http](kis-http.md)).
+- Coordination between processes (ADR-0009).
+- Subscription limits of realtime connections.
 
-## 공개 API
+## Public API
 
-`hoga-core`에 있습니다.
+Lives in `hoga-core`.
 
 ```rust
-/// 요청 사이에 두는 최소 간격.
-pub struct RateLimit { /* 0보다 길고 1시간 이하인 간격 */ }
+/// The minimum interval between requests.
+pub struct RateLimit { /* an interval longer than 0 and at most 1 hour */ }
 
 impl RateLimit {
     pub fn every(interval: Duration) -> Result<Self>;
@@ -41,17 +41,17 @@ impl RateLimit {
     pub fn interval(&self) -> Duration;
 }
 
-/// 기다리는 요청 사이의 순서.
+/// The order among waiting requests.
 #[non_exhaustive]
 pub enum Priority { Normal, Urgent }
 
-/// 바로 나갈 수 없을 때의 동작.
+/// What to do when a request cannot go out immediately.
 #[non_exhaustive]
 pub enum WhenLimited { Wait, Reject }
 
-// hoga_core::broker. 증권사 크레이트를 구현할 때 쓴다.
-/// 제한기 하나를 가리키는 이름. 증권사, 환경, 앱 키의 지문, 접속 주소.
-pub struct SharedKey { /* 증권사, 환경, 앱 키의 지문, 접속 주소 */ }
+// hoga_core::broker. Used when implementing a broker crate.
+/// The name of one limiter: broker, environment, fingerprint of the app key, base URL.
+pub struct SharedKey { /* broker, environment, fingerprint of the app key, base URL */ }
 
 impl SharedKey {
     pub fn new(token_key: &TokenKey, base_url: &str) -> Self;
@@ -61,111 +61,111 @@ impl SharedKey {
 pub struct RateLimiter { /* ... */ }
 
 impl RateLimiter {
-    /// 같은 이름으로 만든 제한기와 상태를 공유한다.
+    /// Shares state with limiters created under the same name.
     pub fn shared(key: SharedKey, limit: RateLimit) -> Self;
-    /// 누구와도 공유하지 않는다. 테스트용.
+    /// Shares state with no one. For tests.
     pub fn isolated(limit: RateLimit) -> Self;
-    /// 제한하지 않는다. 테스트용.
+    /// Does not limit. For tests.
     pub fn unlimited() -> Self;
     pub fn when_limited(self, mode: WhenLimited) -> Self;
     pub fn limit(&self) -> Option<RateLimit>;
-    /// 차례를 기다린다. 기다린 시간을 돌려준다.
+    /// Waits for a turn. Returns the time spent waiting.
     pub async fn acquire(&self, priority: Priority) -> Result<Duration>;
 }
 ```
 
-`SharedKey`와 등록부(`SharedRegistry<T>`)는 제한기만의 것이 아닙니다. 같은 키를 쓰는 클라이언트가 함께 써야 하는 다른 상태(토큰 발급 상태, [kis-auth](kis-auth.md))도 같은 이름과 같은 방식으로 공유합니다(ADR-0009). 둘 다 증권사 크레이트를 구현할 때만 쓰므로 `hoga_core::broker` 모듈에 있고, 증권사 크레이트는 다시 내보내지 않습니다.
+`SharedKey` and the registry (`SharedRegistry<T>`) do not belong to the limiter alone. Other state that clients using the same key must share (the token issuance state, [kis-auth](kis-auth.md)) is shared under the same name and in the same way (ADR-0009). Both are used only when implementing a broker crate, so they live in the `hoga_core::broker` module and the broker crates do not re-export them.
 
 ```rust
 // hoga_core::broker
-pub struct SharedRegistry<T> { /* 이름에서 상태로 가는 약한 참조 */ }
+pub struct SharedRegistry<T> { /* weak references from name to state */ }
 
 impl<T> SharedRegistry<T> {
     pub fn new() -> Self;
-    /// 살아 있는 상태가 있으면 그것을, 없으면 새로 만들어 등록한 것을 돌려준다.
-    /// 프로세스 전역 `static`으로 둔 등록부에서만 부를 수 있다.
+    /// Returns the live state if there is one; otherwise creates, registers and returns a new one.
+    /// Can be called only on a registry held in a process-wide `static`.
     pub fn get_or_insert_with(&'static self, key: &SharedKey, make: impl FnOnce() -> T) -> Arc<Registered<T>>;
     pub fn contains(&self, key: &SharedKey) -> bool;
 }
 
-/// 등록부에 든 상태. `Deref`로 안의 값을 쓴다. 해제되면 등록부에서 자기 항목을 지운다.
+/// State held in a registry. Derefs to the inner value. Removes its own entry when dropped.
 pub struct Registered<T> { /* ... */ }
 
 impl<T> Registered<T> {
-    /// 어느 등록부에도 들지 않은 상태.
+    /// State that is in no registry.
     pub fn unregistered(value: T) -> Arc<Self>;
 }
 ```
 
-항목을 지우는 일은 상태가 해제될 때 저절로 일어나므로, 상태를 만드는 쪽이 따로 정리 함수를 부르지 않습니다.
+The entry is removed automatically when the state is dropped, so whoever creates the state does not call a separate cleanup function.
 
-`Priority::Urgent`는 주문, 정정, 취소에 씁니다. 증권사 크레이트가 요청의 종류를 우선순위로 옮깁니다.
+`Priority::Urgent` is used for order, amend and cancel requests. The broker crate maps the kind of request to a priority.
 
-## 요구 사항
+## Requirements
 
-"차례"는 `acquire`가 성공으로 끝나는 것을 말합니다.
+A "turn" means an `acquire` that completes successfully.
 
-### 간격
+### Interval
 
-- **CORE-RATE-1**: 쉬고 있던 제한기의 첫 `acquire`는 기다리지 않고 차례를 받는다.
-- **CORE-RATE-2**: 한 제한기에서 연이은 두 차례의 시각은 간격 이상 떨어져 있다. 우선순위와 무관하다.
-- **CORE-RATE-3**: 쓰지 않은 시간은 쌓이지 않는다. 오래 쉰 뒤에도 차례는 한 번에 하나씩, 간격을 두고 나간다.
-- **CORE-RATE-4**: `acquire`는 기다린 시간을 돌려준다. 기다리지 않았으면 0이다.
-- **CORE-RATE-5**: `acquire`가 기다렸으면 기다린 시간과 우선순위를 `tracing`의 `debug` 이벤트로 남긴다.
-- **CORE-RATE-6**: `RateLimit::every`는 간격이 0이거나 1시간보다 길면 `Configuration` 오류를 돌려준다. 다음 차례의 시각을 계산하다 넘치는 일이 없게 하기 위해서다. 그래도 넘치는 계산은 패닉하지 않고 먼 미래로 맞춘다.
-- **CORE-RATE-7**: `RateLimiter::unlimited()`의 `acquire`는 항상 기다리지 않고 차례를 받는다.
-- **CORE-RATE-8**: 차례를 받은 뒤의 일은 제한기가 알지 못한다. 요청이 얼마나 걸리든, 실패하든, 다음 차례의 시각은 바뀌지 않는다.
+- **CORE-RATE-1**: The first `acquire` on an idle limiter gets a turn without waiting.
+- **CORE-RATE-2**: The times of two consecutive turns on one limiter are at least the interval apart, regardless of priority.
+- **CORE-RATE-3**: Unused time does not accumulate. Even after a long idle period, turns go out one at a time, the interval apart.
+- **CORE-RATE-4**: `acquire` returns the time spent waiting. It is 0 when there was no wait.
+- **CORE-RATE-5**: When `acquire` waited, it records the time waited and the priority as a `tracing` `debug` event.
+- **CORE-RATE-6**: `RateLimit::every` returns a `Configuration` error when the interval is 0 or longer than 1 hour. This keeps the calculation of the next turn's time from overflowing. A calculation that would overflow anyway does not panic; it saturates to the far future.
+- **CORE-RATE-7**: `acquire` on `RateLimiter::unlimited()` always gets a turn without waiting.
+- **CORE-RATE-8**: The limiter knows nothing about what happens after a turn is given. However long the request takes, and whether or not it fails, the time of the next turn does not change.
 
-### 순서
+### Order
 
-- **CORE-RATE-10**: 기다리는 요청 중 `Urgent`가 `Normal`보다 먼저 차례를 받는다. 나중에 온 `Urgent`도 먼저 기다리던 `Normal`을 앞선다.
-- **CORE-RATE-11**: 같은 우선순위 안에서는 먼저 `acquire`를 부른 쪽이 먼저 차례를 받는다.
-- **CORE-RATE-12**: 기다리던 `acquire`의 future가 버려지면 그 요청은 줄에서 빠진다. 차례를 쓰지 않으며, 뒤에서 기다리던 요청은 그 요청이 없었던 것과 같은 시각에 차례를 받는다.
-- **CORE-RATE-13**: `WhenLimited::Reject`인 제한기의 `acquire`는 바로 차례를 받을 수 없으면 기다리지 않고 `RateLimited` 오류를 돌려준다. 줄에 서지 않으며 다른 요청의 차례를 늦추지 않는다. 이 설정은 핸들마다 따로이고, 상태를 공유하는 다른 핸들에는 영향을 주지 않는다.
+- **CORE-RATE-10**: Among waiting requests, `Urgent` gets a turn before `Normal`. An `Urgent` that arrives later still goes ahead of a `Normal` that was already waiting.
+- **CORE-RATE-11**: Within the same priority, the caller that called `acquire` first gets a turn first.
+- **CORE-RATE-12**: When the future of a waiting `acquire` is dropped, that request leaves the queue. It does not use a turn, and the requests waiting behind it get their turns at the same times as if it had never existed.
+- **CORE-RATE-13**: `acquire` on a limiter set to `WhenLimited::Reject` returns a `RateLimited` error without waiting when it cannot get a turn immediately. It does not join the queue and does not delay any other request's turn. This setting is per handle and does not affect other handles that share the state.
 
-### 공유
+### Sharing
 
-- **CORE-RATE-20**: 같은 `SharedKey`로 `shared`를 부르면 같은 상태를 쓰는 제한기를 얻는다. 한쪽이 받은 차례는 다른 쪽의 다음 차례를 간격만큼 늦춘다.
-- **CORE-RATE-21**: `SharedKey`는 증권사, 환경, 앱 키의 지문, 접속 주소 중 하나라도 다르면 다른 이름이다. 다른 이름의 제한기는 서로 영향을 주지 않는다.
-- **CORE-RATE-22**: 복제한 제한기는 원본과 상태를 공유한다.
-- **CORE-RATE-23**: 한 이름의 제한기와 그 복제본이 모두 해제되면 상태도 해제된다. 그 뒤에 같은 이름으로 만든 제한기는 쉬고 있는 새 상태에서 시작한다.
-- **CORE-RATE-24**: 등록부는 해제된 상태의 항목을 남겨 두지 않는다. 서로 다른 이름을 만들고 해제하기를 반복해도 등록부가 커지지 않는다.
-- **CORE-RATE-25**: 이미 있는 이름으로 `shared`를 부르면서 다른 간격을 주면, 공유 상태는 둘 중 긴 간격을 쓴다. 간격이 달랐다는 사실을 `tracing`에 경고로 남긴다. 상태가 살아 있는 동안 간격은 짧아지지 않는다.
-- **CORE-RATE-26**: `isolated`와 `unlimited`로 만든 제한기는 등록부에 들어가지 않으며, 같은 이름의 `shared` 제한기와도 상태를 공유하지 않는다.
-- **CORE-RATE-27**: `SharedKey`의 `Debug` 출력에는 앱 키가 들어가지 않는다.
+- **CORE-RATE-20**: Calling `shared` with the same `SharedKey` returns a limiter that uses the same state. A turn taken by one delays the other's next turn by the interval.
+- **CORE-RATE-21**: Two `SharedKey`s are different names if any of the broker, the environment, the fingerprint of the app key or the base URL differs. Limiters with different names do not affect each other.
+- **CORE-RATE-22**: A cloned limiter shares state with the original.
+- **CORE-RATE-23**: When the limiter for a name and all of its clones are dropped, the state is dropped too. A limiter created under the same name afterwards starts from a new, idle state.
+- **CORE-RATE-24**: The registry does not keep entries for dropped state. Repeatedly creating and dropping different names does not make the registry grow.
+- **CORE-RATE-25**: When `shared` is called for an existing name with a different interval, the shared state uses the longer of the two. The fact that the intervals differed is recorded as a `tracing` warning. The interval never gets shorter while the state is alive.
+- **CORE-RATE-26**: Limiters created with `isolated` and `unlimited` are not entered in the registry and do not share state with a `shared` limiter of the same name.
+- **CORE-RATE-27**: The `Debug` output of `SharedKey` does not contain the app key.
 
-### 동시성
+### Concurrency
 
-- **CORE-RATE-30**: `RateLimiter`는 `Send`이고 `Sync`이며, `acquire`의 future는 `Send`다.
-- **CORE-RATE-31**: 여러 작업이 동시에 `acquire`를 불러도 CORE-RATE-2가 성립한다.
-- **CORE-RATE-32**: 제한기는 백그라운드 작업을 만들지 않는다. 기다리는 요청이 없으면 하는 일이 없다.
+- **CORE-RATE-30**: `RateLimiter` is `Send` and `Sync`, and the future of `acquire` is `Send`.
+- **CORE-RATE-31**: CORE-RATE-2 holds when several tasks call `acquire` concurrently.
+- **CORE-RATE-32**: The limiter spawns no background task. When no request is waiting it does nothing.
 
-## 오류
+## Errors
 
-| 상황 | 분류 |
+| Situation | Kind |
 |---|---|
-| `RateLimit::every`에 0이거나 1시간보다 긴 간격 | `Configuration` |
-| `Reject` 설정에서 바로 차례를 받을 수 없음 | `RateLimited` |
+| An interval of 0 or longer than 1 hour passed to `RateLimit::every` | `Configuration` |
+| A turn is not available immediately under the `Reject` setting | `RateLimited` |
 
-`Wait` 설정의 `acquire`는 오류를 돌려주지 않습니다. `acquire`의 오류에는 "주문이 확실히 접수되지 않음" 표시가 없습니다. 그 표시는 요청을 보내는 계층이 붙입니다(KIS-HTTP-44).
+`acquire` under the `Wait` setting returns no error. Errors from `acquire` do not carry the "order definitely not placed" mark. The layer that sends requests attaches it (KIS-HTTP-44).
 
-## 경계 조건
+## Edge cases
 
-- **조회의 굶주림**: `Urgent`가 간격마다 계속 들어오면 `Normal`은 차례를 받지 못합니다(ADR-0009의 결과). 기다린 시간은 CORE-RATE-4와 CORE-RATE-5로 드러납니다.
-- **시계**: 간격은 tokio의 단조 시계로 잽니다. 시스템 시각이 바뀌어도 영향이 없습니다. tokio 런타임의 시간 기능이 켜져 있어야 하며(ADR-0012), 꺼진 런타임에서 기다려야 하는 `acquire`는 tokio가 패닉합니다.
-- **서로 다른 런타임**: 한 프로세스의 여러 런타임이 같은 이름의 제한기를 써도 상태는 하나입니다.
-- **줄의 길이**: 기다리는 요청의 수에는 제한이 없습니다. 요청마다 기다리는 시간은 앞에 선 요청의 수에 간격을 곱한 만큼입니다.
-- **줄에서 빠지기**: 기다리던 요청이 버려지면 자기 자리를 지웁니다. 줄의 번호는 늘어나기만 하므로 이진 탐색으로 찾으며, 줄의 맨 앞이었을 때만 다음 요청을 깨웁니다.
-- **맨 앞의 요청이 멈춘 경우**: 차례는 줄의 맨 앞에 선 요청이 깨어나 가져가야 나갑니다. 맨 앞의 요청을 기다리는 작업이 오래 실행되지 않으면(예: 바쁜 런타임) 뒤의 요청도 그만큼 늦어집니다. 버려진 요청은 곧바로 빠지므로 이 지연은 실행이 밀린 경우에만 생깁니다.
-- **간격이 다른 두 클라이언트**: CORE-RATE-25에 따라 긴 쪽으로 맞춰집니다. 간격을 짧게 준 클라이언트는 자신이 고른 것보다 느려집니다. 안전한 쪽으로 틀리기 위한 선택입니다.
-- **증권사의 처리 지연**: 제한기는 보내는 시각의 간격만 지킵니다. 증권사가 요청을 늦게 처리해 뒤의 요청과 겹쳐 세면 거부가 나올 수 있습니다([kis](../brokers/kis.md)). 이 경우의 재시도는 요청을 보내는 계층이 합니다.
+- **Starvation of queries**: If an `Urgent` request arrives every interval without end, `Normal` requests never get a turn (a consequence of ADR-0009). The time waited is visible through CORE-RATE-4 and CORE-RATE-5.
+- **Clock**: The interval is measured with tokio's monotonic clock. Changes to the system time have no effect. The time feature of the tokio runtime must be enabled (ADR-0012); on a runtime without it, tokio panics in an `acquire` that has to wait.
+- **Different runtimes**: When several runtimes in one process use a limiter with the same name, there is still one state.
+- **Queue length**: The number of waiting requests is unbounded. Each request waits for the number of requests ahead of it multiplied by the interval.
+- **Leaving the queue**: A waiting request that is dropped removes its own slot. Queue numbers only increase, so the slot is found by binary search, and the next request is woken only if the dropped one was at the front of the queue.
+- **A stalled request at the front**: A turn goes out only when the request at the front of the queue wakes up and takes it. If the task waiting on the front request does not run for a long time (for example on a busy runtime), the requests behind it are delayed by as much. A dropped request leaves at once, so this delay occurs only when execution is backed up.
+- **Two clients with different intervals**: The longer one applies, per CORE-RATE-25. The client that asked for the shorter interval runs slower than it chose. This is a choice to err on the safe side.
+- **Processing delay at the broker**: The limiter keeps only the interval between send times. If the broker processes a request late and counts it together with a later one, a rejection is possible ([kis](../brokers/kis.md)). Retrying in that case is done by the layer that sends requests.
 
-## 검증 방법
+## Verification
 
-시간에 관한 요구 사항은 tokio의 멈춘 시계(`start_paused`)로 시험합니다. 실제로 기다리지 않으므로 시각을 정확히 비교할 수 있습니다. 등록부를 쓰는 시험은 시험마다 다른 이름을 써서 서로 영향을 주지 않습니다.
+Requirements about time are tested with tokio's paused clock (`start_paused`). Nothing actually waits, so times can be compared exactly. Tests that use the registry use a different name in each test so that they do not affect each other.
 
-## 열린 질문
+## Open questions
 
-- 장중에 처리 지연이 클 때 "전송 시각 기준 1초 간격"이 충분한지. 장외에는 30건 모두 성공했지만 장중에는 재지 않았습니다. 부족하면 동시에 진행 중인 요청 수를 제한하는 설정을 더합니다.
-- 증권사가 호출 제한으로 거부했을 때 제한기가 스스로 간격을 늘려야 하는지. 지금은 조회의 재시도 간격에만 맡깁니다.
-- 증권사가 기능별로 다른 한도를 두는 경우의 표현(ADR-0009의 열린 질문).
+- Whether "a 1-second interval between send times" is enough when processing delays are large during market hours. Outside market hours all 30 requests succeeded, but this was not measured during market hours. If it is not enough, a setting that limits the number of requests in flight will be added.
+- Whether the limiter should lengthen its own interval when the broker rejects a request for exceeding the rate limit. For now this is left entirely to the retry delay of queries.
+- How to express a broker that sets different limits per feature (an open question of ADR-0009).

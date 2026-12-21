@@ -1,67 +1,67 @@
-# ADR-0007: 주문은 다시 보내지 않고, 결과 불명을 거부와 구분한다
+# ADR-0007: Never resend orders, and distinguish an unknown outcome from a rejection
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-주문 요청을 보낸 뒤 응답을 받지 못하면(타임아웃, 연결 끊김) 주문이 접수되었는지 알 수 없습니다. 이때 같은 요청을 다시 보내면 주문이 두 번 나갈 수 있습니다. 국내 증권사 Open API에는 클라이언트가 붙이는 주문 식별자나 중복 방지 키가 일반적으로 없으므로, 증권사 쪽에서 중복을 걸러 주지 않습니다.
+If no response arrives after an order request is sent (a timeout, a dropped connection), there is no way to know whether the order was accepted. Sending the same request again at that point can place the order twice. Korean broker Open APIs generally have no client-supplied order identifier or deduplication key, so the broker does not filter out duplicates.
 
-HTTP 클라이언트와 SDK의 자동 재시도는 조회에는 유용하지만 주문에는 위험합니다. 또한 "거부되었다"와 "모른다"를 같은 오류로 돌려주면, 사용자는 모르는 주문을 거부된 것으로 처리해 직접 다시 주문하게 됩니다.
+The automatic retries of HTTP clients and SDKs are useful for queries and dangerous for orders. And if "rejected" and "unknown" come back as the same error, users treat an order with an unknown outcome as rejected and place it again themselves.
 
-## 결정
+## Decision
 
-**hoga는 주문, 정정, 취소 요청을 어떤 경우에도 다시 보내지 않습니다.**
+**hoga never resends an order, amend or cancel request under any circumstances.**
 
-- 요청을 조회와 변경(주문, 정정, 취소)으로 나눕니다. 조회만 설정에 따라 재시도합니다.
-- 변경 요청은 증권사가 확실히 거부한 경우(호출 제한 초과, 토큰 만료 포함)에도 hoga가 다시 보내지 않습니다.
-- 토큰 만료로 주문이 거부되는 일을 줄이기 위해 토큰은 만료 전에 미리 갱신합니다(ADR-0008).
-- 보내기 전의 rate limiter 대기는 재전송이 아닙니다.
+- Requests are divided into queries and mutations (order, amend, cancel). Only queries are retried, according to configuration.
+- hoga does not resend a mutation even when the broker definitely rejected it (including a rate limit rejection and an expired token).
+- To reduce orders rejected because of an expired token, the token is refreshed ahead of its expiry (ADR-0008).
+- Waiting in the rate limiter before sending is not a resend.
 
-오류는 세 가지로 구분합니다(ADR-0010).
+Errors are distinguished three ways (ADR-0010).
 
-| 상황 | 오류 | 뜻 |
+| Situation | Error | Meaning |
 |---|---|---|
-| 요청을 보내기 전에 실패 | 원인별 오류 | 주문은 나가지 않았음 |
-| 증권사가 거부 응답을 보냄 | `OrderRejected` 등 | 주문은 접수되지 않았음 |
-| 보냈으나 확정 응답을 받지 못함 | `OrderOutcomeUnknown` | 접수되었을 수도 있음 |
+| Failed before the request was sent | An error for the cause | The order did not go out |
+| The broker sent a rejection response | `OrderRejected` and others | The order was not accepted |
+| Sent, but no definite response arrived | `OrderOutcomeUnknown` | The order may have been accepted |
 
-세 경우 중 어느 것인지는 오류의 분류를 일일이 나열하지 않고도 물을 수 있습니다.
+Which of the three cases applies can be asked without listing error kinds one by one.
 
-- `Error::order_definitely_not_placed()`는 앞의 두 경우에 참이고 `OrderOutcomeUnknown`에서 거짓입니다. 주문·정정·취소가 아닌 요청의 오류에서는 뜻이 없으므로 거짓입니다.
-- 참일 때 다시 주문할지는 사용자가 정합니다. hoga는 이 경우에도 다시 보내지 않습니다.
-- 이 값은 분류에서 추론하지 않고, 요청이 어디까지 진행됐는지를 아는 전송 계층이 오류를 만들 때 기록합니다. 기록하는 방법은 증권사 구현만 쓰는 `hoga_core::broker::ErrorExt`에 있으며, `OrderOutcomeUnknown` 오류에는 기록되지 않습니다.
-- 전송 계층 안에서 주문의 실패는 "나가지 않음"과 "결과 모름" 중 하나를 반드시 고르는 타입으로 다룹니다. 이 타입은 일반 오류에서 저절로 바뀌지 않으므로, 오류를 그대로 흘려보내 표시를 빠뜨리는 코드는 컴파일되지 않습니다.
-- "증권사가 거부 응답을 보냄 ⇒ 접수되지 않음"은 모의투자에서 확인했습니다. 거부된 주문 14건은 주문 내역에 남지 않았습니다([한국투자증권](../brokers/kis.md)).
+- `Error::order_definitely_not_placed()` is true in the first two cases and false for `OrderOutcomeUnknown`. For errors from requests other than order, amend and cancel it has no meaning, so it is false.
+- When it is true, the user decides whether to place the order again. hoga does not resend in this case either.
+- This value is not inferred from the kind. The transport layer, which knows how far the request got, records it when it creates the error. The way to record it is in `hoga_core::broker::ErrorExt`, which only broker implementations use, and it is never recorded on an `OrderOutcomeUnknown` error.
+- Inside the transport layer, the failure of an order is handled as a type that must choose one of "not sent" or "outcome unknown". This type does not convert from a general error by itself, so code that lets an error flow through and forgets the marker does not compile.
+- "The broker sent a rejection response ⇒ not accepted" was verified in paper trading. Fourteen rejected orders left no trace in the order history ([Korea Investment & Securities (KIS)](../brokers/kis.md)).
 
-주문 future를 중간에 버리는 경우는 이렇게 다룹니다.
+Dropping an order future part-way is handled as follows.
 
-- 보내기 전(rate limiter에서 기다리는 중)에 버려지면 주문을 내보내지 않습니다.
-- 보내기 시작한 뒤에 버려지면 별도 작업에서 응답까지 받고, 결과를 `tracing`에 남깁니다. 판정의 결과(성공, 거부, 결과 불명)와, 접수됐다면 주문번호를 남깁니다(KIS-HTTP-49, KIS-ORDER-19). future를 버리는 것은 주문 취소가 아닙니다.
+- If it is dropped before sending (while waiting in the rate limiter), the order is not sent.
+- If it is dropped after sending has started, a separate task receives the response and records the result in `tracing`. It records the verdict (success, rejected, unknown outcome) and, if the order was accepted, the order number (KIS-HTTP-49, KIS-ORDER-19). Dropping the future does not cancel the order.
 
-결과 불명은 다음과 같이 다룹니다.
+An unknown outcome is handled as follows.
 
-- `OrderOutcomeUnknown`은 요청을 보내기 시작한 시각을 담습니다(`Error::order_sent_at`). 주문의 내용(계좌, 종목, 매수·매도, 수량, 가격)은 담지 않습니다. 주문을 낸 쪽이 이미 갖고 있고, 주문 타입은 아직 증권사 크레이트에 있어(ADR-0002) 공통 오류에 넣을 수 없기 때문입니다.
-- 낸 주문과 그 시각으로 당일 주문 내역에서 조건이 같은 주문 후보를 찾는 기능을 제공합니다. 결과는 후보 목록(0개, 1개, 여러 개)이며, hoga는 그중 하나를 골라 확정하지 않습니다.
-- 정정과 취소는 대상 주문의 번호가 주문 내역에 남으므로, 그 번호로 찾습니다.
-- 응답을 해석하지 못한 경우(형식이 예상과 다름)도 결과 불명으로 취급합니다.
+- `OrderOutcomeUnknown` carries the time at which sending the request started (`Error::order_sent_at`). It does not carry the contents of the order (account, symbol, side, quantity, price). The caller that placed the order already has them, and the order types still live in the broker crates (ADR-0002), so they cannot go into the common error.
+- hoga provides a function that takes the order that was placed and that time, and finds candidate orders with the same terms in today's order history. The result is a list of candidates (none, one or several), and hoga does not pick one of them as the answer.
+- For amend and cancel, the number of the target order stays in the order history, so the lookup uses that number.
+- A response that could not be interpreted (its format was not as expected) is also treated as an unknown outcome.
 
-## 검토한 대안
+## Alternatives considered
 
-- **연결 실패처럼 "확실히 보내지 않은" 경우만 재시도**: 안전해 보이지만 "확실히"의 경계를 전송 계층마다 정확히 판단해야 하고, 판단이 틀리면 중복 주문입니다. 규칙을 한 문장으로 말할 수 없게 됩니다.
-- **토큰 만료 거부 시 갱신 후 한 번만 재전송**: 편리하지만 예외가 생깁니다. 미리 갱신하는 것으로 대신합니다.
-- **결과 불명일 때 hoga가 자동으로 대조해 확정**: 사용자 코드는 단순해지지만, 같은 조건의 주문이 여럿이면 잘못 짚을 수 있습니다. 식별자가 없는 대조는 추정이므로 판단은 사용자에게 남깁니다.
-- **future를 버리면 그 자리에서 중단**: Rust의 기본 동작이지만, 보낸 뒤에 버려진 주문의 결과가 어디에도 남지 않습니다.
-- **버려져도 항상 끝까지 수행**: 차례를 기다리던 주문이 사용자가 포기한 뒤에 나갑니다.
-- **사용자가 재시도 정책을 주문에도 설정**: 유연하지만 위험한 설정을 켤 수 있게 됩니다. 필요한 사용자는 자신의 코드에서 재시도할 수 있습니다.
+- **Retrying only when the request was "definitely not sent", such as a connection failure**: it looks safe, but every transport layer has to judge the boundary of "definitely" exactly, and a wrong judgement is a duplicate order. The rule can no longer be stated in one sentence.
+- **On an expired-token rejection, refreshing and resending just once**: convenient, but it creates an exception. Refreshing ahead of expiry takes its place.
+- **hoga reconciles automatically and settles an unknown outcome**: user code gets simpler, but when several orders have the same terms it can pick the wrong one. Reconciliation without an identifier is a guess, so the judgement is left to the user.
+- **Dropping the future stops the request on the spot**: this is Rust's default behaviour, but the result of an order dropped after it was sent is recorded nowhere.
+- **Always running to completion even when dropped**: an order that was waiting its turn goes out after the user has given up on it.
+- **Letting users configure a retry policy for orders too**: flexible, but it makes a dangerous setting available. Users who need it can retry in their own code.
 
-## 결과
+## Consequences
 
-- 일시적인 장애에서 주문이 실패로 끝나는 일이 늘어납니다. 중복 주문보다 낫다고 판단합니다.
-- 사용자는 `OrderOutcomeUnknown`을 반드시 따로 처리해야 합니다. 문서와 예제에서 이 처리를 보여 줍니다.
-- 주문마다 작업 생성(`tokio::spawn`)이 한 번 들어갑니다. 따로 잰 비용은 요청 하나에 약 250ns이며([kis-http 명세](../spec/kis-http.md)), 주문 한 건의 통신 시간에 비하면 무시할 수 있습니다.
-- 증권사가 클라이언트 주문 식별자를 지원하게 되면 그 증권사에 한해 정확한 대조를 제공할 수 있습니다. 그때도 재전송 금지는 유지합니다.
+- More orders end in failure during transient outages. We judge that better than duplicate orders.
+- Users must handle `OrderOutcomeUnknown` separately. The documentation and examples show how.
+- Every order spawns one task (`tokio::spawn`). The cost, measured separately, is about 250ns per request ([`kis-http` spec](../spec/kis-http.md)), negligible next to the round-trip time of one order.
+- If a broker comes to support client order identifiers, exact reconciliation can be provided for that broker. The ban on resending stays even then.
 
-## 열린 질문
+## Open questions
 
-- 실시간 체결 통보를 구독 중일 때, 결과 불명 주문의 접수 여부를 통보로 확인하는 경로를 제공할지.
+- Whether to provide a path that, while realtime order updates are subscribed, confirms through those updates whether an order with an unknown outcome was accepted.

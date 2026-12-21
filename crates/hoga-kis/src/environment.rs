@@ -1,29 +1,30 @@
-//! 모의투자와 실전의 구분.
+//! The distinction between paper trading and live.
 
 use std::num::NonZeroU32;
 
 use hoga_core::RateLimit;
 use hoga_core::mode::Environment;
 
-/// 한국투자증권이 따로 운영하는 두 환경. 키, 접속 주소, 토큰이 환경마다 다르다.
+/// The two environments that Korea Investment & Securities (KIS) runs separately. Keys,
+/// endpoints and tokens differ per environment.
 ///
-/// 공개 타입으로는 `hoga_core::mode`의 환경 타입을 쓰고, 이 값은 그 환경에 딸린
-/// 한국투자증권의 사실(주소, 변수 이름, 호출 간격)을 고르는 데만 쓴다.
+/// The public types are the environment types of `hoga_core::mode`; this value is only used to
+/// pick the KIS facts that belong to an environment (address, variable names, call interval).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Site {
-    /// 모의투자.
+    /// Paper trading.
     Paper,
-    /// 실전.
+    /// Live.
     Live,
 }
 
 impl Site {
-    /// 환경 타입에 해당하는 값 (KIS-CLIENT-5).
+    /// The value for an environment type (KIS-CLIENT-5).
     pub(crate) const fn of<E: Environment>() -> Self {
         if E::LIVE { Self::Live } else { Self::Paper }
     }
 
-    /// 토큰 이름과 파일 이름에 쓰는 표기.
+    /// The spelling used in token names and file names.
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Paper => "paper",
@@ -31,7 +32,7 @@ impl Site {
         }
     }
 
-    /// 앱 키를 읽는 환경 변수 이름 (KIS-AUTH-2).
+    /// The environment variable the app key is read from (KIS-AUTH-2).
     pub(crate) const fn app_key_var(self) -> &'static str {
         match self {
             Self::Paper => "HOGA_KIS_PAPER_APP_KEY",
@@ -39,7 +40,7 @@ impl Site {
         }
     }
 
-    /// 시크릿을 읽는 환경 변수 이름 (KIS-AUTH-2).
+    /// The environment variable the app secret is read from (KIS-AUTH-2).
     pub(crate) const fn app_secret_var(self) -> &'static str {
         match self {
             Self::Paper => "HOGA_KIS_PAPER_APP_SECRET",
@@ -47,7 +48,7 @@ impl Site {
         }
     }
 
-    /// 다른 환경.
+    /// The other environment.
     pub(crate) const fn other(self) -> Self {
         match self {
             Self::Paper => Self::Live,
@@ -55,10 +56,11 @@ impl Site {
         }
     }
 
-    /// 호출 간격의 기본값 (ADR-0009).
+    /// The default call interval (ADR-0009).
     ///
-    /// 모의투자는 1초로, 실측한 값이다. 실전은 50ms로, 실측 전이라 공식 예제의 값을
-    /// 쓴다. 근거는 `docs/brokers/kis.md`의 "호출 제한"에 있다.
+    /// Paper trading uses 1 second, a measured value. Live uses 50 ms, the value from the
+    /// official example, because it has not been measured yet. The evidence is under
+    /// "Rate limits" in `docs/brokers/kis.md`.
     pub(crate) fn default_rate_limit(self) -> RateLimit {
         let per_second = match self {
             Self::Paper => NonZeroU32::MIN,

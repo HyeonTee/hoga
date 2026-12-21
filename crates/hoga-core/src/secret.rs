@@ -1,26 +1,28 @@
-//! 비밀값을 감싸는 타입 (ADR-0011).
+//! A wrapper type for secrets (ADR-0011).
 
 use std::fmt;
 
 use zeroize::Zeroizing;
 
-/// `Debug` 출력에 쓰는 고정 문구.
-const REDACTED: &str = "[가려짐]";
+/// The fixed text printed by `Debug`.
+const REDACTED: &str = "[REDACTED]";
 
-/// 앱 키, 시크릿, 토큰처럼 드러나면 안 되는 문자열.
+/// A string that must not be revealed, such as an app key, an app secret or a token.
 ///
-/// `Debug`는 값 대신 고정된 문구를 출력하고, `Display`와 `Serialize`는 구현하지 않는다.
-/// 해제될 때 내용을 지운다.
+/// `Debug` prints a fixed text in place of the value. `Display` and `Serialize` are not
+/// implemented. The contents are erased when the value is dropped.
 #[derive(Clone)]
 pub struct Secret(Zeroizing<String>);
 
 impl Secret {
-    /// 값을 감싼다.
+    /// Wraps a value.
     pub fn new(value: impl Into<String>) -> Self {
         Self(Zeroizing::new(value.into()))
     }
 
-    /// 값을 꺼낸다. 꺼낸 값을 로그나 오류 메시지에 넣지 않는다.
+    /// Returns the wrapped value.
+    ///
+    /// Do not put the returned value in a log or an error message.
     #[must_use]
     pub fn expose(&self) -> &str {
         &self.0

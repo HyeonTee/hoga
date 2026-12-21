@@ -1,96 +1,96 @@
-# 용어집
+# Glossary
 
-hoga의 문서와 코드에서 쓰는 말의 뜻을 정합니다. 한국어 증권 용어는 한 단어가 여러 뜻으로 쓰이는 경우가 많아, 코드에서는 뜻마다 다른 이름을 씁니다.
+This file fixes the meaning of the words used in hoga's docs and code. Korean brokerage terms often carry several meanings in one word, so the code uses a different name for each meaning. The Korean term is given because it is what the brokers' own documents and screens use.
 
-타입 이름은 방향이며, 명세를 쓰면서 확정합니다. 확정되면 이 표를 고칩니다.
+Type names here are a direction and are settled when the spec is written. Update the table when a name is settled.
 
-## 뜻이 겹치는 말
+## Words with more than one meaning
 
-| 말 | 뜻 | 코드에서의 이름 |
+| Korean | Meaning | Name in code |
 |---|---|---|
-| 호가 | 매수·매도 주문이 가격별로 쌓인 표 | `OrderBook` |
-| 호가 | 그 표의 한 줄(가격과 잔량) | `Level` |
-| 호가 단위 | 가격대별 최소 가격 변동폭 | `TickSize` |
-| 체결 | 시장에서 일어난 거래 한 건 (누구의 것이든) | `Trade` |
-| 체결 | 내 주문이 체결된 것 | `Fill` |
-| 체결 통보 | 내 주문의 접수, 체결, 정정, 취소, 거부를 알리는 실시간 알림 | `OrderUpdate` |
-| 잔고 | 계좌의 현금과 평가 금액 | `Balance` |
-| 잔고 | 보유 종목 (증권사 화면에서 흔히 이렇게 부름) | `Position` |
-| 포트폴리오 | 한 계좌의 잔고와 보유 종목을 같은 시점에 함께 본 것 | `Portfolio` |
-| 시장 | 종목이 속한 국가 단위의 시장 | `Market` |
-| 시장 | 주문이 체결되는 거래소 | `Venue` |
+| 호가 | Order book: the table of buy and sell orders stacked by price | `OrderBook` |
+| 호가 | Level: one row of that table (a price and the quantity resting there) | `Level` |
+| 호가 단위 | Tick size: the smallest price step in a price band | `TickSize` |
+| 체결 | Trade: one transaction in the market, whoever made it | `Trade` |
+| 체결 | Fill: an execution of my own order | `Fill` |
+| 체결 통보 | Order update: the realtime notice that my order was accepted, filled, amended, cancelled or rejected | `OrderUpdate` |
+| 잔고 | Balance: the account's cash and valuation | `Balance` |
+| 잔고 | Position: a holding (broker screens often call this 잔고 too) | `Position` |
+| 포트폴리오 | Portfolio: one account's balance and positions seen at the same moment | `Portfolio` |
+| 시장 | Market: the country-level market a symbol belongs to | `Market` |
+| 시장 | Venue: the exchange where an order is executed | `Venue` |
 
-문서에서는 "호가"와 "체결"을 단독으로 쓰지 않고 "호가창", "시장 체결", "내 체결"처럼 구분해 씁니다.
+In prose, do not write "trade" or "book" loosely. Say "order book", "level", "trade" (market) and "fill" (mine), as above.
 
-## 종목과 거래소
+## Symbols and venues
 
-| 말 | 뜻 | 코드에서의 이름 |
+| Korean | Meaning | Name in code |
 |---|---|---|
-| 종목 | 거래 대상. 거래소 정보를 포함하지 않음 (ADR-0004) | `Symbol` |
-| 종목 코드 | 종목을 가리키는 짧은 코드. 영문자가 섞일 수 있음 | `Symbol`의 일부 |
-| 한국거래소 | KRX | `Venue::Krx` |
-| 대체거래소 | 넥스트레이드(NXT) | `Venue::Nxt` |
-| 자동주문전송 | SOR. 증권사가 거래소를 골라 주문을 보냄 | `Routing::Smart` |
-| 시세의 범위 | 시세가 한 거래소의 것인지 여러 거래소를 합친 것인지 | `QuoteSource` |
-| 통합 시세 | 여러 거래소의 거래를 합친 시세. 자동주문전송과 다름 | `QuoteSource::Consolidated` |
+| 종목 | Symbol: what is traded. Carries no venue (ADR-0004) | `Symbol` |
+| 종목 코드 | Symbol code: the short code for a symbol. May contain letters | part of `Symbol` |
+| 한국거래소 | KRX, the Korea Exchange | `Venue::Krx` |
+| 대체거래소 | Alternative trading system: Nextrade (NXT) | `Venue::Nxt` |
+| 자동주문전송 | Smart order routing (SOR): the broker picks the venue for the order | `Routing::Smart` |
+| 시세의 범위 | Quote source: whether market data is one venue's or several combined | `QuoteSource` |
+| 통합 시세 | Consolidated data: trading on several venues combined. Not the same as smart order routing | `QuoteSource::Consolidated` |
 
-## 주문
+## Orders
 
-| 말 | 뜻 | 코드에서의 이름 |
+| Korean | Meaning | Name in code |
 |---|---|---|
-| 매수, 매도 | 주문의 방향 | `Side::Buy`, `Side::Sell` |
-| 지정가, 시장가 | 주문 유형 | `OrderType::Limit`, `OrderType::Market` |
-| 접수 | 증권사가 주문을 받아 주문번호를 줌. 체결이 아님 | `place`의 성공 |
-| 주문 참조 | 접수된 주문을 가리키는 값. 계좌, 주문 지점 번호, 주문번호, 라우팅을 담음 | `OrderRef` |
-| 정정 | 접수된 주문의 가격이나 수량을 바꿈. 새 주문번호가 생김 | `amend` |
-| 취소 | 접수된 주문의 남은 수량을 없앰 | `cancel` |
-| 미체결 | 접수되었으나 아직 체결되지 않은 수량 | `remaining` |
-| 원주문 | 정정이나 취소의 대상이 되는 주문 | `original` |
-| 주문 내역 | 낸 주문의 목록. 정정과 취소도 한 줄씩 들어 있음 | `orders`, `OrderRecord`, `OrderKind` |
-| 결과 불명 | 주문을 보냈으나 접수 여부를 모르는 상태 (ADR-0007) | `OrderOutcomeUnknown` |
-| 대조 | 결과 불명인 주문을 주문 내역에서 찾아보는 것. 결과는 후보의 목록 | `find_orders`, `Error::order_sent_at` |
-| 변경 요청 | 주문, 정정, 취소. 다시 보내지 않는 요청 | 문서에서만 씀 |
+| 매수, 매도 | Buy, sell: the side of an order | `Side::Buy`, `Side::Sell` |
+| 지정가, 시장가 | Limit, market: the order type | `OrderType::Limit`, `OrderType::Market` |
+| 접수 | Accepted: the broker took the order and issued an order number. Not a fill | success of `place` |
+| 주문 참조 | Order reference: the value that identifies an accepted order. Holds the account, branch number, order number and routing | `OrderRef` |
+| 정정 | Amend: change the price or quantity of an accepted order. Creates a new order number | `amend` |
+| 취소 | Cancel: remove the remaining quantity of an accepted order | `cancel` |
+| 미체결 | Remaining: quantity that was accepted and has not been filled | `remaining` |
+| 원주문 | Original order: the order an amend or cancel targets | `original` |
+| 주문 내역 | Order history: the list of orders placed. Amends and cancels each appear as a row | `orders`, `OrderRecord`, `OrderKind` |
+| 결과 불명 | Unknown outcome: the order was sent and it is not known whether it was accepted (ADR-0007) | `OrderOutcomeUnknown` |
+| 대조 | Reconciliation: looking for an unknown-outcome order in the order history. The result is a list of candidates | `find_orders`, `Error::order_sent_at` |
+| 변경 요청 | Mutation: an order, amend or cancel. A request that is never resent | docs only |
 
-## 시세
+## Market data
 
-| 말 | 뜻 | 코드에서의 이름 |
+| Korean | Meaning | Name in code |
 |---|---|---|
-| 현재가 | 가장 최근 체결 가격과 그에 딸린 요약 | `Quote` |
-| 봉 | 일정 기간의 시가, 고가, 저가, 종가, 거래량. 일·주·월·년 단위이며 날짜로 가리킴 | `Candle` |
-| 분봉 | 1분 단위의 봉. 시작 시각으로 가리킴 | `MinuteCandle` |
-| 봉의 기간 | 봉 하나가 담는 길이. 일, 주, 월, 년 | `CandlePeriod` |
-| 수정주가 | 액면분할, 권리락 등을 반영해 과거 가격을 지금의 주식 수에 맞춘 값. `Candle`의 가격 | |
-| 거래일 | 달력의 날짜. 시간대를 담지 않음 (ADR-0015) | `jiff::civil::Date` |
-| 시각 | 시간대와 무관한 한 시점. 체결 시각, 주문 시각 등 (ADR-0015) | `jiff::Timestamp` |
-| 가격 차이 | 두 가격의 차. 전일 대비처럼 음수가 될 수 있음 (ADR-0005) | `PriceChange` |
-| 기준가 | 전일 대비와 상·하한가를 계산하는 기준 가격. 보통 전일 종가 | `Quote::base_price` |
-| 등락률 | 기준가 대비 변동을 백분율로 나타낸 값. `3.91`은 3.91% | `Percent` |
+| 현재가 | Quote: the last traded price and the summary that comes with it | `Quote` |
+| 봉 | Candle: open, high, low, close and volume over a period. Daily, weekly, monthly or yearly; identified by a date | `Candle` |
+| 분봉 | Minute candle: a one-minute candle; identified by its start time | `MinuteCandle` |
+| 봉의 기간 | Candle period: the span one candle covers. Day, week, month or year | `CandlePeriod` |
+| 수정주가 | Adjusted price: past prices restated for splits, rights and the like, to match today's share count. `Candle` prices are adjusted | |
+| 거래일 | Trading day: a calendar date. Carries no time zone (ADR-0015) | `jiff::civil::Date` |
+| 시각 | Time: an instant, independent of time zone. Trade time, order time and so on (ADR-0015) | `jiff::Timestamp` |
+| 가격 차이 | Price change: the difference of two prices. Can be negative, as in the change from the previous close (ADR-0005) | `PriceChange` |
+| 기준가 | Base price: the price the day's change and the price limits are computed from. Usually the previous close | `Quote::base_price` |
+| 등락률 | Change rate: the move from the base price as a percentage. `3.91` means 3.91% | `Percent` |
 
-## 환경과 인증
+## Environments and authentication
 
-| 말 | 뜻 | 코드에서의 이름 |
+| Korean | Meaning | Name in code |
 |---|---|---|
-| 모의투자 | 가상의 돈으로 거래하는 환경 | `Paper` |
-| 실전 | 실제 돈으로 거래하는 환경 | `LiveReadOnly`, `LiveTrading` |
-| 모드 | 클라이언트의 환경과 주문 권한. 타입 매개변수로 표현 (ADR-0006) | `Kis<Paper>` 등 |
-| 환경 | 모의투자인지 실전인지. 모드와 인증 정보가 타입으로 가짐 | `PaperEnvironment`, `LiveEnvironment` |
-| 주문 권한 | 모드가 주문, 정정, 취소를 보낼 수 있는지 | `Permitted`, `Forbidden`, `OrdersAllowed` |
-| 인증 정보 | 앱 키와 시크릿의 쌍. 어느 환경의 것인지를 타입으로 가짐 | `Credentials<E>` |
-| 앱 키, 시크릿 | 증권사가 발급하는 장기 인증 정보 | 비밀값 타입 (ADR-0011) |
-| 접근 토큰 | 앱 키로 발급받아 요청에 붙이는 단기 인증 정보 | 비밀값 타입 |
-| 계좌번호 | 계좌 식별자. 상품 구분을 포함. 출력에는 뒤 네 자리만 보임 | `AccountId` |
-| 토큰 저장소 | 접근 토큰을 프로세스가 끝난 뒤에도 다시 쓸 수 있게 보관하는 곳. 저장 방식은 사용자가 반드시 고름 (ADR-0008) | `TokenStore` |
+| 모의투자 | Paper trading: the environment that trades with virtual money | `Paper` |
+| 실전 | Live: the environment that trades with real money | `LiveReadOnly`, `LiveTrading` |
+| 모드 | Mode: the client's environment and order permission, expressed as a type parameter (ADR-0006) | `Kis<Paper>` and so on |
+| 환경 | Environment: paper or live. Modes and credentials carry it as a type | `PaperEnvironment`, `LiveEnvironment` |
+| 주문 권한 | Order permission: whether a mode may send orders, amends and cancels | `Permitted`, `Forbidden`, `OrdersAllowed` |
+| 인증 정보 | Credentials: an app key and app secret pair. Its type says which environment it is for | `Credentials<E>` |
+| 앱 키, 시크릿 | App key, app secret: the long-lived credentials a broker issues | secret types (ADR-0011) |
+| 접근 토큰 | Access token: the short-lived credential issued for an app key and attached to requests | secret type |
+| 계좌번호 | Account number: identifies an account and includes the product code. Only the last four digits are ever printed | `AccountId` |
+| 토큰 저장소 | Token store: where an access token is kept so that it can be reused after the process exits. The user must choose how it is stored (ADR-0008) | `TokenStore` |
 
-## hoga의 말
+## hoga's own words
 
-| 말 | 뜻 |
-|---|---|
-| 증권사 | hoga가 연동하는 대상. 코드에서는 broker |
-| 기반 타입 | 증권사를 더 구현해도 모양이 바뀌지 않는 공통 타입. 처음부터 `hoga-core`에 둠 (ADR-0002) |
-| 공통 인터페이스 | 증권사와 무관한 trait과 응답 타입. 두 증권사를 구현한 뒤 추출 (ADR-0002, ADR-0003) |
-| 증권사 고유 기능 | 공통 인터페이스에 없고 증권사별 모듈로만 쓸 수 있는 기능 |
-| 증권사 사실 | `docs/brokers/`에 기록한, 증권사 API의 실제 동작 |
-| 증권사 구현용 항목 | 증권사 크레이트를 구현할 때만 쓰는 `hoga-core`의 항목. 사용자에게 다시 내보내지 않음 (ADR-0016) | `hoga_core::broker` |
-| 조회와 변경 | 다시 보내도 되는 요청과 다시 보내면 안 되는 요청(주문, 정정, 취소). 전송 계층의 구분 (ADR-0007) | `Query`, `Mutation` |
-| 재시도 정책 | 조회를 다시 보낼 때의 횟수와 간격 | `RetryPolicy` |
-| 공유 상태 | 같은 증권사, 환경, 키, 주소의 클라이언트들이 함께 쓰는 상태(제한기, 토큰 발급). 프로세스 전역 등록부에 둠 (ADR-0009) | `SharedKey`, `SharedRegistry` |
+| Term | Meaning | Name in code |
+|---|---|---|
+| Broker (증권사) | A brokerage hoga integrates with | |
+| Foundation type | A shared type whose shape does not change as more brokers are implemented. Lives in `hoga-core` from the start (ADR-0002) | |
+| Common interface | The broker-independent traits and response types. Extracted after two brokers are implemented (ADR-0002, ADR-0003) | |
+| Broker-specific feature | A feature that is not in the common interface and is reachable only through the broker's own module | |
+| Broker facts | How a broker's API actually behaves, as recorded in `docs/brokers/` | |
+| Broker-implementation items | Items in `hoga-core` used only when implementing a broker crate. Not re-exported to users (ADR-0016) | `hoga_core::broker` |
+| Query and mutation | Requests that may be resent, and requests that must not be (orders, amends, cancels). A distinction made in the transport layer (ADR-0007) | `Query`, `Mutation` |
+| Retry policy | How many times and how far apart a query is resent | `RetryPolicy` |
+| Shared state | State shared by clients of the same broker, environment, key and address (the rate limiter, token issuance). Kept in a process-wide registry (ADR-0009) | `SharedKey`, `SharedRegistry` |

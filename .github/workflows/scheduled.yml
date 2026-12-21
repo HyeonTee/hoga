@@ -1,8 +1,8 @@
-name: 주간 검사
+name: Weekly checks
 
 on:
   schedule:
-    # 매주 월요일 06:17 KST (일요일 21:17 UTC)
+    # Every Monday 06:17 KST (Sunday 21:17 UTC)
     - cron: "17 21 * * 0"
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ env:
 
 jobs:
   advisories:
-    name: 보안 권고
+    name: Security advisories
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -28,8 +28,8 @@ jobs:
           arguments: --all-features
 
   latest-deps:
-    # 사용자는 hoga의 Cargo.lock을 쓰지 않는다. 최신 판의 의존성으로도 통과하는지 본다.
-    name: 최신 의존성
+    # Users do not use hoga's Cargo.lock. Check that the tests also pass with the latest dependency versions.
+    name: Latest dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -40,7 +40,7 @@ jobs:
       - run: cargo test --all
 
   beta:
-    # 다음 Rust 판에서 깨질 것을 미리 안다. 실패해도 조치는 급하지 않다.
+    # Shows early what will break in the next Rust release. A failure here is not urgent.
     name: Rust beta
     runs-on: ubuntu-latest
     timeout-minutes: 20

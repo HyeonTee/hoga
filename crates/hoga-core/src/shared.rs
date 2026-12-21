@@ -1,7 +1,8 @@
-//! 같은 키를 쓰는 클라이언트가 함께 쓰는 상태의 등록부 (ADR-0009).
+//! A registry for state shared by clients that use the same key (ADR-0009).
 //!
-//! 제한기와 토큰 발급 상태가 이 등록부로 공유된다. 등록부는 상태를 약한 참조로 들고
-//! 있어서, 그 상태를 쓰는 쪽이 모두 해제되면 상태도 해제되고 등록부의 항목도 지워진다.
+//! Rate limiters and token issuance state are shared through this registry. The registry
+//! holds the state by weak reference, so once every user of a state is dropped, the state is
+//! dropped too and its registry entry is removed.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -10,13 +11,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use crate::token::TokenKey;
 
-/// 공유 상태 한 벌을 가리키는 이름.
+/// The name of one set of shared state.
 ///
-/// 증권사, 환경, 앱 키의 지문, 접속 주소로 이루어진다. 넷 중 하나라도 다르면 다른
-/// 이름이다. 비밀값을 담지 않는다.
+/// It consists of the broker, the environment, the fingerprint of the app key and the
+/// endpoint. If any of the four differs, the name is different. It contains no secret.
 ///
-/// 접속 주소가 들어가는 것은, 주소를 바꿔 가짜 서버에 붙는 테스트가 실제 서버용 상태와
-/// 섞이지 않게 하기 위해서다.
+/// The endpoint is part of the name so that a test which points the client at a fake server
+/// does not share state with the real server.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SharedKey {
     token_key: TokenKey,
@@ -24,9 +25,10 @@ pub struct SharedKey {
 }
 
 impl SharedKey {
-    /// 토큰의 이름과 접속 주소로 이름을 만든다.
+    /// Creates a name from a token key and an endpoint.
     ///
-    /// 접속 주소는 글자 그대로 비교한다. 같은 서버는 항상 같은 표기로 넘겨야 한다.
+    /// Endpoints are compared character by character, so always pass the same server in the
+    /// same spelling.
     #[must_use]
     pub fn new(token_key: &TokenKey, base_url: &str) -> Self {
         Self {
@@ -35,17 +37,18 @@ impl SharedKey {
         }
     }
 
-    /// 토큰의 이름.
+    /// Returns the token key.
     #[must_use]
     pub fn token_key(&self) -> &TokenKey {
         &self.token_key
     }
 }
 
-/// 이름과 공유 상태를 잇는 등록부.
+/// A registry that maps names to shared state.
 ///
-/// 증권사 구현이 프로세스 전역 `static`으로 하나씩 두고 쓴다. 돌려받은 상태를 쓰는 쪽이
-/// 모두 해제되면 등록부의 항목도 저절로 지워진다. 따로 정리할 일은 없다.
+/// A broker implementation keeps one registry per kind of state in a process-wide `static`.
+/// Once every user of a returned state is dropped, the registry entry removes itself. No
+/// separate cleanup is needed.
 ///
 /// ```
 /// use std::sync::LazyLock;
@@ -70,7 +73,7 @@ pub struct SharedRegistry<T: 'static> {
 }
 
 impl<T: 'static> SharedRegistry<T> {
-    /// 빈 등록부.
+    /// Creates an empty registry.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -78,9 +81,10 @@ impl<T: 'static> SharedRegistry<T> {
         }
     }
 
-    /// 그 이름의 상태가 살아 있으면 그것을, 없으면 `make`로 만들어 등록한 것을 돌려준다.
+    /// Returns the state registered under `key` if it is still alive; otherwise creates one
+    /// with `make`, registers it and returns it.
     ///
-    /// `make`는 등록부를 잠근 채 불린다. 그 안에서 같은 등록부를 다시 쓰면 안 된다.
+    /// `make` is called while the registry is locked. It must not use the same registry.
     pub fn get_or_insert_with(
         &'static self,
         key: &SharedKey,
@@ -98,14 +102,14 @@ impl<T: 'static> SharedRegistry<T> {
         created
     }
 
-    /// 그 이름의 항목이 등록부에 있는지.
+    /// Returns whether the registry has an entry for `key`.
     #[must_use]
     pub fn contains(&self, key: &SharedKey) -> bool {
         self.lock().contains_key(key)
     }
 
-    /// 해제된 상태의 항목을 지운다. 그사이 같은 이름으로 새 상태가 등록됐다면 그 항목은
-    /// 살아 있으므로 건드리지 않는다.
+    /// Removes the entry of a dropped state. If a new state has been registered under the
+    /// same name in the meantime, that entry is alive and is left untouched.
     fn forget(&self, key: &SharedKey) {
         let mut entries = self.lock();
         if entries
@@ -117,8 +121,8 @@ impl<T: 'static> SharedRegistry<T> {
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<SharedKey, Weak<Registered<T>>>> {
-        // 항목을 넣고 빼는 일은 한 번에 끝나므로, 잠근 채 패닉한 스레드가 있었어도
-        // 내용은 그대로 쓸 수 있다.
+        // Inserting and removing an entry each complete in one step, so the contents are
+        // still usable even if a thread panicked while holding the lock.
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -137,16 +141,17 @@ impl<T: 'static> fmt::Debug for SharedRegistry<T> {
     }
 }
 
-/// 등록부에 든 상태. 해제되면 등록부에서 자기 항목을 지운다.
+/// A state held in a registry. When dropped, it removes its own entry from the registry.
 ///
-/// [`Deref`]로 안의 값을 쓴다.
+/// The inner value is reached through [`Deref`].
 pub struct Registered<T: 'static> {
     value: T,
     home: Option<(&'static SharedRegistry<T>, SharedKey)>,
 }
 
 impl<T: 'static> Registered<T> {
-    /// 어느 등록부에도 들지 않은 상태. 누구와도 공유하지 않는 상태가 필요할 때 쓴다.
+    /// Creates a state that is in no registry, for when the state must not be shared with
+    /// anyone.
     #[must_use]
     pub fn unregistered(value: T) -> Arc<Self> {
         Arc::new(Self { value, home: None })
@@ -221,7 +226,7 @@ mod tests {
         let one = registry.get_or_insert_with(&key, || 7);
         let two = Arc::clone(&one);
         drop(one);
-        assert!(registry.contains(&key), "아직 쓰는 쪽이 있다");
+        assert!(registry.contains(&key), "there is still a user");
 
         drop(two);
         assert!(!registry.contains(&key));
@@ -233,7 +238,8 @@ mod tests {
         let key = key("a");
 
         let old = registry.get_or_insert_with(&key, || 1);
-        // 등록부를 거치지 않고 약한 참조만 남긴 채 새 항목이 들어온 상황을 흉내 낸다.
+        // Imitates a new entry arriving while only a weak reference to the old one remains,
+        // without the old one having gone through the registry's cleanup.
         let weak = Arc::downgrade(&old);
         drop(old);
         assert!(weak.upgrade().is_none());

@@ -1,65 +1,65 @@
-# ADR-0008: 토큰을 캐시하고, 저장 방식은 사용자가 반드시 고른다
+# ADR-0008: Cache tokens, and require the user to choose how they are stored
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-증권사 API는 접근 토큰을 발급받아 사용하며, 토큰 발급 횟수에 제한이 있습니다. 한국투자증권은 1분에 한 번만 발급할 수 있고, 발급할 때 사용자에게 알림을 보냅니다([한국투자증권](../brokers/kis.md)).
+Broker APIs work with an access token that has to be issued, and the number of token issuances is limited. Korea Investment & Securities (KIS) allows one issuance per minute and sends the user a notification on each issuance ([KIS](../brokers/kis.md)).
 
-토큰을 메모리에만 두면 프로세스를 다시 띄울 때마다 새로 발급받게 됩니다. 1분 안에 프로그램을 두 번 실행하면 두 번째 실행은 발급 제한으로 실패합니다. 개발 중에 가장 먼저 겪는 문제입니다.
+If the token is kept in memory only, a new one is issued every time the process restarts. Run a program twice within a minute and the second run fails on the issuance limit. It is the first problem people hit during development.
 
-반면 토큰은 비밀값입니다. 사용자가 모르는 사이에 디스크에 남으면 안 됩니다.
+On the other hand, a token is a secret. It must not end up on disk without the user knowing.
 
-어느 쪽을 기본값으로 해도 사용자가 모르는 채로 문제가 생깁니다. 메모리가 기본이면 발급 제한에, 파일이 기본이면 디스크에 남은 토큰에 놀랍니다.
+Whichever is the default, a problem arises without the user knowing. With memory as the default they are surprised by the issuance limit; with a file as the default, by a token left on disk.
 
-## 결정
+## Decision
 
-- 토큰 저장소를 `TokenStore` trait으로 추상화합니다.
-- **저장 방식에는 기본값이 없습니다.** 빌더에서 저장 방식을 고르지 않으면 `build()`가 컴파일되지 않습니다.
-- 빌더는 세 가지 선택지를 제공합니다.
-  - 메모리에만 둡니다. 디스크에 아무것도 쓰지 않습니다. 이 선택지의 문서에 발급 제한을 적습니다.
-  - 사용자가 지정한 디렉터리에 파일로 둡니다. hoga는 기본 경로를 정하지 않습니다.
-  - 사용자가 구현한 `TokenStore`(운영체제 키체인, 외부 저장소 등)를 씁니다.
+- The token store is abstracted as the `TokenStore` trait.
+- **Storage has no default.** If no storage is chosen on the builder, `build()` does not compile.
+- The builder offers three options.
+  - Keep the token in memory only. Nothing is written to disk. The documentation of this option states the issuance limit.
+  - Keep it as a file in a directory the user specifies. hoga does not choose a default path.
+  - Use a `TokenStore` the user implements (the operating system keychain, external storage and so on).
 
-파일 저장소는 다음을 지킵니다.
+The file store keeps to the following.
 
-- 파일에는 토큰과 만료 시각만 넣습니다. 앱 키와 시크릿은 넣지 않습니다.
-- 증권사, 환경, 키의 조합마다 항목을 구분합니다. 구분에는 앱 키 자체가 아닌 해시를 씁니다. 모의투자 토큰과 실전 토큰이 섞이지 않습니다.
-- 유닉스 계열에서는 소유자만 읽고 쓸 수 있는 권한(0600)으로 만듭니다. 이미 있는 파일의 권한이 더 넓으면 읽지 않고 오류를 냅니다.
-- 임시 파일에 쓴 뒤 이름을 바꾸는 방식으로 저장해, 쓰는 도중에 중단되어도 파일이 깨지지 않게 합니다.
-- 권한 모델이 다른 운영체제에서는 같은 보호를 보장하지 못한다는 점을 문서에 적습니다.
+- The file holds only the token and its expiry time. The app key and app secret are not written.
+- Entries are kept apart per combination of broker, environment and key. A hash of the app key is used for this, not the app key itself. Paper tokens and live tokens do not mix.
+- On Unix-like systems the file is created with permissions that let only the owner read and write it (0600). If an existing file has wider permissions, it is not read and an error is returned.
+- The file is saved by writing to a temporary file and then renaming it, so that an interruption part-way through writing does not corrupt it.
+- The documentation states that the same protection cannot be guaranteed on operating systems with a different permission model.
 
-발급은 다음과 같이 합니다.
+Issuance works as follows.
 
-- 클라이언트를 만들 때(`build()`) 저장소에서 토큰을 찾고, 없거나 만료됐으면 그 자리에서 발급받습니다. 인증 정보가 틀리면 `build()`가 실패합니다. 클라이언트 값이 있다는 것은 인증이 한 번은 성공했다는 뜻입니다.
-- `build()`의 발급이 발급 제한으로 거부되면 기다렸다 다시 시도하지 않고 `RateLimited` 오류를 돌려줍니다. 오류 메시지에 제한의 내용을 적습니다.
+- When the client is built (`build()`), the token is looked up in the store, and if it is missing or expired a token is issued there and then. If the credentials are wrong, `build()` fails. Having a client value means authentication has succeeded at least once.
+- If issuance in `build()` is rejected by the issuance limit, hoga does not wait and try again; it returns a `RateLimited` error. The error message states what the limit is.
 
-갱신은 다음과 같이 합니다.
+Refresh works as follows.
 
-- 만료 시각보다 일정 시간 앞서 갱신합니다. 요청 도중 만료되는 일을 줄이기 위해서입니다.
-- 동시에 여러 요청이 갱신을 필요로 해도 발급 요청은 하나만 나갑니다. 같은 프로세스에서 같은 키로 만든 클라이언트가 여럿이어도 같습니다(ADR-0009의 등록부).
-- 발급이 실패하면 아직 유효한 기존 토큰을 계속 씁니다.
-- 새로 발급받은 토큰은 저장소에 저장한 뒤에 기다리던 요청에 알립니다. 곧바로 다시 만든 클라이언트가 저장된 토큰을 찾게 하기 위해서입니다. 저장소의 읽기와 쓰기에는 시간 제한(10초)을 두어, 응답하지 않는 저장소가 발급을 막지 못하게 합니다.
-- 증권사가 알려 준 만료 시각은 신뢰하지 않습니다. 증권사가 약속한 유효 기간보다 먼 만료 시각은 그 기간으로 줄이고, 저장소에서 읽은 토큰의 만료 시각이 그보다 멀면 쓰지 않습니다.
-- 실시간 연결에 쓰는 별도의 접속 키가 있는 증권사는 그 키도 같은 방식으로 다룹니다.
+- The token is refreshed a set time ahead of its expiry, to reduce the cases where it expires in the middle of a request.
+- Even when several requests need a refresh at the same time, only one issuance request goes out. The same holds when several clients are built with the same key in the same process (the registry of ADR-0009).
+- If issuance fails, the existing token keeps being used while it is still valid.
+- A newly issued token is saved to the store before the waiting requests are notified, so that a client built again right afterwards finds the saved token. Reads and writes to the store have a time limit (10 seconds), so that an unresponsive store cannot block issuance.
+- The expiry time reported by the broker is not trusted. An expiry further away than the validity period the broker promises is shortened to that period, and a token read from the store is not used if its expiry is further away than that.
+- For brokers that have a separate connection key for the realtime connection, that key is handled the same way.
 
-## 검토한 대안
+## Alternatives considered
 
-- **메모리 저장을 기본값으로**: 디스크에 아무것도 남지 않지만, 처음 쓰는 사람이 발급 제한에 걸리고 문서를 읽어야 원인을 압니다.
-- **파일 저장을 기본값으로**: 발급 제한 문제가 바로 사라지지만 비밀값이 예고 없이 디스크에 남고, 읽기 전용 파일 시스템에서 따로 처리해야 합니다.
-- **운영체제 키체인을 기본값으로**: 가장 안전하지만 화면 없는 서버와 컨테이너에서 동작하지 않는 경우가 많고 플랫폼별 의존성이 큽니다.
-- **캐시하지 않고 사용자에게 맡김**: hoga는 단순해지지만 모든 사용자가 같은 문제를 각자 풉니다.
-- **첫 요청 때 발급**: `build()`가 네트워크 없이 끝나지만, 틀린 인증 정보가 첫 조회나 첫 주문에서야 드러납니다.
+- **In-memory storage as the default**: nothing is left on disk, but first-time users hit the issuance limit and learn the cause only by reading the documentation.
+- **File storage as the default**: the issuance limit problem disappears at once, but a secret is left on disk without notice, and read-only file systems need special handling.
+- **The operating system keychain as the default**: the safest, but it often does not work on headless servers and in containers, and the per-platform dependencies are heavy.
+- **No caching, left to the user**: hoga gets simpler, but every user solves the same problem separately.
+- **Issuing on the first request**: `build()` finishes without the network, but wrong credentials show up only at the first query or the first order.
 
-## 결과
+## Consequences
 
-- 클라이언트를 만드는 코드가 한 줄 길어집니다. 그 대신 사용자는 토큰이 어디에 남는지 알고 고릅니다.
-- `build()`는 비동기이고 네트워크에 의존할 수 있습니다. 저장소에 유효한 토큰이 있으면 네트워크를 쓰지 않습니다. 테스트에서는 미리 채운 저장소나 가짜 서버 주소를 씁니다.
-- 파일 저장소를 여러 프로세스가 함께 쓰면 토큰을 공유합니다. 다만 두 프로세스가 동시에 갱신하는 경우의 조율은 보장하지 않습니다.
+- The code that builds a client is one line longer. In return the user knows where the token is kept, and chooses it.
+- `build()` is asynchronous and may depend on the network. If the store has a valid token, the network is not used. Tests use a pre-filled store or a fake server endpoint.
+- Several processes that use the same file store share the token. Coordination when two processes refresh at the same time is not guaranteed, however.
 
-## 열린 질문
+## Open questions
 
-- 저장한 토큰에 토큰의 종류(접근 토큰, 실시간 접속 키)를 표시할지. 지금은 저장소의 키에 종류가 들어 있지 않습니다. 실시간 접속 키를 구현할 때 정합니다.
+- Whether a stored token should be marked with its type (access token, realtime connection key). At present the store's key does not include the type. To be decided when the realtime connection key is implemented.
 
-- 새 토큰을 발급하면 기존 토큰이 무효가 되는지는 증권사마다 확인해야 합니다. 무효가 된다면 프로세스 간 갱신 조율(파일 잠금)이 필요합니다. 한국투자증권은 무효가 되지 않음을 실측했습니다. 발급 6시간 안에는 같은 토큰을 돌려주고, 그 뒤에는 새 토큰을 주지만 기존 토큰도 계속 쓸 수 있습니다([한국투자증권](../brokers/kis.md)). 한국투자증권에는 프로세스 간 조율이 필요하지 않습니다.
+- Whether issuing a new token invalidates the existing one has to be verified per broker. If it does, refreshes need coordinating across processes (a file lock). For KIS we measured that it does not. Within six hours of issuance the same token is returned; after that a new token is given, but the existing token can still be used ([KIS](../brokers/kis.md)). KIS needs no coordination across processes.

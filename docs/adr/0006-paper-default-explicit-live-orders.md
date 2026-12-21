@@ -1,42 +1,42 @@
-# ADR-0006: 모의투자가 기본값이고 실전 주문 권한은 타입으로 표현한다
+# ADR-0006: Default to paper trading, and express live order permission in the type
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-hoga를 쓰는 프로그램의 버그는 실제 돈의 손실로 이어집니다. 가장 흔한 사고는 시험하려던 코드가 실전 계좌로 주문을 내는 것입니다. 예제를 복사해 실행하거나, 설정 파일을 잘못 고르거나, 환경 변수가 섞이는 경우입니다. 반면 실전 환경의 시세만 읽으려는 사용은 흔하고 위험이 낮습니다.
+A bug in a program that uses hoga leads to the loss of real money. The most common accident is code that was meant as a test placing orders on a live account: someone copies and runs an example, picks the wrong configuration file, or has environment variables mixed up. Reading only quotes from the live environment, on the other hand, is common and low risk.
 
-위험한 것은 실전 환경이 아니라 실전 주문입니다. 따라서 보호 장치는 환경이 아닌 주문 권한에 걸어야 합니다. ADR-0003은 지원하지 않는 기능을 "trait을 구현하지 않는 것"으로 표현하기로 했고, 실전 주문 권한에도 같은 방법을 쓸 수 있습니다.
+The danger is not the live environment but live orders. So the safeguard belongs on order permission, not on the environment. ADR-0003 decided to express an unsupported feature as "not implementing the trait", and the same technique works for live order permission.
 
-## 결정
+## Decision
 
-클라이언트는 모드를 타입 매개변수로 가집니다.
+A client carries its mode as a type parameter.
 
-| 모드 | 환경 | 조회와 실시간 | `Trading` |
+| Mode | Environment | Queries and realtime | `Trading` |
 |---|---|---|---|
-| `Paper` | 모의투자 | 구현 | 구현 |
-| `LiveReadOnly` | 실전 | 구현 | 구현하지 않음 |
-| `LiveTrading` | 실전 | 구현 | 구현 |
+| `Paper` | Paper trading | Implemented | Implemented |
+| `LiveReadOnly` | Live | Implemented | Not implemented |
+| `LiveTrading` | Live | Implemented | Implemented |
 
-"조회"에는 자기 주문 내역과 체결 내역의 조회가 포함됩니다(ADR-0003).
+"Queries" include querying your own order history and fill history (ADR-0003).
 
-- `Kis<LiveReadOnly>`로 주문, 정정, 취소를 호출하는 코드는 컴파일되지 않습니다.
-- 빌더의 처음 상태는 `Paper`입니다. `.live()`를 호출하면 `LiveReadOnly`가 되고, 거기서 `.allow_live_orders()`를 호출해야 `LiveTrading`이 됩니다. `.allow_live_orders()`는 `LiveReadOnly` 상태의 빌더에만 있습니다.
-- 권한을 올리는 방법은 빌더뿐입니다. 만들어진 클라이언트에서 `LiveTrading`으로 가는 변환은 없습니다.
-- 권한을 내리는 변환은 하나 제공합니다. `Kis<LiveTrading>::read_only()`는 `Kis<LiveReadOnly>`를 돌려줍니다. 두 값은 연결, 토큰, rate limiter를 공유합니다. 주문 권한이 필요 없는 코드(시세 수집, 화면 표시)에 조회 전용 클라이언트를 넘겨, 주문할 수 있는 코드의 범위를 타입으로 좁히기 위한 것입니다.
-- `Paper`에는 이 변환이 없습니다. 모의투자 주문은 보호할 대상이 아닙니다.
-- 모드 타입은 hoga가 정의한 세 가지뿐이며 사용자가 추가할 수 없습니다.
-- 모의투자를 제공하지 않는 증권사의 빌더는 모드가 정해지지 않은 상태로 시작하고, `.live()`를 호출하기 전에는 `build()`가 없습니다. 실전으로 조용히 넘어가지 않습니다.
-- hoga는 모드를 환경 변수나 설정 파일에서 읽지 않습니다. 설정으로 모드를 고르려면 사용자가 자신의 코드에서 분기합니다.
-- 모의투자와 실전의 인증 정보는 환경 변수 이름을 다르게 둡니다(예: `HOGA_KIS_PAPER_APP_KEY`, `HOGA_KIS_LIVE_APP_KEY`). `credentials_from_env()`는 빌더의 모드에 해당하는 변수만 읽습니다.
-- 인증 정보도 환경을 타입으로 가집니다. 모의투자 키는 `Credentials::paper`로, 실전 키는 `Credentials::live`로 만들며, 빌더는 자기 모드의 환경과 같은 인증 정보만 받습니다. 모의투자 키를 실전 클라이언트에 넣는 코드는 컴파일되지 않습니다. 환경을 고르지 않는 일반 생성자는 두지 않습니다.
-- 모드는 환경(`Mode::Environment`)과 주문 권한(`Mode::Orders`)을 연관 타입으로 한 번만 적습니다. "실전인지", "주문할 수 있는지", `OrdersAllowed` 구현 여부는 모두 이 둘에서 나오므로 서로 어긋날 수 없습니다.
-- 접속 주소를 바꿀 수 있지만, 모드와 다른 환경의 공식 주소는 `build()`가 거부합니다.
-- `LiveTrading` 클라이언트를 만들 때 `tracing`에 경고 수준의 기록을 남깁니다.
-- 모의투자에서 제공되지 않는 세부 기능은 타입으로 표현하지 않고 `Unsupported`로 드러냅니다(ADR-0003).
+- Code that places, amends or cancels an order through a `Kis<LiveReadOnly>` does not compile.
+- The builder starts in the `Paper` state. Calling `.live()` makes it `LiveReadOnly`, and only calling `.allow_live_orders()` from there makes it `LiveTrading`. `.allow_live_orders()` exists only on a builder in the `LiveReadOnly` state.
+- The builder is the only way to raise permission. There is no conversion from a built client to `LiveTrading`.
+- One conversion that lowers permission is provided. `Kis<LiveTrading>::read_only()` returns a `Kis<LiveReadOnly>`. The two values share the connection, the token and the rate limiter. Its purpose is to hand a read-only client to code that needs no order permission (collecting quotes, display), so that the type narrows the range of code able to place orders.
+- `Paper` has no such conversion. Paper trading orders are not something to protect.
+- The mode types are the three hoga defines, and users cannot add more.
+- The builder of a broker that offers no paper trading starts with the mode undetermined, and has no `build()` until `.live()` is called. It never silently falls through to live.
+- hoga does not read the mode from environment variables or configuration files. To choose the mode by configuration, the user branches in their own code.
+- Paper and live credentials use different environment variable names (for example `HOGA_KIS_PAPER_APP_KEY` and `HOGA_KIS_LIVE_APP_KEY`). `credentials_from_env()` reads only the variables that belong to the builder's mode.
+- Credentials also carry the environment in their type. A paper key is made with `Credentials::paper` and a live key with `Credentials::live`, and the builder accepts only credentials whose environment matches its mode. Code that puts a paper key into a live client does not compile. There is no general constructor that leaves the environment unchosen.
+- A mode states its environment (`Mode::Environment`) and its order permission (`Mode::Orders`) once, as associated types. "Is it live?", "can it place orders?" and whether `OrdersAllowed` is implemented all derive from these two, so they cannot disagree.
+- The endpoint can be changed, but `build()` rejects the official endpoint of an environment other than the mode's.
+- Building a `LiveTrading` client writes a warning-level record to `tracing`.
+- Finer features that paper trading does not offer are not expressed in types; they surface as `Unsupported` (ADR-0003).
 
-설정으로 모드를 고르는 프로그램은 다음처럼 한 곳에서 분기합니다. 전략 코드는 `T: Trading`으로 받으므로 모드를 알지 못합니다.
+A program that chooses the mode by configuration branches in one place, as below. Strategy code takes `T: Trading`, so it does not know the mode.
 
 ```rust
 match config.mode {
@@ -57,20 +57,20 @@ match config.mode {
 }
 ```
 
-## 검토한 대안
+## Alternatives considered
 
-- **실행 중 스위치(`allow_live_orders(true)`)와 오류**: 타입이 하나라 단순하지만, 허용하지 않은 클라이언트로 주문하는 코드가 컴파일되고 실행 중에야 거부됩니다. 가장 위험한 기능만 실행 중 검사로 남게 되어 ADR-0003과 어긋납니다.
-- **환경만 타입으로 구분(`Kis<Paper>`, `Kis<Live>`)**: 모드가 둘이라 단순하지만, 실전 시세를 읽으려고 만든 클라이언트로 주문도 낼 수 있습니다.
-- **주문마다 확인 인자를 요구**: 가장 엄격하지만 모든 주문 호출이 번거로워지고, 결국 감싸는 함수로 우회하게 됩니다.
-- **환경 변수로 허용**: 운영에는 편하지만 셸에 남은 변수 하나로 실전 주문이 열립니다.
-- **인증 정보는 환경을 모르는 한 가지 타입**: 단순하지만, 모의투자 키를 실전 클라이언트에 넣는 실수가 증권사의 인증 오류로만 드러납니다. 실전 키를 모의투자에 넣는 실수는 실전 서버에 요청이 나간 뒤에야 드러납니다.
+- **A run-time switch (`allow_live_orders(true)`) and an error**: one type, which is simple, but code that places an order through a client that was not allowed to compiles and is only refused at run time. The most dangerous feature alone would be left to a run-time check, which is at odds with ADR-0003.
+- **Distinguishing only the environment in the type (`Kis<Paper>`, `Kis<Live>`)**: two modes, which is simple, but a client built to read live quotes can also place orders.
+- **Requiring a confirmation argument on every order**: the strictest, but every order call becomes tedious and people end up bypassing it with a wrapper function.
+- **Allowing it through an environment variable**: convenient in operation, but one variable left behind in a shell opens up live orders.
+- **Credentials as a single type that does not know the environment**: simple, but putting a paper key into a live client shows up only as the broker's authentication error. Putting a live key into paper trading shows up only after a request has gone to the live server.
 
-## 결과
+## Consequences
 
-- README의 예제를 그대로 실행해도 실전 주문은 나가지 않습니다.
-- 실전 주문을 낼 수 있는 코드는 `LiveTrading`이 타입에 드러나므로, 코드 검토에서 찾을 수 있습니다.
-- 실전에서 주문과 조회를 함께 하는 프로그램도 클라이언트를 한 번만 만들면 됩니다. 조회 전용 클라이언트를 따로 만들어 토큰을 두 번 발급받을 필요가 없습니다.
-- 실전 주문이 허용되지 않았다는 실행 중 오류가 없어집니다.
-- 타입 매개변수가 하나 늘어 문서와 컴파일 오류 메시지가 복잡해집니다. 예제와 오류 안내로 보완합니다.
-- 설정으로 모드를 고르려면 위와 같은 분기나 `dyn`용 짝 trait이 필요합니다(ADR-0003).
-- 이 장치는 실수를 막는 것이며 악의적인 코드를 막지는 못합니다.
+- Running the README examples as they are sends no live orders.
+- Code that can place live orders has `LiveTrading` in its type, so code review can find it.
+- A program that both places orders and queries on live still builds the client only once. It does not need to build a separate read-only client and have a token issued twice.
+- The run-time error "live orders are not allowed" no longer exists.
+- One more type parameter makes the documentation and compiler error messages more complicated. Examples and error guidance make up for it.
+- Choosing the mode by configuration needs a branch like the one above or the companion traits for `dyn` (ADR-0003).
+- This safeguard prevents mistakes. It does not stop malicious code.

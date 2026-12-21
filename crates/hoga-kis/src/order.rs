@@ -1,4 +1,4 @@
-//! 주문, 정정, 취소 (`docs/spec/kis-order.md`).
+//! Placing, amending and cancelling orders (`docs/spec/kis-order.md`).
 
 use hoga_core::broker::ErrorExt;
 use hoga_core::jiff::Timestamp;
@@ -20,34 +20,34 @@ pub use history::{OrderKind, OrderRecord};
 const PLACE_PATH: &str = "/uapi/domestic-stock/v1/trading/order-cash";
 const REVISE_PATH: &str = "/uapi/domestic-stock/v1/trading/order-rvsecncl";
 
-/// 주문의 방향.
+/// The side of an order.
 ///
-/// 매수와 매도뿐이며 늘어나지 않는다 (KIS-ORDER-6).
+/// Buy and sell are the only sides, and no more will be added (KIS-ORDER-6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
-    /// 매수.
+    /// Buy.
     Buy,
-    /// 매도.
+    /// Sell.
     Sell,
 }
 
-/// 주문 유형.
+/// The type of an order.
 ///
-/// 지정가는 가격을 반드시 가지고 시장가는 가격을 가질 수 없다 (KIS-ORDER-1).
+/// A limit order always has a price and a market order cannot have one (KIS-ORDER-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum OrderType {
-    /// 지정가. 이 가격이나 그보다 유리한 가격에만 체결된다.
+    /// Limit. Fills only at this price or a better one.
     Limit(Price),
-    /// 시장가. 가격을 정하지 않고 지금 체결되는 가격에 낸다.
+    /// Market. Sets no price and goes in at whatever price it fills at now.
     Market,
 }
 
-/// 보낼 주문.
+/// An order to send.
 ///
-/// [`Order::buy`]나 [`Order::sell`]로 시작해 [`OrderBuilder::limit`]이나
-/// [`OrderBuilder::market`]으로 끝낸다. 만들 때 검사를 마치므로, 이 값이 있으면 수량과
-/// 가격은 규칙에 맞는다.
+/// Start with [`Order::buy`] or [`Order::sell`] and finish with [`OrderBuilder::limit`] or
+/// [`OrderBuilder::market`]. Validation happens at construction, so the quantity and price of any
+/// value of this type follow the rules.
 ///
 /// ```
 /// use hoga_kis::{Order, OrderType, Price, Quantity, Routing, Side, Symbol, Venue};
@@ -58,7 +58,7 @@ pub enum OrderType {
 ///
 /// assert_eq!(order.side(), Side::Buy);
 /// assert_eq!(order.order_type(), OrderType::Limit(Price::from(70_000_u32)));
-/// // 따로 고르지 않으면 한국거래소로 간다.
+/// // Unless another venue is chosen, the order goes to KRX.
 /// assert_eq!(order.routing(), Routing::Venue(Venue::Krx));
 ///
 /// let anywhere = Order::sell(samsung, Quantity::from(10_u32)).market()?.smart();
@@ -76,7 +76,7 @@ pub struct Order {
 }
 
 impl Order {
-    /// 매수 주문을 만들기 시작한다.
+    /// Starts building a buy order.
     pub const fn buy(symbol: Symbol, quantity: Quantity) -> OrderBuilder {
         OrderBuilder {
             symbol,
@@ -85,7 +85,7 @@ impl Order {
         }
     }
 
-    /// 매도 주문을 만들기 시작한다.
+    /// Starts building a sell order.
     pub const fn sell(symbol: Symbol, quantity: Quantity) -> OrderBuilder {
         OrderBuilder {
             symbol,
@@ -94,54 +94,55 @@ impl Order {
         }
     }
 
-    /// 특정 거래소로 보낸다. 고르지 않으면 한국거래소다 (ADR-0004).
+    /// Sends the order to a specific venue. The default is KRX (ADR-0004).
     #[must_use]
     pub const fn on(mut self, venue: Venue) -> Self {
         self.routing = Routing::Venue(venue);
         self
     }
 
-    /// 증권사의 자동주문전송(SOR)에 맡긴다. 어느 거래소에서 체결될지는 증권사가 정한다.
+    /// Leaves the order to the broker's smart order routing (SOR). The broker decides which venue
+    /// it fills on.
     #[must_use]
     pub const fn smart(mut self) -> Self {
         self.routing = Routing::Smart;
         self
     }
 
-    /// 종목.
+    /// The symbol.
     #[must_use]
     pub const fn symbol(&self) -> Symbol {
         self.symbol
     }
 
-    /// 매수인지 매도인지.
+    /// Whether this is a buy or a sell.
     #[must_use]
     pub const fn side(&self) -> Side {
         self.side
     }
 
-    /// 수량. 1 이상의 정수다.
+    /// The quantity. A whole number, at least 1.
     #[must_use]
     pub const fn quantity(&self) -> Quantity {
         self.quantity
     }
 
-    /// 주문 유형.
+    /// The order type.
     #[must_use]
     pub const fn order_type(&self) -> OrderType {
         self.order_type
     }
 
-    /// 어디로 보낼지.
+    /// Where the order is sent.
     #[must_use]
     pub const fn routing(&self) -> Routing {
         self.routing
     }
 }
 
-/// 주문 유형을 아직 고르지 않은 주문.
+/// An order whose type has not been chosen yet.
 ///
-/// 이것은 주문이 아니다. 주문 유형을 고르지 않은 채 보내는 코드는 컴파일되지 않는다
+/// This is not an order. Code that sends it without choosing an order type does not compile
 /// (KIS-ORDER-1).
 ///
 /// ```compile_fail
@@ -153,7 +154,7 @@ impl Order {
 /// }
 /// ```
 #[derive(Debug, Clone)]
-#[must_use = "limit이나 market으로 끝내야 주문이 됩니다"]
+#[must_use = "this is not an order until it is finished with `limit` or `market`"]
 pub struct OrderBuilder {
     symbol: Symbol,
     side: Side,
@@ -161,23 +162,25 @@ pub struct OrderBuilder {
 }
 
 impl OrderBuilder {
-    /// 지정가 주문으로 끝낸다.
+    /// Finishes as a limit order.
     ///
-    /// 호가 단위와 상·하한가는 검사하지 않는다. 어긋나면 증권사가 거부한다.
+    /// The tick size and the upper and lower price limits are not checked. The broker rejects an
+    /// order that violates them.
     ///
     /// # Errors
     ///
-    /// 수량이 1 이상의 정수가 아니거나 가격이 0이면 [`ErrorKind::InvalidRequest`].
+    /// [`ErrorKind::InvalidRequest`] if the quantity is not a whole number of at least 1, or the
+    /// price is 0.
     pub fn limit(self, price: Price) -> Result<Order> {
         positive(price)?;
         self.finish(OrderType::Limit(price))
     }
 
-    /// 시장가 주문으로 끝낸다.
+    /// Finishes as a market order.
     ///
     /// # Errors
     ///
-    /// 수량이 1 이상의 정수가 아니면 [`ErrorKind::InvalidRequest`].
+    /// [`ErrorKind::InvalidRequest`] if the quantity is not a whole number of at least 1.
     pub fn market(self) -> Result<Order> {
         self.finish(OrderType::Market)
     }
@@ -187,7 +190,7 @@ impl OrderBuilder {
         if quantity.is_zero() || !quantity.fract().is_zero() {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
-                "주문 수량은 1 이상의 정수여야 합니다",
+                "the order quantity must be a whole number of at least 1",
             ));
         }
         Ok(Order {
@@ -200,12 +203,12 @@ impl OrderBuilder {
     }
 }
 
-/// 접수된 주문을 가리키는 값.
+/// A reference to an accepted order.
 ///
-/// 정정과 취소에 필요한 것을 모두 담는다. 계좌, 주문 지점 번호, 주문번호, 라우팅이다.
-/// [`Kis::place`]와 [`Kis::amend`]가 돌려주고, [`Kis::orders`]의 결과에도 들어 있다.
-/// 프로그램을 다시 시작한 뒤에도 쓰려면 조각을 저장해 두었다가 [`OrderRef::new`]로
-/// 되살린다.
+/// It holds everything an amend or a cancel needs: the account, the branch number, the order
+/// number and the routing. [`Kis::place`] and [`Kis::amend`] return it, and the results of
+/// [`Kis::orders`] contain it. To use it after the program restarts, store the parts and rebuild
+/// it with [`OrderRef::new`].
 ///
 /// ```
 /// use hoga_kis::{AccountId, OrderRef, Routing};
@@ -215,7 +218,7 @@ impl OrderBuilder {
 /// let order = OrderRef::new(account, "00950", "0000012345", Routing::default())?;
 ///
 /// assert_eq!(order.number(), "0000012345");
-/// // 계좌번호는 뒤 네 자리만 출력된다.
+/// // Only the last four digits of the account number are printed.
 /// assert!(format!("{order:?}").contains("****7801"));
 /// # Ok(())
 /// # }
@@ -229,18 +232,18 @@ pub struct OrderRef {
 }
 
 impl OrderRef {
-    /// 저장해 둔 조각으로 되살린다.
+    /// Rebuilds a reference from its stored parts.
     ///
     /// # Errors
     ///
-    /// 계좌번호가 숫자 10자가 아니거나, 두 번호가 숫자 1자 이상 20자 이하가 아니면
-    /// [`ErrorKind::InvalidRequest`]. 메시지에 받은 값은 들어가지 않는다.
+    /// [`ErrorKind::InvalidRequest`] if the account number is not 10 digits, or either number is
+    /// not 1 to 20 digits. The message does not include the values received.
     pub fn new(account: AccountId, branch: &str, number: &str, routing: Routing) -> Result<Self> {
         split(&account)?;
         if !is_number(branch) || !is_number(number) {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
-                "주문 지점 번호와 주문번호는 숫자 1자 이상 20자 이하여야 합니다",
+                "the branch number and the order number must each be 1 to 20 digits",
             ));
         }
         Ok(Self {
@@ -251,25 +254,25 @@ impl OrderRef {
         })
     }
 
-    /// 주문을 낸 계좌.
+    /// The account the order was placed from.
     #[must_use]
     pub const fn account(&self) -> &AccountId {
         &self.account
     }
 
-    /// 주문 지점 번호. 주문번호와 함께 주문을 가리킨다.
+    /// The branch number. Together with the order number it identifies the order.
     #[must_use]
     pub fn branch(&self) -> &str {
         &self.branch
     }
 
-    /// 주문번호. 증권사가 준 표기 그대로이며 앞이 0으로 채워져 있다.
+    /// The order number, exactly as the broker wrote it, padded with leading zeros.
     #[must_use]
     pub fn number(&self) -> &str {
         &self.number
     }
 
-    /// 주문이 접수된 곳. 정정과 취소는 이곳으로 보낸다.
+    /// Where the order was accepted. Amends and cancels are sent there.
     #[must_use]
     pub const fn routing(&self) -> Routing {
         self.routing
@@ -277,14 +280,15 @@ impl OrderRef {
 }
 
 impl<M: OrdersAllowed> Kis<M> {
-    /// 주문을 낸다.
+    /// Places an order.
     ///
-    /// 성공은 접수를 뜻하며 체결이 아니다. 시장가 주문도 마찬가지다. 체결은
-    /// [`Kis::orders`]로 확인한다.
+    /// Success means the order was accepted, not filled. That holds for market orders too. Check
+    /// fills with [`Kis::orders`].
     ///
-    /// 주문은 한 번만 보내고 어떤 경우에도 다시 보내지 않는다. 오류가 나면
-    /// [`Error::order_definitely_not_placed`]로 주문이 접수되지 않은 것이 확실한지 묻는다.
-    /// 거짓이면 접수됐을 수도 있으니, 다시 주문하기 전에 [`Kis::find_orders`]로 확인한다.
+    /// The order is sent once and is never resent, whatever happens. On an error, ask
+    /// [`Error::order_definitely_not_placed`] whether it is certain that the order was not
+    /// accepted. If it returns false, the order may have been accepted, so check with
+    /// [`Kis::find_orders`] before placing it again.
     ///
     /// ```no_run
     /// use hoga_kis::{AccountId, ErrorKind, Kis, Order, Price, Quantity, Symbol};
@@ -300,20 +304,21 @@ impl<M: OrdersAllowed> Kis<M> {
     ///
     /// let order = Order::buy(samsung, Quantity::from(1_u32)).limit(Price::from(70_000_u32))?;
     /// match kis.place(&account, &order).await {
-    ///     Ok(placed) => println!("접수: {}", placed.number()),
-    ///     Err(error) if error.order_definitely_not_placed() => println!("접수되지 않음: {error}"),
+    ///     Ok(placed) => println!("accepted: {}", placed.number()),
+    ///     Err(error) if error.order_definitely_not_placed() => println!("not accepted: {error}"),
     ///     Err(error) => {
-    ///         // 접수됐을 수 있다. 다시 주문하기 전에 주문 내역에서 찾아본다.
+    ///         // The order may have been accepted. Look for it in the order history before
+    ///         // placing it again.
     ///         let since = error.order_sent_at().unwrap_or_else(hoga_kis::jiff::Timestamp::now);
     ///         let candidates = kis.find_orders(&account, &order, since).await?;
-    ///         println!("결과를 모름. 같은 조건의 주문 {}건이 있음", candidates.len());
+    ///         println!("unknown outcome; {} orders with the same terms", candidates.len());
     ///     }
     /// }
     /// # Ok(())
     /// # }
     /// ```
     ///
-    /// 주문 권한이 없는 클라이언트로는 부를 수 없다 (KIS-ORDER-10).
+    /// A client without order permission cannot call this (KIS-ORDER-10).
     ///
     /// ```compile_fail
     /// use hoga_kis::{AccountId, Kis, LiveReadOnly, Order};
@@ -325,14 +330,15 @@ impl<M: OrdersAllowed> Kis<M> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidRequest`]: 계좌번호가 숫자 10자가 아니다. 요청은 나가지
-    ///   않는다.
-    /// - [`ErrorKind::Unsupported`]: 한국 시장의 종목이 아니거나 이 버전이 모르는
-    ///   라우팅이다. 요청은 나가지 않는다.
-    /// - [`ErrorKind::OrderRejected`]: 증권사가 주문을 거부했다. 사유는
-    ///   [`Error::broker`]에 있다.
-    /// - [`ErrorKind::OrderOutcomeUnknown`]: 보냈으나 접수됐는지 모른다.
-    /// - 그 밖에 요청이 실패한 이유. 호출 제한과 인증 실패도 다시 보내지 않는다.
+    /// - [`ErrorKind::InvalidRequest`]: the account number is not 10 digits. No request is sent.
+    /// - [`ErrorKind::Unsupported`]: the symbol is not on the Korean market, or this version does
+    ///   not know the routing. No request is sent.
+    /// - [`ErrorKind::OrderRejected`]: the broker rejected the order. The reason is in
+    ///   [`Error::broker`].
+    /// - [`ErrorKind::OrderOutcomeUnknown`]: the order was sent, but whether it was accepted is
+    ///   unknown.
+    /// - Any other reason the request failed. Rate limit and authentication failures are not
+    ///   resent either.
     pub async fn place(&self, account: &AccountId, order: &Order) -> Result<OrderRef> {
         let request = place_request(Site::of::<M::Environment>(), account, order)
             .map_err(ErrorExt::order_not_placed)?;
@@ -342,10 +348,11 @@ impl<M: OrdersAllowed> Kis<M> {
             .order_ref(account, order.routing, accepted.sent_at)
     }
 
-    /// 주문의 남은 수량 전부의 가격을 바꾼다.
+    /// Changes the price of the whole remaining quantity of an order.
     ///
-    /// 증권사는 정정에 새 주문번호를 준다. 돌려받은 값이 그 주문을 가리키며, 다음 정정과
-    /// 취소는 그 값으로 한다. 넘긴 값은 정정이 접수되면 더 쓸 수 없다.
+    /// The broker gives an amend a new order number. The returned value refers to that order;
+    /// use it for the next amend or cancel. The value passed in can no longer be used once the
+    /// amend is accepted.
     ///
     /// ```no_run
     /// use hoga_kis::{Kis, OrderRef, Paper, Price};
@@ -359,13 +366,14 @@ impl<M: OrdersAllowed> Kis<M> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidRequest`]: 가격이 0이다. 요청은 나가지 않는다.
-    /// - [`ErrorKind::OrderRejected`]: 증권사가 거부했다. 남은 수량이 없거나(모두
-    ///   체결됨, 취소됨, 이미 정정됨) 가격이 원주문과 같은 경우가 그렇다.
-    /// - [`ErrorKind::OrderOutcomeUnknown`]: 보냈으나 접수됐는지 모른다. 접수됐다면
-    ///   [`Kis::orders`]에 [`original`](OrderRecord::original)이 이 주문의 번호인 정정의
-    ///   줄이 있다.
-    /// - 그 밖은 [`Kis::place`]와 같다.
+    /// - [`ErrorKind::InvalidRequest`]: the price is 0. No request is sent.
+    /// - [`ErrorKind::OrderRejected`]: the broker rejected the amend. This happens when there is
+    ///   no remaining quantity (fully filled, cancelled, or already amended) or the price equals
+    ///   that of the original order.
+    /// - [`ErrorKind::OrderOutcomeUnknown`]: the amend was sent, but whether it was accepted is
+    ///   unknown. If it was, [`Kis::orders`] has an amend row whose
+    ///   [`original`](OrderRecord::original) is this order's number.
+    /// - Otherwise the same as [`Kis::place`].
     pub async fn amend(&self, order: &OrderRef, price: Price) -> Result<OrderRef> {
         let request = positive(price)
             .and_then(|()| {
@@ -379,32 +387,32 @@ impl<M: OrdersAllowed> Kis<M> {
             .order_ref(&order.account, order.routing, accepted.sent_at)
     }
 
-    /// 주문의 남은 수량 전부를 취소한다.
+    /// Cancels the whole remaining quantity of an order.
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::OrderRejected`]: 증권사가 거부했다. 남은 수량이 없는 경우(모두
-    ///   체결됨, 이미 취소됨, 정정되어 번호가 바뀜)가 그렇다.
-    /// - [`ErrorKind::OrderOutcomeUnknown`]: 보냈으나 접수됐는지 모른다. 접수됐다면
-    ///   [`Kis::orders`]에 [`original`](OrderRecord::original)이 이 주문의 번호인 취소의
-    ///   줄이 있다.
-    /// - 그 밖은 [`Kis::place`]와 같다.
+    /// - [`ErrorKind::OrderRejected`]: the broker rejected the cancel. This happens when there is
+    ///   no remaining quantity (fully filled, already cancelled, or amended and so renumbered).
+    /// - [`ErrorKind::OrderOutcomeUnknown`]: the cancel was sent, but whether it was accepted is
+    ///   unknown. If it was, [`Kis::orders`] has a cancel row whose
+    ///   [`original`](OrderRecord::original) is this order's number.
+    /// - Otherwise the same as [`Kis::place`].
     pub async fn cancel(&self, order: &OrderRef) -> Result<()> {
         let request = revise_request(Site::of::<M::Environment>(), order, Revision::Cancel)
             .map_err(ErrorExt::order_not_placed)?;
-        // 취소가 받는 번호로는 할 수 있는 일이 없다. 접수됐다는 판정이면 충분하다
-        // (KIS-ORDER-41, 43).
+        // Nothing can be done with the number a cancel receives. Knowing that it was accepted
+        // is enough (KIS-ORDER-41, 43).
         self.mutate::<Ignored>(request).await?;
         Ok(())
     }
 }
 
-/// 가격이 0보다 큰지 (KIS-ORDER-3, 30).
+/// Checks that the price is greater than 0 (KIS-ORDER-3, 30).
 fn positive(price: Price) -> Result<()> {
     if price.as_decimal().is_zero() {
         return Err(Error::new(
             ErrorKind::InvalidRequest,
-            "지정가의 가격은 0보다 커야 합니다",
+            "the price of a limit order must be greater than 0",
         ));
     }
     Ok(())
@@ -430,16 +438,16 @@ const fn revise_tr_id(site: Site) -> &'static str {
     }
 }
 
-/// 라우팅을 한국투자증권의 거래소 구분 코드로 바꾼다.
+/// Converts a routing into the venue code of Korea Investment & Securities (KIS).
 fn venue_code(routing: Routing) -> Result<&'static str> {
     match routing {
         Routing::Venue(Venue::Krx) => Ok(KRX),
         Routing::Venue(Venue::Nxt) => Ok(NXT),
         Routing::Smart => Ok(SOR),
-        // 거래소와 라우팅은 늘어날 수 있다. 모르는 값은 보내지 않는다.
+        // Venues and routings can grow. An unknown value is not sent.
         _ => Err(Error::new(
             ErrorKind::Unsupported,
-            "이 버전의 hoga-kis가 모르는 라우팅입니다",
+            "this version of hoga-kis does not know this routing",
         )),
     }
 }
@@ -448,7 +456,7 @@ const KRX: &str = "KRX";
 const NXT: &str = "NXT";
 const SOR: &str = "SOR";
 
-/// 거래소 구분 코드를 라우팅으로 바꾼다. 모르는 코드는 `None`이다.
+/// Converts a venue code into a routing. Returns `None` for an unknown code.
 fn routing_of(code: &str) -> Option<Routing> {
     match code {
         KRX => Some(Routing::Venue(Venue::Krx)),
@@ -458,7 +466,7 @@ fn routing_of(code: &str) -> Option<Routing> {
     }
 }
 
-/// 주문 요청의 본문 (KIS-ORDER-12). 값은 모두 문자열로 보낸다.
+/// The body of an order request (KIS-ORDER-12). Every value is sent as a string.
 #[derive(Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 struct PlaceBody<'a> {
@@ -480,7 +488,7 @@ fn place_request(site: Site, account: &AccountId, order: &Order) -> Result<Reque
         _ => {
             return Err(Error::new(
                 ErrorKind::Unsupported,
-                "한국 시장의 종목만 주문할 수 있습니다",
+                "orders can be placed only for symbols on the Korean market",
             ));
         }
     }
@@ -506,16 +514,16 @@ const LIMIT: &str = "00";
 const MARKET: &str = "01";
 const ZERO: &str = "0";
 
-/// 접수된 주문에 하려는 일.
+/// What to do to an accepted order.
 #[derive(Clone, Copy)]
 enum Revision {
-    /// 남은 수량 전부의 가격을 바꾼다.
+    /// Change the price of the whole remaining quantity.
     Amend(Price),
-    /// 남은 수량 전부를 취소한다.
+    /// Cancel the whole remaining quantity.
     Cancel,
 }
 
-/// 정정과 취소 요청의 본문 (KIS-ORDER-31).
+/// The body of an amend or cancel request (KIS-ORDER-31).
 #[derive(Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 struct ReviseBody<'a> {
@@ -544,7 +552,7 @@ fn revise_request(site: Site, order: &OrderRef, revision: Revision) -> Result<Re
         orgn_odno: &order.number,
         ord_dvsn: LIMIT,
         rvse_cncl_dvsn_cd,
-        // 수량 0과 `Y`는 남은 수량 전부를 뜻한다.
+        // A quantity of 0 with `Y` means the whole remaining quantity.
         ord_qty: ZERO,
         ord_unpr,
         qty_all_ord_yn: "Y",
@@ -553,14 +561,15 @@ fn revise_request(site: Site, order: &OrderRef, revision: Revision) -> Result<Re
     Request::post(REVISE_PATH, revise_tr_id(site), &body)
 }
 
-/// 접수 응답. 모양이 달라도 해석에는 실패하지 않고, 번호가 없으면 그때 알린다.
+/// The response to an accepted request. Deserializing does not fail even when the shape is
+/// wrong; a missing number is reported when it is read.
 #[derive(Deserialize)]
 struct Accepted {
     output: Option<serde_json::Value>,
 }
 
 impl Accepted {
-    /// 접수된 주문을 가리키는 값 (KIS-ORDER-14, 15).
+    /// The reference to the accepted order (KIS-ORDER-14, 15).
     fn order_ref(
         &self,
         account: &AccountId,
@@ -581,11 +590,12 @@ impl Accepted {
                 number: number.into(),
                 routing,
             }),
-            // 접수는 됐다. 접수되지 않았다는 표시를 붙이지 않는다 (ADR-0007).
+            // The order was accepted. Do not mark it as not placed (ADR-0007).
             _ => {
                 let error = Error::new(
                     ErrorKind::OrderOutcomeUnknown,
-                    "주문은 접수됐으나 응답에서 주문번호를 읽지 못했습니다. 주문 내역으로 확인하세요",
+                    "the order was accepted, but the order number could not be read from the \
+                     response; check the order history",
                 );
                 Err(match sent_at {
                     Some(at) => error.with_order_sent_at(at),
@@ -596,7 +606,7 @@ impl Accepted {
     }
 }
 
-/// 내용을 읽지 않는 응답.
+/// A response whose content is not read.
 #[derive(Deserialize)]
 struct Ignored {}
 

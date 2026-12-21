@@ -1,227 +1,229 @@
-# 한국투자증권 HTTP 계층
+# KIS HTTP layer
 
-- 상태: 초안
-- 관련 ADR: ADR-0007, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0014
-- 증권사 사실: [docs/brokers/kis.md](../brokers/kis.md)
+- Status: Draft
+- Related ADRs: ADR-0007, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0014
+- Broker facts: [docs/brokers/kis.md](../brokers/kis.md)
 
-## 요구 사항별 상태
+## Requirement status
 
-| 상태 | 요구 사항 |
+| Status | Requirements |
 |---|---|
-| 구현됨 | KIS-HTTP-1~8, 10~13, 20~23, 30~39, 40~50, 53~58, 60~63, 빌더의 설정 메서드([kis-client](kis-client.md)) |
-| 옮김 | KIS-HTTP-51, 52 → [core-retry](core-retry.md)의 CORE-RETRY-1~3 |
-| 초안 | KIS-HTTP-57의 실전 값 (실전 키로 측정한 뒤 정함) |
+| Implemented | KIS-HTTP-1~8, 10~13, 20~23, 30~39, 40~50, 53~58, 60~63, the builder's setting methods ([kis-client](kis-client.md)) |
+| Moved | KIS-HTTP-51, 52 → CORE-RETRY-1~3 in [core-retry](core-retry.md) |
+| Draft | The live value of KIS-HTTP-57 (to be set after measuring with a live key) |
 
-## 범위
+## Scope
 
-다루는 것:
+Covers:
 
-- 요청을 만드는 방법(주소, 헤더, 본문)
-- 연결과 시간 제한
-- 응답이 성공인지 판정하는 방법과 오류의 분류
-- 조회와 변경 요청의 구분, 재시도
-- 기록에 남기는 것과 남기지 않는 것
+- How a request is built (URL, headers, body)
+- Connections and timeouts
+- How a response is judged a success, and the classification of errors
+- The distinction between queries and mutations, and retries
+- What is logged and what is not
 
-다루지 않는 것:
+Does not cover:
 
-- 토큰을 얻고 갱신하는 방법. [kis-auth](kis-auth.md)에서 다룹니다.
-- rate limiter의 동작. [core-rate-limiter](core-rate-limiter.md)에서 다룹니다. 이 명세는 요청이 제한기를 거치는 시점과 기본 호출 간격만 정합니다.
-- 개별 API의 파라미터와 응답 필드. 각 기능의 명세에서 다룹니다.
-- 실시간 연결.
+- How a token is obtained and refreshed. [kis-auth](kis-auth.md) covers it.
+- The behaviour of the rate limiter. [core-rate-limiter](core-rate-limiter.md) covers it. This spec defines only the point at which a request passes through the limiter and the default request interval.
+- The parameters and response fields of individual APIs. Each feature's spec covers them.
+- Realtime connections.
 
-이 계층은 내부 계층입니다. 사용자에게 보이는 것은 빌더의 설정뿐입니다.
+This layer is internal. The only part users see is the builder's settings.
 
-## 공개 API
+## Public API
 
 ```rust
 impl<M, C, S> KisBuilder<M, C, S> {
-    /// 연결을 맺는 데 허용하는 시간. 기본값 10초.
+    /// The time allowed for establishing a connection. Defaults to 10 seconds.
     pub fn connect_timeout(self, timeout: Duration) -> Self;
-    /// 요청 한 번을 보내고 응답을 다 받는 데 허용하는 시간. 기본값 30초.
+    /// The time allowed for sending one request and receiving the whole response.
+    /// Defaults to 30 seconds.
     pub fn request_timeout(self, timeout: Duration) -> Self;
-    /// 조회 요청의 재시도 정책(`hoga_core::RetryPolicy`, core-retry.md).
-    /// 주문, 정정, 취소에는 적용되지 않는다.
+    /// The retry policy for queries (`hoga_core::RetryPolicy`, core-retry.md).
+    /// Does not apply to order, amend and cancel requests.
     pub fn retry(self, policy: RetryPolicy) -> Self;
 }
 ```
 
-## 내부 구조
+## Internal structure
 
-요청은 타입으로 조회와 변경을 구분합니다.
+Requests are divided into queries and mutations by type.
 
 ```rust
-/// 종류마다 담는 내용(조회는 쿼리 파라미터, 변경은 JSON 본문), 우선순위, HTTP 메서드가 정해져 있다.
+/// Each kind fixes its payload (query parameters for a query, a JSON body for a mutation),
+/// its priority and its HTTP method.
 pub(crate) trait Kind { type Payload; const CLASS: RequestClass; const METHOD: &'static str; }
 pub(crate) enum Query {}
 pub(crate) enum Mutation {}
 
-pub(crate) struct Request<K: Kind> { /* 경로, tr_id, K::Payload */ }
+pub(crate) struct Request<K: Kind> { /* path, tr_id, K::Payload */ }
 
 impl Transport {
-    /// 재시도할 수 있다. 해석은 호출한 쪽이 `Raw::decode`로 한다.
+    /// Can be retried. The caller decodes with `Raw::decode`.
     pub(crate) async fn query_raw(&self, request: Request<Query>) -> Result<Raw>;
-    /// 한 번만 보낸다.
+    /// Sent once only.
     pub(crate) async fn mutate<T>(&self, request: Request<Mutation>) -> Result<Response<T>>;
 }
 
-/// 성공으로 판정된 응답의 본문. 본문을 빌려 쓰는 타입으로 해석할 수 있다.
-pub(crate) struct Raw { /* 경로, 본문, tr_cont */ }
+/// The body of a response judged a success. Can be decoded into types that borrow from the body.
+pub(crate) struct Raw { /* path, body, tr_cont */ }
 
-/// 요청에 붙일 `authorization` 헤더 값을 주는 곳. kis-auth의 구현이 붙는다.
-pub(crate) trait TokenSource { /* 지금 쓸 수 있는 토큰의 헤더 값을 돌려준다. 증권사가 거부한 토큰을 알려 받는다 */ }
-/// 요청을 보내도 되는 때를 정하는 곳. 제한기가 붙는다.
-pub(crate) trait Limiter { /* 조회, 변경, 발급의 구분을 받아 차례가 올 때까지 기다린다 */ }
-// `hoga-core`의 `RateLimiter`가 `Limiter`를 구현한다. 시험은 다른 구현을 끼운다.
+/// Supplies the `authorization` header value for a request. The kis-auth implementation plugs in.
+pub(crate) trait TokenSource { /* returns the header value of the currently usable token; is told which token the broker rejected */ }
+/// Decides when a request may be sent. The limiter plugs in.
+pub(crate) trait Limiter { /* takes the class (query, mutation, issuance) and waits until the turn comes */ }
+// `RateLimiter` in `hoga-core` implements `Limiter`. Tests plug in other implementations.
 ```
 
-클라이언트(`Kis<M>`)는 모든 모드에 조회 경로를, `M: OrdersAllowed`인 모드에만 변경 경로를 둡니다(KIS-CLIENT-6).
+The client (`Kis<M>`) has the query path in every mode and the mutation path only in modes where `M: OrdersAllowed` (KIS-CLIENT-6).
 
-변경 경로 안에서 실패는 `MutationFailure`(`NotPlaced` 또는 `OutcomeUnknown`)로 다룹니다. 이 타입은 `From<Error>`를 구현하지 않으므로, 오류를 `?`로 그냥 넘기는 코드는 컴파일되지 않고 오류마다 주문이 나갔는지를 정해야 합니다(ADR-0007).
+Inside the mutation path a failure is handled as `MutationFailure` (`NotPlaced` or `OutcomeUnknown`). This type does not implement `From<Error>`, so code that just passes an error along with `?` does not compile, and for every error it must be decided whether the order went out (ADR-0007).
 
-응답은 판정할 때 한 번, 해석할 때 한 번 읽습니다. 두 번 모두 필요한 항목만 읽고 나머지는 건너뛰며, 문자열은 본문에서 빌려 와 항목마다 할당하지 않습니다. 증권사가 항목의 타입을 바꿔 보내도 해석 전체가 실패하지 않도록 항목은 "문자열이거나 아님"으로 받습니다.
+A response is read once to judge it and once to decode it. Both passes read only the fields they need and skip the rest, and strings are borrowed from the body instead of being allocated per field. Fields are read as "a string or not a string" so that the whole decode does not fail when the broker changes the type of a field.
 
-조회와 변경은 서로 다른 HTTP 클라이언트로 보냅니다. 조회용은 연결을 재사용하고, 변경용은 연결을 보관하지 않아 요청마다 새 연결을 맺습니다. HTTP 라이브러리가 끊긴 연결을 만나 요청을 스스로 다시 보내는 것은 재사용한 연결에서만 일어나므로, 변경용 클라이언트에서는 그 경로가 생기지 않습니다(ADR-0014).
+Queries and mutations are sent with different HTTP clients. The query client reuses connections; the mutation client keeps no connections and opens a new one for every request. An HTTP library resends a request on its own only when it hits a broken connection that was reused, so that path cannot occur in the mutation client (ADR-0014).
 
-## 요구 사항
+## Requirements
 
-### 요청 구성
+### Building requests
 
-- **KIS-HTTP-1**: 접속 주소는 환경을 따른다. 모의투자는 `https://openapivts.koreainvestment.com:29443`, 실전은 `https://openapi.koreainvestment.com:9443`이다.
-- **KIS-HTTP-2**: 접속 주소는 빌더에서 바꿀 수 있다. 바꾼 주소는 `https`여야 한다. 호스트가 루프백 주소일 때만 `http`를 허용한다. 그 밖의 `http` 주소는 `Configuration` 오류다.
-- **KIS-HTTP-3**: 모든 API 요청에 `authorization`(`Bearer <토큰>`), `appkey`, `appsecret`, `tr_id`, `custtype`(`P`), `content-type`(`application/json; charset=utf-8`) 헤더를 붙인다.
-- **KIS-HTTP-4**: `user-agent`는 `hoga-kis/<버전>`이다. 사용자를 식별할 수 있는 정보를 넣지 않는다.
-- **KIS-HTTP-5**: 조회 파라미터는 URL의 쿼리 문자열로, 변경 요청의 파라미터는 JSON 본문으로 보낸다. 쿼리 문자열의 값은 퍼센트 인코딩한다.
-- **KIS-HTTP-6**: 리다이렉트를 따라가지 않는다. 리다이렉트 응답은 KIS-HTTP-34에 따라 오류로 처리한다.
-- **KIS-HTTP-7**: 프록시 환경 변수(`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`)를 읽지 않는다.
-- **KIS-HTTP-8**: 인증서 검증을 끄는 설정을 제공하지 않는다.
+- **KIS-HTTP-1**: The base URL follows the environment. Paper trading is `https://openapivts.koreainvestment.com:29443` and live is `https://openapi.koreainvestment.com:9443`.
+- **KIS-HTTP-2**: The base URL can be changed on the builder. A changed URL must be `https`. `http` is allowed only when the host is a loopback address. Any other `http` URL is a `Configuration` error.
+- **KIS-HTTP-3**: Every API request carries the headers `authorization` (`Bearer <token>`), `appkey`, `appsecret`, `tr_id`, `custtype` (`P`) and `content-type` (`application/json; charset=utf-8`).
+- **KIS-HTTP-4**: `user-agent` is `hoga-kis/<version>`. It contains no information that can identify the user.
+- **KIS-HTTP-5**: Query parameters are sent in the URL's query string, and the parameters of a mutation are sent as a JSON body. Values in the query string are percent-encoded.
+- **KIS-HTTP-6**: Redirects are not followed. A redirect response is handled as an error per KIS-HTTP-34.
+- **KIS-HTTP-7**: The proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) are not read.
+- **KIS-HTTP-8**: No setting is provided that turns off certificate verification.
 
-### 연결
+### Connections
 
-- **KIS-HTTP-10**: 요청 없이 3초가 지난 연결은 다시 쓰지 않고 닫는다. 서버가 유휴 연결을 약 5초 뒤에 끊기 때문이다.
-- **KIS-HTTP-11**: 변경 요청은 연결 풀의 연결을 쓰지 않고 새로 맺은 연결로 보낸다. 그 연결은 응답을 받은 뒤 닫는다.
-- **KIS-HTTP-12**: 조회 요청은 연결 풀의 연결을 재사용한다.
-- **KIS-HTTP-13**: 클라이언트와 그 복제본이 모두 해제되면 열려 있는 연결이 모두 닫힌다.
+- **KIS-HTTP-10**: A connection that has gone 3 seconds without a request is not reused; it is closed. The server drops idle connections after about 5 seconds.
+- **KIS-HTTP-11**: A mutation is not sent on a connection from the pool; it is sent on a newly opened connection. That connection is closed after the response is received.
+- **KIS-HTTP-12**: A query reuses connections from the pool.
+- **KIS-HTTP-13**: When the client and all of its clones are dropped, every open connection is closed.
 
-### 시간 제한
+### Timeouts
 
-- **KIS-HTTP-20**: 연결 시간 제한의 기본값은 10초, 요청 시간 제한의 기본값은 30초다. 0은 `Configuration` 오류다.
-- **KIS-HTTP-21**: 요청 시간 제한은 시도 한 번에 적용된다. 요청을 보내기 시작한 때부터 응답 본문을 다 받을 때까지다.
-- **KIS-HTTP-22**: rate limiter에서 기다린 시간과 토큰을 얻느라 기다린 시간은 요청 시간 제한에 포함되지 않는다.
-- **KIS-HTTP-23**: 응답 본문이 16MiB를 넘으면 읽기를 멈추고 `Decode` 오류를 돌려준다. `content-length`가 한도를 넘으면 읽기 전에 멈춘다. 변경 요청이면 KIS-HTTP-46을 따른다. 토큰 발급 응답은 같은 방식으로 64KiB까지 읽는다.
+- **KIS-HTTP-20**: The connect timeout defaults to 10 seconds and the request timeout defaults to 30 seconds. A value of 0 is a `Configuration` error.
+- **KIS-HTTP-21**: The request timeout applies to a single attempt. It runs from the moment sending of the request begins until the whole response body has been received.
+- **KIS-HTTP-22**: Time spent waiting in the rate limiter and time spent waiting to obtain a token do not count toward the request timeout.
+- **KIS-HTTP-23**: When the response body exceeds 16MiB, reading stops and a `Decode` error is returned. When `content-length` exceeds the limit, reading stops before it starts. For a mutation, KIS-HTTP-46 applies. The token issuance response is read the same way, up to 64KiB.
 
-### 응답 판정
+### Judging responses
 
-- **KIS-HTTP-30**: HTTP 상태가 200이고, 본문이 JSON 객체이며, `rt_cd`가 문자열 `"0"`일 때만 성공이다.
-- **KIS-HTTP-31**: 본문이 JSON 객체이고 `rt_cd`가 `"0"`이 아닌 문자열이면 증권사 오류다. HTTP 상태와 무관하다. `msg_cd`를 코드로, `msg1`을 메시지로 보존한다.
-- **KIS-HTTP-32**: 본문이 JSON 객체이고 `rt_cd`가 없으며 문자열 `error_code`가 있으면 증권사 오류다. `error_code`를 코드로, `error_description`을 메시지로 보존한다.
-- **KIS-HTTP-33**: 증권사 오류의 분류는 아래 "오류" 절의 표를 따른다. 표에 없는 코드는 `Other`다.
-- **KIS-HTTP-34**: 위 세 경우에 해당하지 않으면 HTTP 상태로 분류한다. 200은 `Decode`, 401과 403은 `Auth`, 429는 `RateLimited`, 500번대는 `Transport`, 그 밖은 `Other`다. 오류에는 HTTP 상태 코드가 남는다(`Error::http_status`).
-- **KIS-HTTP-35**: 성공 응답의 내용을 호출한 쪽의 타입으로 해석하지 못하면 `Decode` 오류다. 오류에는 요청 경로와 실패한 필드의 위치만 담고 본문은 담지 않는다.
-- **KIS-HTTP-36**: 성공 응답의 `tr_cont` 헤더 값을 호출한 쪽에 함께 돌려준다.
-- **KIS-HTTP-39**: 연속 조회의 다음 쪽을 요청할 때는 요청 헤더 `tr_cont`를 `N`으로 보낸다. 첫 쪽의 요청에는 이 헤더를 붙이지 않는다.
-- **KIS-HTTP-37**: 이 계층은 성공 응답의 내용이 비어 있는지 판단하지 않는다. 없는 종목을 조회해도 성공으로 응답하는 API가 있으므로, 각 기능의 명세가 "결과 없음"을 판정하는 방법을 정한다.
-- **KIS-HTTP-38**: 증권사 오류(KIS-HTTP-31, 32)에는 증권사 이름 `kis`가 함께 남는다(`BrokerError::broker`).
+- **KIS-HTTP-30**: A response is a success only when the HTTP status is 200, the body is a JSON object, and `rt_cd` is the string `"0"`.
+- **KIS-HTTP-31**: When the body is a JSON object and `rt_cd` is a string other than `"0"`, it is a broker error, whatever the HTTP status. `msg_cd` is preserved as the code and `msg1` as the message.
+- **KIS-HTTP-32**: When the body is a JSON object, has no `rt_cd` and has a string `error_code`, it is a broker error. `error_code` is preserved as the code and `error_description` as the message.
+- **KIS-HTTP-33**: The kind of a broker error follows the table in the "Errors" section below. A code that is not in the table is `Other`.
+- **KIS-HTTP-34**: When none of the three cases above applies, the response is classified by HTTP status. 200 is `Decode`, 401 and 403 are `Auth`, 429 is `RateLimited`, the 500s are `Transport`, and anything else is `Other`. The error keeps the HTTP status code (`Error::http_status`).
+- **KIS-HTTP-35**: When the contents of a success response cannot be decoded into the caller's type, it is a `Decode` error. The error holds only the request path and the location of the field that failed, not the body.
+- **KIS-HTTP-36**: The value of the `tr_cont` header of a success response is returned to the caller along with the response.
+- **KIS-HTTP-39**: When requesting the next page of a continuation, the request header `tr_cont` is sent as `N`. The request for the first page does not carry this header.
+- **KIS-HTTP-37**: This layer does not judge whether the contents of a success response are empty. Some APIs respond with success even for a symbol that does not exist, so each feature's spec defines how "no result" is determined.
+- **KIS-HTTP-38**: A broker error (KIS-HTTP-31, 32) also records the broker name `kis` (`BrokerError::broker`).
 
-### 조회와 변경
+### Queries and mutations
 
-- **KIS-HTTP-40**: 모든 요청은 컴파일 시점에 조회이거나 변경이다. 재시도하는 코드 경로는 조회 타입만 받으며, 변경 요청을 그 경로에 넘기는 코드는 컴파일되지 않는다.
-- **KIS-HTTP-41**: 요청은 보내기 직전에 rate limiter를 거친다. 재시도도 매번 제한기를 다시 거친다.
-- **KIS-HTTP-42**: 제한기에서 기다리는 요청 중 변경이 조회보다 먼저 나간다(ADR-0009). 변경은 제한기의 `Urgent`로, 조회는 `Normal`로 차례를 기다린다(CORE-RATE-10).
-- **KIS-HTTP-57**: 호출 간격의 기본값은 모의투자 1초, 실전 50ms다. 근거는 [kis](../brokers/kis.md)의 "호출 제한"에 있다.
-- **KIS-HTTP-43**: 변경 요청은 네트워크로 한 번만 나간다. hoga도, hoga가 쓰는 HTTP 라이브러리도 그 요청을 다시 보내지 않는다.
-- **KIS-HTTP-44**: 변경 요청이 연결을 맺기 전에 실패하면(제한기의 거부, 토큰을 얻지 못함, 이름 해석 실패, 연결 실패, TLS 협상 실패) 그 원인의 분류로 오류를 돌려준다. 주문은 나가지 않았다.
-- **KIS-HTTP-45**: 변경 요청에 KIS-HTTP-31이나 KIS-HTTP-32의 증권사 오류가 오면 그 분류로 오류를 돌려준다. 증권사가 거부한 것이다. 공통 분류에 없는 코드(`Other`)는 `OrderRejected`가 된다(kis-order의 KIS-ORDER-16).
-- **KIS-HTTP-46**: 변경 요청을 보내기 시작한 뒤에 KIS-HTTP-30, 31, 32 중 어느 것으로도 판정하지 못하면 `OrderOutcomeUnknown` 오류를 돌려준다. 시간 초과, 연결 끊김, 본문이 없거나 해석할 수 없는 응답, 너무 큰 응답이 모두 해당한다.
-- **KIS-HTTP-47**: 변경 요청이 성공으로 판정됐으나 내용을 타입으로 해석하지 못하면(KIS-HTTP-35) `OrderOutcomeUnknown` 오류를 돌려준다. 주문은 접수됐지만 주문 번호를 알 수 없기 때문이다.
-- **KIS-HTTP-48**: 변경 요청의 future가 보내기 전에(토큰을 얻는 중, 제한기에서 기다리는 중) 버려지면 그 요청은 나가지 않는다.
-- **KIS-HTTP-49**: 변경 요청의 future가 보내기 시작한 뒤에 버려지면 요청과 응답의 교환은 별도 작업에서 끝까지 진행되고, 그 결과(성공이면 응답을 받았다는 사실과 주문번호, 실패면 오류의 분류)는 `tracing`에 기록된다(kis-order의 KIS-ORDER-19). 이 작업은 요청 시간 제한 안에 끝난다.
-- **KIS-HTTP-54**: "보내기 시작"은 연결을 맺기 시작하는 시점이다. 제한기의 차례를 받은 뒤 그 시점까지는 기다리는 지점이 없다.
-- **KIS-HTTP-55**: 조회 요청의 future가 버려지면 진행 중인 교환도 중단된다.
-- **KIS-HTTP-56**: 변경 요청의 오류는 요청이 확실히 접수되지 않았는지를 함께 담는다(`Error::order_definitely_not_placed()`, ADR-0007). KIS-HTTP-44와 KIS-HTTP-45의 오류에서 참이고, KIS-HTTP-46과 KIS-HTTP-47의 오류에서 거짓이다. 조회 요청의 오류에서는 거짓이다. 이 값은 분류에서 추론하지 않고 오류를 만드는 자리에서 정한다.
-- **KIS-HTTP-58**: 변경 요청의 `OrderOutcomeUnknown` 오류는 요청을 보내기 시작한 시각을 담는다(`Error::order_sent_at`). 제한기의 차례를 받고 요청을 내보내기 직전에 이 프로그램의 시계로 잰 값이다. 보내기 전에 실패한 오류에는 없다. 호출한 쪽이 이 시각으로 주문 내역에서 그 주문을 찾는다(kis-order의 KIS-ORDER-60~64).
+- **KIS-HTTP-40**: Every request is either a query or a mutation at compile time. The code path that retries accepts only the query type, and code that passes a mutation to that path does not compile.
+- **KIS-HTTP-41**: A request passes through the rate limiter just before it is sent. Every retry passes through the limiter again.
+- **KIS-HTTP-42**: Among requests waiting in the limiter, mutations go out before queries (ADR-0009). Mutations wait for their turn as `Urgent` and queries as `Normal` (CORE-RATE-10).
+- **KIS-HTTP-57**: The default request interval is 1 second for paper trading and 50ms for live. The grounds are in "Rate limits" in [kis](../brokers/kis.md).
+- **KIS-HTTP-43**: A mutation goes out on the network exactly once. Neither hoga nor the HTTP library hoga uses resends it.
+- **KIS-HTTP-44**: When a mutation fails before a connection is established (rejection by the limiter, failure to obtain a token, name resolution failure, connection failure, TLS handshake failure), an error with the kind of that cause is returned. The order did not go out.
+- **KIS-HTTP-45**: When a mutation receives a broker error per KIS-HTTP-31 or KIS-HTTP-32, an error with that kind is returned. The broker rejected it. A code that is not in the common classification (`Other`) becomes `OrderRejected` (KIS-ORDER-16 in kis-order).
+- **KIS-HTTP-46**: When, after sending of a mutation has begun, the outcome cannot be judged by any of KIS-HTTP-30, 31 or 32, an `OrderOutcomeUnknown` error is returned. This covers a timeout, a dropped connection, a response with a missing or unparseable body, and a response that is too large.
+- **KIS-HTTP-47**: When a mutation is judged a success but its contents cannot be decoded into the type (KIS-HTTP-35), an `OrderOutcomeUnknown` error is returned. The order was accepted, but its order number is not known.
+- **KIS-HTTP-48**: When the future of a mutation is dropped before sending (while obtaining a token or waiting in the limiter), the request does not go out.
+- **KIS-HTTP-49**: When the future of a mutation is dropped after sending has begun, the request-response exchange runs to completion in a separate task, and its result (on success, the fact that a response was received and the order number; on failure, the error kind) is recorded in `tracing` (KIS-ORDER-19 in kis-order). This task finishes within the request timeout.
+- **KIS-HTTP-54**: "Sending begins" at the point where establishing the connection starts. Between the limiter granting a turn and that point there is no await point.
+- **KIS-HTTP-55**: When the future of a query is dropped, the exchange in progress is aborted too.
+- **KIS-HTTP-56**: The error of a mutation also records whether the request was definitely not placed (`Error::order_definitely_not_placed()`, ADR-0007). It is true for the errors of KIS-HTTP-44 and KIS-HTTP-45 and false for the errors of KIS-HTTP-46 and KIS-HTTP-47. It is false for the errors of queries. This value is not inferred from the kind; it is set where the error is created.
+- **KIS-HTTP-58**: The `OrderOutcomeUnknown` error of a mutation holds the time at which sending of the request began (`Error::order_sent_at`). It is measured with this program's clock after the limiter grants a turn and just before the request is sent out. Errors that failed before sending do not have it. The caller uses this time to find the order in the order history (KIS-ORDER-60~64 in kis-order).
 
-### 조회의 재시도
+### Retrying queries
 
-- **KIS-HTTP-50**: 조회 요청은 `Error::is_retryable`이 참인 오류(`Transport`, `RateLimited`)에서 재시도한다. 그 밖의 분류에서는 재시도하지 않는다. 횟수와 간격은 `RetryPolicy`(CORE-RETRY-1~3)를 따른다. 토큰 거부 뒤의 재전송 한 번(KIS-AUTH-51)은 이 재시도와 별개다.
-- **KIS-HTTP-51, KIS-HTTP-52**: 재시도 간격과 기본 정책은 증권사와 무관하므로 [core-retry](core-retry.md)로 옮겼다. 이 식별자는 다시 쓰지 않는다.
-- **KIS-HTTP-53**: 마지막 시도까지 실패하면 마지막 시도의 오류를 돌려준다. 재시도한 횟수는 `tracing`에 기록된다.
+- **KIS-HTTP-50**: A query is retried on errors for which `Error::is_retryable` is true (`Transport`, `RateLimited`). It is not retried for any other kind. The number of attempts and the delays follow `RetryPolicy` (CORE-RETRY-1~3). The single resend after a token rejection (KIS-AUTH-51) is separate from these retries.
+- **KIS-HTTP-51, KIS-HTTP-52**: Moved to [core-retry](core-retry.md), because the retry delay and the default policy do not depend on a broker. These identifiers are not reused.
+- **KIS-HTTP-53**: When the last attempt fails too, the error of the last attempt is returned. The number of retries is recorded in `tracing`.
 
-kis-auth의 KIS-AUTH-51(토큰 무효일 때 조회를 한 번 다시 보냄)은 이 정책과 별개이며 횟수에 포함되지 않습니다.
+KIS-AUTH-51 in kis-auth (resending a query once when the token is invalid) is separate from this policy and does not count toward the attempts.
 
-### 기록
+### Logging
 
-- **KIS-HTTP-60**: 요청마다 `tracing` span을 만든다. 담는 것은 HTTP 방법, 경로(쿼리 문자열 제외), `tr_id`, 조회·변경 구분, 시도 번호, HTTP 상태, `rt_cd`, `msg_cd`, `gt_uid`, 걸린 시간이다.
-- **KIS-HTTP-61**: 요청과 응답의 헤더, 본문, 쿼리 문자열은 어떤 기록 수준에서도 남기지 않는다.
-- **KIS-HTTP-62**: 오류는 URL의 쿼리 문자열, 헤더, 본문을 담지 않는다. HTTP 라이브러리의 오류를 원인으로 붙일 때는 URL을 떼어 낸다.
-- **KIS-HTTP-63**: 통신 실패(`Transport`)가 시간 제한 때문이면 `Error::is_timeout`이, 연결을 맺지 못해서이면 `Error::is_connect`가 참이다.
+- **KIS-HTTP-60**: A `tracing` span is created for every request. It holds the HTTP method, the path (without the query string), `tr_id`, whether the request is a query or a mutation, the attempt number, the HTTP status, `rt_cd`, `msg_cd`, `gt_uid` and the elapsed time.
+- **KIS-HTTP-61**: The headers, body and query string of requests and responses are not logged at any log level.
+- **KIS-HTTP-62**: Errors do not hold the URL's query string, headers or body. When an HTTP library error is attached as the source, the URL is stripped from it.
+- **KIS-HTTP-63**: When a transport failure (`Transport`) is caused by a timeout, `Error::is_timeout` is true; when it is caused by failing to establish a connection, `Error::is_connect` is true.
 
-## 오류
+## Errors
 
-증권사 오류 코드의 분류입니다. 모든 요청에 공통인 것만 적습니다. 주문 거부처럼 기능에 딸린 코드는 그 기능의 명세에서 더합니다.
+The classification of broker error codes. Only codes common to all requests are listed. Codes that belong to a feature, such as order rejections, are added in that feature's spec.
 
-| 코드 | 뜻 | 분류 |
+| Code | Meaning | Kind |
 |---|---|---|
-| `EGW00201` | 호출 한도 초과 | `RateLimited` |
-| `EGW00121` | 유효하지 않은 토큰 | `Auth` (kis-auth의 KIS-AUTH-50~52) |
-| `EGW00123` | 만료된 토큰 | `Auth` (kis-auth의 KIS-AUTH-50~52) |
-| `EGW00102`, `EGW00103` | 앱 키 없음, 앱 키 틀림 | `Auth` |
-| `EGW00104`, `EGW00105`, `EGW00304` | 시크릿 없음, 시크릿 틀림 | `Auth` |
-| `EGW00205` | 인증 헤더 형식 오류 | `Auth` |
-| `EGW00133` | 토큰 발급 제한 | `RateLimited` |
-| `EGW02006` | 모의투자에 없는 TR | `Unsupported` |
-| `EGW00101`, `OPSQ2001` | 요청 형식 오류, 필수 파라미터 없음 | `InvalidRequest` |
-| `OPSQ2000` | 입력 값을 받아들이지 않음 (없는 계좌 등) | `InvalidRequest` |
-| `EGW00203` | 라우팅 오류 (`tr_id` 없음) | `Other` |
-| 그 밖 | | 조회는 `Other`, 변경은 `OrderRejected` |
+| `EGW00201` | Rate limit exceeded | `RateLimited` |
+| `EGW00121` | Invalid token | `Auth` (KIS-AUTH-50~52 in kis-auth) |
+| `EGW00123` | Expired token | `Auth` (KIS-AUTH-50~52 in kis-auth) |
+| `EGW00102`, `EGW00103` | Missing app key, wrong app key | `Auth` |
+| `EGW00104`, `EGW00105`, `EGW00304` | Missing app secret, wrong app secret | `Auth` |
+| `EGW00205` | Malformed authorization header | `Auth` |
+| `EGW00133` | Token issuance limit | `RateLimited` |
+| `EGW02006` | TR not available in paper trading | `Unsupported` |
+| `EGW00101`, `OPSQ2001` | Malformed request, missing required parameter | `InvalidRequest` |
+| `OPSQ2000` | Input value not accepted (such as an account that does not exist) | `InvalidRequest` |
+| `EGW00203` | Routing error (missing `tr_id`) | `Other` |
+| Anything else | | `Other` for a query, `OrderRejected` for a mutation |
 
-통신 실패의 분류입니다.
+The classification of transport failures.
 
-| 상황 | 조회 | 변경 |
+| Situation | Query | Mutation |
 |---|---|---|
-| 이름 해석, 연결, TLS 협상 실패 | `Transport` (재시도) | `Transport` (확실히 접수되지 않음) |
-| 연결 시간 제한 초과 | `Transport` (재시도) | `Transport` (확실히 접수되지 않음) |
-| 요청 시간 제한 초과 | `Transport` (재시도) | `OrderOutcomeUnknown` |
-| 보내는 중이나 받는 중에 연결 끊김 | `Transport` (재시도) | `OrderOutcomeUnknown` |
-| 판정할 수 없는 응답 | KIS-HTTP-34 | `OrderOutcomeUnknown` |
+| Name resolution, connection or TLS handshake failure | `Transport` (retried) | `Transport` (definitely not placed) |
+| Connect timeout exceeded | `Transport` (retried) | `Transport` (definitely not placed) |
+| Request timeout exceeded | `Transport` (retried) | `OrderOutcomeUnknown` |
+| Connection dropped while sending or receiving | `Transport` (retried) | `OrderOutcomeUnknown` |
+| A response that cannot be judged | KIS-HTTP-34 | `OrderOutcomeUnknown` |
 
-`EGW00203`과 `OPSQ2001`은 hoga가 요청을 잘못 만들었을 때 나옵니다. 사용자의 입력이 아니라 hoga의 결함이므로 보고 대상입니다.
+`EGW00203` and `OPSQ2001` occur when hoga built the request incorrectly. They are defects in hoga, not user input errors, and should be reported.
 
-## 경계 조건
+## Edge cases
 
-- **오류 응답 뒤의 연결**: 서버는 HTTP 500 응답에 `connection: close`를 붙이고 연결을 닫습니다. 다음 요청은 새 연결로 나갑니다.
-- **HTTP 버전**: 서버는 HTTP/1.1만 지원합니다. 연결 하나는 한 번에 요청 하나만 처리하므로 동시에 보내는 조회 수만큼 연결이 생깁니다.
-- **느린 응답**: 장중에 응답이 3~5초 걸리는 것을 실측했습니다. 기본 요청 시간 제한 30초는 이를 넉넉히 넘습니다. 시간 제한을 5초 아래로 낮추면 장중에 변경 요청이 자주 결과 불명이 됩니다. 문서에 이 사실을 적습니다.
-- **`rt_cd`가 문자열이 아닌 경우**: 숫자 `0`은 성공으로 보지 않고, 다른 숫자도 증권사 오류로 보지 않습니다. KIS-HTTP-34에 따라 HTTP 상태로 분류하고, 변경 요청이면 결과 불명입니다.
-- **HTTP 200이 아닌 성공 모양의 응답**: 본문의 `rt_cd`가 `"0"`이어도 HTTP 상태가 200이 아니면 성공이 아닙니다. KIS-HTTP-34를 따릅니다.
-- **본문이 UTF-8이 아닌 경우**: JSON으로 해석할 수 없으므로 KIS-HTTP-34를 따릅니다.
-- **변경 요청 중 프로세스 종료**: KIS-HTTP-49는 프로세스가 살아 있을 때만 성립합니다. 프로세스가 끝나면 결과를 알 수 없고 기록도 남지 않습니다.
-- **변경 요청의 연결 비용**: KIS-HTTP-11 때문에 변경 요청마다 TLS 연결을 새로 맺습니다. 그만큼 느려지지만, 끊긴 연결로 주문을 보내 결과 불명이 되거나 HTTP 라이브러리가 요청을 다시 보내는 일을 막습니다. 연결을 재사용하는 설정은 제공하지 않습니다. 모의투자 서버에서 잰 새 연결의 비용은 중앙값 25ms입니다([증권사 사실](../brokers/kis.md)).
-- **변경 요청의 작업 생성 비용**: KIS-HTTP-49 때문에 변경 요청마다 작업을 하나 만들고 결과를 채널로 받습니다. 이 둘만 따로 잰 비용은 요청 하나에 약 250ns입니다(2026-12-17, Apple Silicon, tokio 1.x, 20만 회 평균). 새 연결의 비용 25ms의 10만분의 1입니다.
-- **런타임 종료**: 사용자의 런타임이 종료되면 KIS-HTTP-49의 작업도 함께 중단됩니다. 프로세스 종료와 같은 경우입니다.
-- **판정을 위한 두 번 읽기**: 응답은 판정과 해석에서 두 번 읽습니다. 한 번으로 합치려면 기능마다 판정 항목을 함께 읽어야 해서 판정 규칙이 흩어집니다. 읽기는 할당 없이 건너뛰므로 비용은 본문을 한 번 훑는 정도입니다.
+- **The connection after an error response**: The server attaches `connection: close` to an HTTP 500 response and closes the connection. The next request goes out on a new connection.
+- **HTTP version**: The server supports HTTP/1.1 only. One connection handles one request at a time, so there are as many connections as queries sent concurrently.
+- **Slow responses**: Responses were measured to take 3–5 seconds during market hours. The default request timeout of 30 seconds is well above that. Lowering the timeout below 5 seconds makes mutations end in an unknown outcome often during market hours. The documentation states this.
+- **`rt_cd` that is not a string**: The number `0` is not treated as success, and other numbers are not treated as broker errors. The response is classified by HTTP status per KIS-HTTP-34, and for a mutation the outcome is unknown.
+- **A success-shaped response that is not HTTP 200**: Even when the body's `rt_cd` is `"0"`, the response is not a success unless the HTTP status is 200. KIS-HTTP-34 applies.
+- **A body that is not UTF-8**: It cannot be parsed as JSON, so KIS-HTTP-34 applies.
+- **Process exit during a mutation**: KIS-HTTP-49 holds only while the process is alive. If the process exits, the outcome cannot be known and nothing is logged.
+- **Connection cost of mutations**: Because of KIS-HTTP-11, every mutation opens a new TLS connection. It is slower by that much, but it prevents an order from being sent on a broken connection and ending in an unknown outcome, and it prevents the HTTP library from resending the request. No setting is provided to reuse connections. The cost of a new connection measured against the paper server has a median of 25ms ([broker facts](../brokers/kis.md)).
+- **Task spawn cost of mutations**: Because of KIS-HTTP-49, every mutation spawns one task and receives the result over a channel. The cost of these two alone, measured separately, is about 250ns per request (2026-12-17, Apple Silicon, tokio 1.x, mean of 200,000 runs). That is one hundred-thousandth of the 25ms cost of a new connection.
+- **Runtime shutdown**: When the user's runtime shuts down, the task of KIS-HTTP-49 is aborted with it. This is the same case as process exit.
+- **Reading twice to judge**: A response is read twice, once to judge it and once to decode it. Merging the two into one pass would require every feature to read the judging fields as well, which would scatter the judging rules. The read skips without allocating, so it costs about one scan of the body.
 
-## 검증 방법
+## Verification
 
-코드 검토로 확인하는 요구 사항: KIS-HTTP-7, 8, 40, 54. KIS-HTTP-7은 프로세스의 환경 변수를 바꾸는 시험에 `unsafe`가 필요해 하지 않습니다. KIS-HTTP-8은 없는 설정이고, KIS-HTTP-40은 크레이트 안의 타입이라 `compile_fail` 예제를 둘 수 없으며, KIS-HTTP-54는 코드의 구조입니다.
+Requirements verified by code review: KIS-HTTP-7, 8, 40, 54. KIS-HTTP-7 is not tested because a test that changes the environment variables of the process needs `unsafe`. KIS-HTTP-8 is a setting that does not exist, KIS-HTTP-40 concerns types inside the crate and so cannot have a `compile_fail` example, and KIS-HTTP-54 is the structure of the code.
 
-KIS-HTTP-10, 11, 43은 HTTP 라이브러리의 동작에 달려 있으므로, 받은 연결 수와 요청 수를 세는 가짜 서버로 시험합니다(ADR-0014).
+KIS-HTTP-10, 11 and 43 depend on the behaviour of the HTTP library, so they are tested with a fake server that counts the connections and requests it receives (ADR-0014).
 
-- 가짜 서버가 응답 없이 연결을 끊을 때 변경 요청이 정확히 한 번만 도착하는지
-- 조회로 연결을 만든 직후 변경 요청을 보내면 새 연결이 생기는지
-- 변경 요청의 future를 응답 전에 버려도 가짜 서버가 요청 전체를 받고, 제한기에서 기다리던 중에 버리면 아무것도 받지 않는지
-- 유휴 시간이 지난 연결이 다시 쓰이지 않는지
+- Whether a mutation arrives exactly once when the fake server drops the connection without responding
+- Whether a new connection is opened when a mutation is sent right after a query has created a connection
+- Whether the fake server receives the whole request when the future of a mutation is dropped before the response, and receives nothing when the future is dropped while waiting in the limiter
+- Whether a connection that has passed the idle time is not reused
 
-시험은 구현을 일부러 틀리게 바꿨을 때 실패하는 것까지 확인했습니다. 변경을 조회용 클라이언트로 보내면 KIS-HTTP-11의 시험이, 작업을 띄우지 않으면 KIS-HTTP-49의 시험이, 연결 실패를 결과 불명으로 다루면 KIS-HTTP-44의 시험이, 제한기를 작업 안에서 기다리면 KIS-HTTP-48의 시험이 실패합니다.
+The tests were also checked to fail when the implementation is deliberately broken. Sending mutations with the query client fails the test of KIS-HTTP-11, not spawning the task fails the test of KIS-HTTP-49, treating a connection failure as an unknown outcome fails the test of KIS-HTTP-44, and waiting for the limiter inside the task fails the test of KIS-HTTP-48.
 
-자동 시험이 없는 요구 사항은 다음과 같습니다.
+The following requirements have no automated test.
 
-- KIS-HTTP-7(프록시 환경 변수): 시험하려면 프로세스의 환경 변수를 바꿔야 하는데, 이는 `unsafe`가 필요해 금지되어 있습니다. HTTP 클라이언트를 만들 때 프록시를 끄는 것으로 구현했습니다.
-- KIS-HTTP-8(인증서 검증): 끄는 설정이 없다는 것은 시험할 대상이 없습니다. 가짜 서버가 TLS를 쓰지 않으므로 TLS 협상 실패도 시험하지 않습니다.
-- KIS-HTTP-44 중 연결 시간 제한: 응답하지 않는 주소가 필요해 안정적으로 시험할 수 없습니다. 연결 거부는 시험합니다. 요청 시간 제한이 연결 중에 먼저 끝나면 결과 불명으로 분류되며, 이는 안전한 쪽의 오분류입니다.
+- KIS-HTTP-7 (proxy environment variables): Testing it requires changing the environment variables of the process, which needs `unsafe` and is forbidden. It is implemented by turning the proxy off when the HTTP client is created.
+- KIS-HTTP-8 (certificate verification): The absence of a setting to turn it off leaves nothing to test. The fake server does not use TLS, so TLS handshake failure is not tested either.
+- The connect timeout part of KIS-HTTP-44: It needs an address that does not respond, so it cannot be tested reliably. Connection refusal is tested. If the request timeout expires first while connecting, the error is classified as an unknown outcome, which is a misclassification on the safe side.
 
-## 열린 질문
+## Open questions
 
-- 조회 재시도의 기본값(KIS-HTTP-52)은 근거 없이 정한 값입니다. 고르게 띄워 보내도 `EGW00201`이 나온 실측을 보면 재시도가 필요하지만, 횟수와 간격은 제한기를 구현한 뒤 장중에 측정해 정합니다.
-- 장중의 느린 응답이 서버 부하 때문인지 한도 초과 뒤의 지연 때문인지. 후자라면 제한기가 한도를 지키는 동안에는 응답이 빠를 것입니다.
-- 연속 조회에서 `tr_cont`가 가지는 값. 여러 쪽에 걸친 조회를 처음 구현할 때 확인합니다.
-- 실전 환경에서 위 동작이 같은지.
+- The defaults for query retries (KIS-HTTP-52) were chosen without evidence. The measurement in which `EGW00201` occurred even with evenly spaced requests shows that retries are needed, but the number of attempts and the delays will be set by measuring during market hours once the limiter is implemented.
+- Whether slow responses during market hours are caused by server load or by a delay imposed after exceeding the limit. If the latter, responses should be fast as long as the limiter keeps within the limit.
+- The values `tr_cont` takes in a continuation. To be verified when a query spanning several pages is first implemented.
+- Whether the behaviour above is the same in the live environment.

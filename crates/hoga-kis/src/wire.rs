@@ -1,8 +1,9 @@
-//! 증권사 응답을 너그럽게 읽는 타입.
+//! Types that read broker responses leniently.
 //!
-//! 증권사 응답은 믿지 않는다. 항목의 타입이 예상과 달라도 해석 전체가 실패하지 않도록,
-//! 값을 받되 쓸 수 있는 모양인지는 쓰는 쪽에서 판단한다. 문자열은 가능하면 본문에서
-//! 빌려 오므로 항목마다 할당하지 않는다.
+//! Broker responses are not trusted. So that a field of an unexpected type does not fail the
+//! whole parse, these types accept any value and leave it to the user of the value to decide
+//! whether its shape is usable. Strings are borrowed from the body where possible, so there
+//! is no allocation per field.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -11,12 +12,13 @@ use std::marker::PhantomData;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-/// 문자열이면 그 값을, 아니면 문자열이 아니었다는 사실만 남기는 항목.
+/// A field that keeps its value if it is a string, and otherwise only the fact that it was
+/// not a string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Text<'a>(Option<Cow<'a, str>>);
 
 impl Text<'_> {
-    /// 문자열이었으면 그 값.
+    /// The value, if it was a string.
     pub(crate) fn as_str(&self) -> Option<&str> {
         self.0.as_deref()
     }
@@ -34,7 +36,7 @@ impl<'de: 'a, 'a> Visitor<'de> for TextVisitor<'a> {
     type Value = Text<'a>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("아무 JSON 값")
+        f.write_str("any JSON value")
     }
 
     fn visit_borrowed_str<E>(self, value: &'de str) -> Result<Text<'a>, E> {
@@ -88,15 +90,16 @@ impl<'de: 'a, 'a> Visitor<'de> for TextVisitor<'a> {
     }
 }
 
-/// JSON 객체이면 `T`로 읽고, 아니면 객체가 아니었다는 사실만 남기는 항목.
+/// A field that is read as `T` if it is a JSON object, and otherwise keeps only the fact that
+/// it was not an object.
 ///
-/// `T`는 모든 항목이 [`Text`]처럼 실패하지 않는 타입이어야 한다. 그래야 객체이기만 하면
-/// 해석이 실패하지 않는다.
+/// Every field of `T` must be a type that cannot fail, like [`Text`]. Then parsing cannot fail
+/// as long as the value is an object.
 #[derive(Debug)]
 pub(crate) enum Object<T> {
-    /// 객체였다.
+    /// It was an object.
     Present(T),
-    /// 객체가 아니었다.
+    /// It was not an object.
     NotObject,
 }
 
@@ -112,7 +115,7 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
     type Value = Object<T>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("아무 JSON 값")
+        f.write_str("any JSON value")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Object<T>, A::Error> {

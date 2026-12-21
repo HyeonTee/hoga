@@ -1,4 +1,4 @@
-//! HTTP 계층의 설정 (KIS-HTTP-1, 2, 20, 50 ~ 53).
+//! Settings of the HTTP layer (KIS-HTTP-1, 2, 20, 50 to 53).
 
 use std::time::Duration;
 
@@ -10,19 +10,20 @@ use crate::environment::Site;
 const PAPER_BASE_URL: &str = "https://openapivts.koreainvestment.com:29443";
 const LIVE_BASE_URL: &str = "https://openapi.koreainvestment.com:9443";
 
-/// 연결을 맺는 데 허용하는 시간의 기본값 (KIS-HTTP-20).
+/// The default time allowed for establishing a connection (KIS-HTTP-20).
 pub(crate) const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// 요청 한 번에 허용하는 시간의 기본값 (KIS-HTTP-20).
+/// The default time allowed for one request (KIS-HTTP-20).
 pub(crate) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// 이 시간 동안 쓰이지 않은 연결은 다시 쓰지 않는다 (KIS-HTTP-10).
+/// A connection left unused for this long is not reused (KIS-HTTP-10).
 pub(crate) const DEFAULT_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// 접속 주소. 만들 때 검증하므로, 이 값이 있으면 `https`이거나 루프백으로 가는 `http`다.
+/// An endpoint address. It is validated on construction, so a value of this type is either
+/// `https` or `http` to loopback.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BaseUrl(Url);
 
 impl BaseUrl {
-    /// 환경의 공식 접속 주소 (KIS-HTTP-1).
+    /// The official endpoint of an environment (KIS-HTTP-1).
     pub(crate) fn official(site: Site) -> Result<Self> {
         Self::parse(match site {
             Site::Paper => PAPER_BASE_URL,
@@ -30,45 +31,47 @@ impl BaseUrl {
         })
     }
 
-    /// 이 주소가 그 환경의 공식 서버인지. 포트까지 같아야 한다.
+    /// Whether this address is the official server of that environment. The port must match
+    /// too.
     pub(crate) fn is_official(&self, site: Site) -> bool {
         Self::official(site).is_ok_and(|official| official == *self)
     }
 
-    /// 주소의 표기. 같은 서버는 항상 같은 표기가 된다.
+    /// The address as text. The same server always yields the same text.
     pub(crate) fn as_str(&self) -> &str {
         self.0.as_str()
     }
 
-    /// 사용자가 준 접속 주소를 검증한다 (KIS-HTTP-2).
+    /// Validates an endpoint address given by the user (KIS-HTTP-2).
     pub(crate) fn parse(text: &str) -> Result<Self> {
-        let url = Url::parse(text).map_err(|_| invalid("주소 형식이 아닙니다"))?;
+        let url = Url::parse(text).map_err(|_| invalid("not a valid URL"))?;
         let loopback = match url.host() {
             Some(url::Host::Domain(domain)) => domain == "localhost",
             Some(url::Host::Ipv4(address)) => address.is_loopback(),
             Some(url::Host::Ipv6(address)) => address.is_loopback(),
-            None => return Err(invalid("호스트가 없습니다")),
+            None => return Err(invalid("it has no host")),
         };
         match url.scheme() {
             "https" => {}
             "http" if loopback => {}
             "http" => {
                 return Err(invalid(
-                    "http는 루프백 주소에만 쓸 수 있습니다. https 주소를 쓰세요",
+                    "http is allowed only for loopback addresses; use an https address",
                 ));
             }
-            _ => return Err(invalid("https 주소여야 합니다")),
+            _ => return Err(invalid("it must be an https address")),
         }
         if !url.username().is_empty() || url.password().is_some() {
-            return Err(invalid("주소에 사용자 정보를 넣을 수 없습니다"));
+            return Err(invalid("it must not contain user information"));
         }
         if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
-            return Err(invalid("주소에는 경로, 쿼리, 조각을 넣을 수 없습니다"));
+            return Err(invalid("it must not contain a path, query or fragment"));
         }
         Ok(Self(url))
     }
 
-    /// 경로와 쿼리 파라미터를 붙인 주소. 값은 퍼센트 인코딩된다 (KIS-HTTP-5).
+    /// The address with a path and query parameters added. Values are percent-encoded
+    /// (KIS-HTTP-5).
     pub(crate) fn join(&self, path: &str, query: &[(&'static str, String)]) -> Url {
         let mut url = self.0.clone();
         url.set_path(path);
@@ -81,14 +84,14 @@ impl BaseUrl {
 }
 
 fn invalid(reason: &str) -> Error {
-    // 주소 자체는 메시지에 넣지 않는다. 사용자 정보가 들어 있을 수 있다.
+    // The address itself is kept out of the message. It may contain user information.
     Error::new(
         ErrorKind::Configuration,
-        format!("접속 주소가 잘못되었습니다: {reason}"),
+        format!("invalid endpoint address: {reason}"),
     )
 }
 
-/// HTTP 계층이 받는 설정. 만들 때 검증한다.
+/// The settings the HTTP layer takes. They are validated on construction.
 #[derive(Debug, Clone)]
 pub(crate) struct HttpConfig {
     pub(crate) base_url: BaseUrl,
@@ -99,7 +102,7 @@ pub(crate) struct HttpConfig {
 }
 
 impl HttpConfig {
-    /// 기본값으로 만든다.
+    /// Creates the settings with default values.
     pub(crate) fn new(base_url: BaseUrl) -> Self {
         Self {
             base_url,
@@ -110,18 +113,18 @@ impl HttpConfig {
         }
     }
 
-    /// 시간 제한이 0이면 `Configuration` 오류다 (KIS-HTTP-20).
+    /// A zero timeout is a `Configuration` error (KIS-HTTP-20).
     pub(crate) fn validate(&self) -> Result<()> {
         if self.connect_timeout.is_zero() {
             return Err(Error::new(
                 ErrorKind::Configuration,
-                "연결 시간 제한은 0일 수 없습니다",
+                "the connect timeout must not be zero",
             ));
         }
         if self.request_timeout.is_zero() {
             return Err(Error::new(
                 ErrorKind::Configuration,
-                "요청 시간 제한은 0일 수 없습니다",
+                "the request timeout must not be zero",
             ));
         }
         Ok(())

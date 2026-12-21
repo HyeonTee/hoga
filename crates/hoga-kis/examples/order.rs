@@ -1,11 +1,12 @@
-//! 모의투자에서 지정가 매수 주문을 내고, 가격을 정정하고, 취소한다.
+//! Places a limit buy order on a paper account, amends its price, and cancels it.
 //!
-//! 실행하기 전에 `HOGA_KIS_PAPER_APP_KEY`, `HOGA_KIS_PAPER_APP_SECRET`,
-//! `HOGA_KIS_PAPER_ACCOUNT`(숫자 10자)를 환경 변수로 설정한다. 인자는 종목 코드, 주문
-//! 가격, 정정할 가격이다. 체결되지 않을 만큼 낮은 가격을 고른다. 체결되면 정정과 취소는
-//! 거부된다. 네 번째 인자는 토큰을 저장할 디렉터리(없으면 `.hoga`)다.
+//! Set the `HOGA_KIS_PAPER_APP_KEY`, `HOGA_KIS_PAPER_APP_SECRET` and `HOGA_KIS_PAPER_ACCOUNT`
+//! (10 digits) environment variables before running. The arguments are the symbol code, the order
+//! price and the amended price. Pick a price low enough that the order does not fill. Once it
+//! fills, the amend and the cancel are rejected. The fourth argument is the directory that stores
+//! the token (default `.hoga`).
 //!
-//! 이 예제의 클라이언트는 `Kis<Paper>`라서 실전 주문은 나가지 않는다.
+//! The client in this example is a `Kis<Paper>`, so no live order is sent.
 //!
 //! ```text
 //! cargo run -p hoga-kis --example order -- 005930 50000 50100
@@ -20,19 +21,19 @@ async fn main() -> hoga_kis::Result<()> {
         args.next().ok_or_else(|| {
             Error::new(
                 ErrorKind::Configuration,
-                format!("인자가 모자랍니다: {name}"),
+                format!("missing argument: {name}"),
             )
         })
     };
-    let symbol = Symbol::kr(&next("종목 코드")?)?;
-    let price: Price = next("주문 가격")?.parse()?;
-    let amended_price: Price = next("정정할 가격")?.parse()?;
+    let symbol = Symbol::kr(&next("symbol code")?)?;
+    let price: Price = next("order price")?.parse()?;
+    let amended_price: Price = next("amended price")?.parse()?;
     let cache_dir = args.next().unwrap_or_else(|| ".hoga".to_owned());
     let account: AccountId = std::env::var("HOGA_KIS_PAPER_ACCOUNT")
         .map_err(|_| {
             Error::new(
                 ErrorKind::Configuration,
-                "환경 변수 HOGA_KIS_PAPER_ACCOUNT가 없습니다",
+                "the HOGA_KIS_PAPER_ACCOUNT environment variable is not set",
             )
         })?
         .parse()?;
@@ -47,33 +48,34 @@ async fn main() -> hoga_kis::Result<()> {
     let placed = match kis.place(&account, &order).await {
         Ok(placed) => placed,
         Err(error) if error.order_definitely_not_placed() => {
-            println!("주문이 접수되지 않았습니다: {error}");
+            println!("The order was not accepted: {error}");
             return Err(error);
         }
         Err(error) => {
-            // 접수됐을 수 있다. 다시 주문하지 말고, 같은 조건의 주문이 내역에 있는지 본다.
-            println!("주문의 결과를 모릅니다: {error}");
+            // The order may have been accepted. Do not place it again. Look for an order with
+            // the same terms in the order history instead.
+            println!("The outcome of the order is unknown: {error}");
             let since = error
                 .order_sent_at()
                 .unwrap_or_else(hoga_kis::jiff::Timestamp::now);
             let candidates = kis.find_orders(&account, &order, since).await?;
-            println!("같은 조건으로 접수된 주문 {}건", candidates.len());
+            println!("Accepted orders with the same terms: {}", candidates.len());
             for candidate in &candidates {
-                println!("  주문번호 {}", candidate.order.number());
+                println!("  order number {}", candidate.order.number());
             }
             return Err(error);
         }
     };
-    println!("접수: 주문번호 {}", placed.number());
+    println!("Accepted: order number {}", placed.number());
 
-    // 정정하면 주문번호가 바뀐다. 그 뒤로는 새 값을 쓴다.
+    // Amending changes the order number. Use the new one from here on.
     let live: OrderRef = match kis.amend(&placed, amended_price).await {
         Ok(amended) => {
-            println!("정정: 주문번호 {}", amended.number());
+            println!("Amended: order number {}", amended.number());
             amended
         }
         Err(error) if error.order_definitely_not_placed() => {
-            println!("정정이 접수되지 않았습니다: {error}");
+            println!("The amend was not accepted: {error}");
             placed
         }
         Err(error) => return Err(error),
@@ -81,15 +83,15 @@ async fn main() -> hoga_kis::Result<()> {
     show(&kis, &account).await?;
 
     kis.cancel(&live).await?;
-    println!("취소: 주문번호 {}", live.number());
+    println!("Cancelled: order number {}", live.number());
     show(&kis, &account).await
 }
 
-/// 오늘 낸 주문 가운데 최근 다섯 줄을 출력한다.
+/// Prints the five most recent of today's orders.
 async fn show(kis: &Kis<Paper>, account: &AccountId) -> hoga_kis::Result<()> {
     for record in kis.orders(account).await?.iter().take(5) {
         println!(
-            "  {} {:?} {:?} {} {}주, 체결 {}주, 남음 {}주",
+            "  {} {:?} {:?} {} {} shares, filled {}, remaining {}",
             record.order.number(),
             record.kind,
             record.side,

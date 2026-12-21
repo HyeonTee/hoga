@@ -1,40 +1,40 @@
-# 한국투자증권 현재가 조회
+# KIS quote
 
-- 상태: 초안
-- 관련 ADR: ADR-0002, ADR-0004, ADR-0005, ADR-0010
-- 관련 명세: [core-types](core-types.md), [kis-http](kis-http.md), [kis-client](kis-client.md)
-- 증권사 사실: [docs/brokers/kis.md](../brokers/kis.md)의 "현재가 조회"
+- Status: Draft
+- Related ADRs: ADR-0002, ADR-0004, ADR-0005, ADR-0010
+- Related specs: [core-types](core-types.md), [kis-http](kis-http.md), [kis-client](kis-client.md)
+- Broker facts: "Quote" in [docs/brokers/kis.md](../brokers/kis.md)
 
-## 요구 사항별 상태
+## Requirement status
 
-| 상태 | 요구 사항 |
+| Status | Requirements |
 |---|---|
-| 구현됨 | KIS-QUOTE-1~6, 10~17, 20~23 |
-| 구현 전 | 한국투자증권 전용 상세 조회(응답의 나머지 항목) |
+| Implemented | KIS-QUOTE-1~6, 10~17, 20~23 |
+| Not implemented | KIS-specific detailed query (the remaining response fields) |
 
-## 범위
+## Scope
 
-다루는 것:
+Covers:
 
-- 국내 주식 한 종목의 현재가 조회
-- 거래소(한국거래소, 넥스트레이드)와 통합 시세의 선택
+- The quote query for one domestic stock symbol at Korea Investment & Securities (KIS)
+- Choosing between a venue (KRX, NXT) and the consolidated quote
 
-다루지 않는 것:
+Does not cover:
 
-- 호가, 봉, 체결 내역. 각각의 명세에서 다룹니다.
-- 응답의 80개 항목 중 가격과 거래에 관한 11개를 뺀 나머지(PER, 52주 최고가, 외국인 보유량 등). 한국투자증권 전용 조회로 따로 둡니다.
-- 해외 주식.
+- Order book, candles, trade history. Each has its own spec.
+- The response fields other than the 11 about price and trading, out of 80 (PER, 52-week high, foreign holdings and so on). These are left for a separate KIS-specific query.
+- Overseas stocks.
 
-ADR-0002에 따라 `Quote`는 지금 `hoga-kis`에 있습니다. 두 번째 증권사를 구현한 뒤 겹치는 부분을 `hoga-core`로 올립니다.
+Following ADR-0002, `Quote` lives in `hoga-kis` for now. Once a second broker is implemented, the overlapping parts move up to `hoga-core`.
 
-## 공개 API
+## Public API
 
 ```rust
 impl<M: Mode> Kis<M> {
-    /// 한국거래소의 현재가.
+    /// The KRX quote.
     pub async fn quote(&self, symbol: Symbol) -> Result<Quote>;
 
-    /// 고른 범위의 현재가.
+    /// The quote from the chosen quote source.
     pub async fn quote_on(&self, symbol: Symbol, source: impl Into<QuoteSource>) -> Result<Quote>;
 }
 
@@ -42,36 +42,36 @@ impl<M: Mode> Kis<M> {
 pub struct Quote {
     pub symbol: Symbol,
     pub source: QuoteSource,
-    pub price: Price,             // 현재가
-    pub change: PriceChange,      // 전일 대비
-    pub change_rate: Percent,     // 등락률
-    pub open: Price,              // 시가
-    pub high: Price,              // 고가
-    pub low: Price,               // 저가
-    pub base_price: Price,        // 기준가
-    pub upper_limit: Price,       // 상한가
-    pub lower_limit: Price,       // 하한가
-    pub volume: Quantity,         // 누적 거래량
-    pub turnover: Amount,         // 누적 거래대금
+    pub price: Price,             // last price
+    pub change: PriceChange,      // change from the previous close
+    pub change_rate: Percent,     // change rate
+    pub open: Price,              // open
+    pub high: Price,              // high
+    pub low: Price,               // low
+    pub base_price: Price,        // base price
+    pub upper_limit: Price,       // upper price limit
+    pub lower_limit: Price,       // lower price limit
+    pub volume: Quantity,         // cumulative volume
+    pub turnover: Amount,         // cumulative turnover
 }
 ```
 
-## 요구 사항
+## Requirements
 
-### 요청
+### Request
 
-- **KIS-QUOTE-1**: `quote`와 `quote_on`은 모든 모드에서 쓸 수 있다.
-- **KIS-QUOTE-2**: `quote(symbol)`은 `quote_on(symbol, Venue::Krx)`와 같다(ADR-0004).
-- **KIS-QUOTE-3**: 요청은 `GET /uapi/domestic-stock/v1/quotations/inquire-price`, `tr_id` `FHKST01010100`이며 조회 요청으로 보낸다. 재시도, 호출 제한, 토큰은 [kis-http](kis-http.md)를 따른다.
-- **KIS-QUOTE-4**: 쿼리의 `FID_INPUT_ISCD`는 종목 코드다. `FID_COND_MRKT_DIV_CODE`는 한국거래소 `J`, 넥스트레이드 `NX`, 통합 `UN`이다.
-- **KIS-QUOTE-5**: 한국 시장이 아닌 종목과, 이 버전이 모르는 거래소나 범위는 요청을 보내지 않고 `Unsupported` 오류로 돌려준다. 다른 값으로 바꿔 보내지 않는다.
-- **KIS-QUOTE-6**: `quote`의 future는 `Send`다. 중간에 버려도 클라이언트의 상태가 깨지지 않는다.
+- **KIS-QUOTE-1**: `quote` and `quote_on` are available in every mode.
+- **KIS-QUOTE-2**: `quote(symbol)` is the same as `quote_on(symbol, Venue::Krx)` (ADR-0004).
+- **KIS-QUOTE-3**: The request is `GET /uapi/domestic-stock/v1/quotations/inquire-price` with `tr_id` `FHKST01010100`, and it is sent as a query. Retry, rate limit and token handling follow [kis-http](kis-http.md).
+- **KIS-QUOTE-4**: The query parameter `FID_INPUT_ISCD` is the symbol code. `FID_COND_MRKT_DIV_CODE` is `J` for KRX, `NX` for NXT and `UN` for consolidated.
+- **KIS-QUOTE-5**: A symbol that is not on the Korean market, or a venue or quote source this version does not know, returns an `Unsupported` error without sending a request. The request is not sent with a substituted value.
+- **KIS-QUOTE-6**: The future returned by `quote` is `Send`. Dropping it partway does not corrupt the client's state.
 
-### 응답
+### Response
 
-- **KIS-QUOTE-10**: 응답의 `output`에서 다음 항목을 읽는다. 다른 항목은 읽지 않으며, 없거나 모양이 달라도 영향을 받지 않는다.
+- **KIS-QUOTE-10**: The following fields are read from the response's `output`. No other field is read, and a missing or differently shaped one has no effect.
 
-  | `Quote`의 항목 | 응답의 항목 | 타입 |
+  | `Quote` field | Response field | Type |
   |---|---|---|
   | `price` | `stck_prpr` | `Price` |
   | `change` | `prdy_vrss` | `PriceChange` |
@@ -85,46 +85,46 @@ pub struct Quote {
   | `volume` | `acml_vol` | `Quantity` |
   | `turnover` | `acml_tr_pbmn` | `Amount` |
 
-- **KIS-QUOTE-11**: 값은 문자열에서 십진 타입으로 바로 바꾼다. 부동소수점을 거치지 않는다(ADR-0005).
-- **KIS-QUOTE-12**: `change`의 부호는 `prdy_vrss`의 부호를 따른다. `prdy_vrss_sign`은 읽지 않는다.
-- **KIS-QUOTE-13**: `Quote`의 `symbol`과 `source`는 요청한 값이다.
-- **KIS-QUOTE-14**: `output`에 `stck_shrn_iscd`(종목 코드)가 없거나 비어 있으면 `NotFound` 오류다. 가격이 0인 `Quote`를 돌려주지 않는다.
-- **KIS-QUOTE-15**: `stck_shrn_iscd`가 요청한 종목 코드와 다르면 `Decode` 오류다. 다른 종목의 시세를 요청한 종목의 것으로 돌려주지 않는다.
-- **KIS-QUOTE-16**: KIS-QUOTE-10의 항목이 없거나, 문자열이 아니거나, 십진 표기가 아니거나, 타입의 범위를 벗어나면 `Decode` 오류다. 오류 메시지에는 항목의 이름만 넣고 값은 넣지 않는다.
-- **KIS-QUOTE-17**: `output`이 없거나 객체가 아니면 `Decode` 오류다.
+- **KIS-QUOTE-11**: Values are converted from the string straight to a decimal type. They do not pass through floating point (ADR-0005).
+- **KIS-QUOTE-12**: The sign of `change` follows the sign of `prdy_vrss`. `prdy_vrss_sign` is not read.
+- **KIS-QUOTE-13**: `symbol` and `source` in `Quote` are the requested values.
+- **KIS-QUOTE-14**: If `stck_shrn_iscd` (the symbol code) is missing from `output` or empty, the result is a `NotFound` error. A `Quote` with a price of 0 is not returned.
+- **KIS-QUOTE-15**: If `stck_shrn_iscd` differs from the requested symbol code, the result is a `Decode` error. Another symbol's quote is not returned as the requested symbol's.
+- **KIS-QUOTE-16**: If a field in KIS-QUOTE-10 is missing, is not a string, is not in decimal notation, or is out of the type's range, the result is a `Decode` error. The error message contains only the field's name, not its value.
+- **KIS-QUOTE-17**: If `output` is missing or is not an object, the result is a `Decode` error.
 
-### 판정의 순서
+### Order of checks
 
-- **KIS-QUOTE-20**: 증권사가 오류로 응답하면 [kis-http](kis-http.md)의 분류를 그대로 돌려준다.
-- **KIS-QUOTE-21**: KIS-QUOTE-14는 KIS-QUOTE-16보다 먼저 본다. 종목 코드가 없는 응답은 다른 항목의 모양과 무관하게 `NotFound`다.
-- **KIS-QUOTE-22**: `NotFound`는 다시 시도하지 않는다(`is_retryable()`이 거짓).
-- **KIS-QUOTE-23**: `Quote`는 `Clone`, `Debug`, `PartialEq`, `Eq`다. `#[non_exhaustive]`라 항목을 추가해도 호환성이 깨지지 않는다. 그 대가로 hoga 밖에서는 `Quote`를 직접 만들 수 없다.
+- **KIS-QUOTE-20**: When the broker responds with an error, the classification from [kis-http](kis-http.md) is returned as is.
+- **KIS-QUOTE-21**: KIS-QUOTE-14 is checked before KIS-QUOTE-16. A response without a symbol code is `NotFound` regardless of the shape of the other fields.
+- **KIS-QUOTE-22**: `NotFound` is not retried (`is_retryable()` is false).
+- **KIS-QUOTE-23**: `Quote` is `Clone`, `Debug`, `PartialEq` and `Eq`. It is `#[non_exhaustive]`, so adding a field does not break compatibility. The cost is that `Quote` cannot be constructed directly outside hoga.
 
-## 오류
+## Errors
 
-| 상황 | 분류 |
+| Situation | Classification |
 |---|---|
-| 없는 종목, 또는 고른 거래소에서 거래되지 않는 종목 | `NotFound` |
-| 한국 시장이 아닌 종목, 모르는 거래소 | `Unsupported` |
-| 응답의 항목이 없거나 모양이 다름, 다른 종목의 응답 | `Decode` |
-| 그 밖 | [kis-http](kis-http.md)의 분류 |
+| Nonexistent symbol, or a symbol not traded on the chosen venue | `NotFound` |
+| Symbol not on the Korean market, unknown venue | `Unsupported` |
+| Response field missing or differently shaped, response for another symbol | `Decode` |
+| Anything else | Classification from [kis-http](kis-http.md) |
 
-`NotFound`는 이 명세에서 `ErrorKind`에 추가한 분류입니다(ADR-0010). 요청의 형식은 맞지만 가리킨 대상이 없을 때 씁니다.
+`NotFound` is a classification this spec adds to `ErrorKind` (ADR-0010). It is used when the request is well formed but the thing it points to does not exist.
 
-## 경계 조건
+## Edge cases
 
-- **없는 종목과 거래되지 않는 종목은 구분되지 않습니다.** 한국투자증권은 두 경우에 같은 응답을 보냅니다. ETF `0000J0`은 한국거래소(`J`)와 통합(`UN`)에서는 조회되지만 넥스트레이드(`NX`)에서는 없는 종목과 같은 모양으로 옵니다(실측 2026-12-18). 그래서 `NotFound`의 메시지는 두 가능성을 모두 적습니다.
-- **가격이 0인 종목**: 종목 코드가 있으면 값이 0이어도 `Quote`를 돌려줍니다. 장 시작 전이나 거래 정지 종목이 어떻게 오는지는 아직 재지 못했습니다.
-- **시세의 시각**: 응답에 기준 시각이 없어 `Quote`에도 없습니다. 받은 시각이 필요하면 호출한 쪽에서 잽니다.
-- **통합 시세의 가격**: `price`, `open` 등은 한국투자증권이 통합 기준으로 계산해 준 값을 그대로 담습니다. `volume`과 `turnover`는 두 거래소의 합입니다.
-- **기준가**: 전일 대비를 계산하는 기준이 되는 가격입니다. 보통 전일 종가이지만 권리락 같은 날에는 조정된 값입니다. 이름을 `previous_close`로 하지 않은 이유입니다.
-- **`price - base_price`와 `change`**: hoga는 둘이 같은지 검사하지 않습니다. 증권사의 값을 그대로 전합니다.
+- **A nonexistent symbol and an untraded symbol cannot be told apart.** KIS sends the same response in both cases. The ETF `0000J0` can be queried on KRX (`J`) and consolidated (`UN`), but on NXT (`NX`) it comes back in the same shape as a nonexistent symbol (Measured 2026-12-18). The `NotFound` message therefore states both possibilities.
+- **Symbol with a price of 0**: If the symbol code is present, a `Quote` is returned even when the values are 0. How a symbol looks before the market opens or while trading is halted has not been measured yet.
+- **Time of the quote**: The response carries no reference time, so `Quote` has none either. A caller that needs the time of receipt measures it itself.
+- **Prices of the consolidated quote**: `price`, `open` and the like hold the values KIS computed on a consolidated basis, as is. `volume` and `turnover` are the sum of the two venues.
+- **Base price**: The price from which the change from the previous close is computed. It is usually the previous close, but on days such as an ex-rights date it is an adjusted value. This is why the field is not named `previous_close`.
+- **`price - base_price` and `change`**: hoga does not check that the two are equal. It passes on the broker's values as is.
 
-## 검증 방법
+## Verification
 
-가짜 서버로 요청의 모양과 응답의 해석을 시험합니다. 응답 자료는 실측한 응답에서 값만 남긴 것입니다. 실제 모의투자 서버에는 예제 `quote`로 확인합니다.
+A fake server tests the shape of the request and the decoding of the response. The fixtures are measured responses reduced to their values. Against the real paper server, the `quote` example is used.
 
-## 열린 질문
+## Open questions
 
-- 장중과 장외, 거래 정지, 상장 첫날에 응답이 어떻게 다른지.
-- `prdy_vrss_sign`의 값 중 `2`(상승)와 `5`(하락) 외의 뜻. 상한가와 하한가를 알려 주는 값이면 `Quote`에 담을 가치가 있습니다.
+- How the response differs during market hours and outside market hours, during a trading halt, and on the first day of listing.
+- The meaning of `prdy_vrss_sign` values other than `2` (up) and `5` (down). If a value signals the upper or lower price limit, it is worth carrying in `Quote`.

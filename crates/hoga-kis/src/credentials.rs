@@ -1,4 +1,4 @@
-//! 인증 정보 (KIS-AUTH-1 ~ KIS-AUTH-5).
+//! Credentials (KIS-AUTH-1 to KIS-AUTH-5).
 
 use std::env::VarError;
 use std::fmt;
@@ -10,14 +10,16 @@ use reqwest::header::HeaderValue;
 
 use crate::environment::Site;
 
-/// 한국투자증권이 발급한 앱 키와 시크릿. 어느 환경의 키인지가 타입에 들어 있다.
+/// An app key and app secret issued by Korea Investment & Securities (KIS). The type records
+/// which environment the keys belong to.
 ///
-/// 모의투자 키는 [`Credentials::paper`], 실전 키는 [`Credentials::live`]로 만든다.
-/// 빌더는 자기 모드의 환경에 맞는 인증 정보만 받으므로, 모의투자 키를 실전 클라이언트에
-/// 넣는 코드는 컴파일되지 않는다 (KIS-CLIENT-9).
+/// Create paper trading keys with [`Credentials::paper`] and live keys with
+/// [`Credentials::live`]. The builder takes only credentials for its mode's environment, so
+/// code that puts paper trading keys into a live client does not compile (KIS-CLIENT-9).
 ///
-/// 만들 때 한 번 검증하며, 그 뒤로는 값이 비어 있지 않고 공백과 제어 문자가 없는
-/// ASCII임을 타입이 보증한다. `Debug`는 값을 출력하지 않는다.
+/// The values are validated once on construction. After that the type guarantees that they
+/// are non-empty ASCII without whitespace or control characters. `Debug` does not print the
+/// values.
 ///
 /// ```
 /// use hoga_kis::Credentials;
@@ -32,42 +34,45 @@ pub struct Credentials<E: Environment> {
 }
 
 impl Credentials<PaperEnvironment> {
-    /// 모의투자의 앱 키와 시크릿으로 인증 정보를 만든다.
+    /// Creates credentials from a paper trading app key and app secret.
     ///
     /// # Errors
     ///
-    /// 앱 키나 시크릿이 비어 있거나, 공백·제어 문자·ASCII가 아닌 문자를 포함하면
-    /// [`ErrorKind::Configuration`]. 오류에는 값이 들어가지 않는다.
+    /// Returns [`ErrorKind::Configuration`] if the app key or app secret is empty or contains
+    /// whitespace, a control character or a non-ASCII character. The error does not contain
+    /// the values.
     pub fn paper(app_key: impl Into<String>, app_secret: impl Into<String>) -> Result<Self> {
         Self::checked(app_key, app_secret)
     }
 }
 
 impl Credentials<LiveEnvironment> {
-    /// 실전의 앱 키와 시크릿으로 인증 정보를 만든다.
+    /// Creates credentials from a live app key and app secret.
     ///
     /// # Errors
     ///
-    /// [`Credentials::paper`]와 같다.
+    /// The same as [`Credentials::paper`].
     pub fn live(app_key: impl Into<String>, app_secret: impl Into<String>) -> Result<Self> {
         Self::checked(app_key, app_secret)
     }
 }
 
 impl<E: Environment> Credentials<E> {
-    /// 환경을 타입 매개변수로 받아 만든다. 공개 생성자는 환경마다 따로 둔다.
+    /// Creates credentials with the environment as a type parameter. The public constructors
+    /// are separate per environment.
     pub(crate) fn checked(
         app_key: impl Into<String>,
         app_secret: impl Into<String>,
     ) -> Result<Self> {
         let app_key = Secret::new(app_key);
         let app_secret = Secret::new(app_secret);
-        check(app_key.expose()).map_err(|reason| invalid("앱 키", reason))?;
-        check(app_secret.expose()).map_err(|reason| invalid("시크릿", reason))?;
+        check(app_key.expose()).map_err(|reason| invalid("app key", reason))?;
+        check(app_secret.expose()).map_err(|reason| invalid("app secret", reason))?;
         Self::from_secrets(app_key, app_secret)
     }
 
-    /// 환경에 해당하는 환경 변수에서 읽는다. `.env` 파일은 읽지 않는다 (KIS-AUTH-4).
+    /// Reads from the environment variables of the environment. `.env` files are not read
+    /// (KIS-AUTH-4).
     pub(crate) fn from_env() -> Result<Self> {
         Self::from_lookup(|name| std::env::var(name))
     }
@@ -93,7 +98,7 @@ impl<E: Environment> Credentials<E> {
         })
     }
 
-    /// 환경을 지운 값. 빌더가 보관한다.
+    /// The value with the environment erased. The builder keeps it.
     pub(crate) fn into_keys(self) -> Keys {
         self.keys
     }
@@ -118,9 +123,10 @@ impl<E: Environment> fmt::Debug for Credentials<E> {
     }
 }
 
-/// 검증한 앱 키와 시크릿, 그리고 요청에 붙일 헤더 값.
+/// A validated app key and app secret, with the header values to attach to requests.
 ///
-/// 헤더 값은 만들 때 한 번 만들어 둔다. 검증을 통과한 값은 항상 헤더 값이 된다.
+/// The header values are built once on construction. A value that passed validation always
+/// converts to a header value.
 #[derive(Clone)]
 pub(crate) struct Keys {
     app_key: Secret,
@@ -139,23 +145,23 @@ impl Keys {
         self.app_secret.expose()
     }
 
-    /// 요청의 `appkey` 헤더. 디버그 출력에서 가려진다.
+    /// The `appkey` header of a request. It is redacted in debug output.
     pub(crate) fn app_key_header(&self) -> &HeaderValue {
         &self.app_key_header
     }
 
-    /// 요청의 `appsecret` 헤더. 디버그 출력에서 가려진다.
+    /// The `appsecret` header of a request. It is redacted in debug output.
     pub(crate) fn app_secret_header(&self) -> &HeaderValue {
         &self.app_secret_header
     }
 
-    /// 이 키를 발급한 환경.
+    /// The environment that issued these keys.
     #[cfg(test)]
     pub(crate) fn site(&self) -> Site {
         self.site
     }
 
-    /// 이 인증 정보로 받는 토큰의 이름 (KIS-AUTH-40).
+    /// The name of the token obtained with these credentials (KIS-AUTH-40).
     pub(crate) fn token_key(&self) -> Result<TokenKey> {
         TokenKey::new("kis", self.site.as_str(), &self.app_key)
     }
@@ -171,26 +177,27 @@ impl fmt::Debug for Keys {
     }
 }
 
-/// 값이 인증 정보로 쓸 수 있는 모양인지 본다. 길이는 보지 않는다.
+/// Checks that a value has a shape usable as a credential. The length is not checked.
 fn check(value: &str) -> std::result::Result<(), &'static str> {
     if value.is_empty() {
-        Err("비어 있습니다")
+        Err("is empty")
     } else if value.chars().any(char::is_whitespace) {
-        Err("공백 문자가 들어 있습니다")
+        Err("contains whitespace")
     } else if !value.bytes().all(|byte| byte.is_ascii_graphic()) {
-        Err("제어 문자나 ASCII가 아닌 문자가 들어 있습니다")
+        Err("contains a control character or a non-ASCII character")
     } else {
         Ok(())
     }
 }
 
-/// 검증한 값을 헤더 값으로 만든다. HTTP 라이브러리가 디버그 출력에서 가리도록 표시한다.
+/// Turns a validated value into a header value, marked so that the HTTP library redacts it in
+/// debug output.
 fn secret_header(secret: &Secret) -> Result<HeaderValue> {
-    // 검증을 통과한 값은 보이는 ASCII뿐이라 실패하지 않는다.
+    // A value that passed validation is visible ASCII only, so this does not fail.
     let mut header = HeaderValue::from_str(secret.expose()).map_err(|_| {
         Error::new(
             ErrorKind::Configuration,
-            "인증 정보를 HTTP 헤더 값으로 만들 수 없습니다",
+            "cannot turn the credentials into an HTTP header value",
         )
     })?;
     header.set_sensitive(true);
@@ -198,25 +205,25 @@ fn secret_header(secret: &Secret) -> Result<HeaderValue> {
 }
 
 fn invalid(what: &str, reason: &str) -> Error {
-    Error::new(ErrorKind::Configuration, format!("{what}: {reason}"))
+    Error::new(ErrorKind::Configuration, format!("{what} {reason}"))
 }
 
 fn read_var(
     lookup: &impl Fn(&str) -> std::result::Result<String, VarError>,
     name: &str,
 ) -> Result<Secret> {
-    // `VarError::NotUnicode`는 변수의 값을 담고 있으므로 원인으로 붙이지 않는다.
+    // `VarError::NotUnicode` holds the variable's value, so it is not attached as the source.
     let value = match lookup(name) {
         Ok(value) => Secret::new(value),
-        Err(VarError::NotPresent) => return Err(invalid_var(name, "설정되어 있지 않습니다")),
-        Err(VarError::NotUnicode(_)) => return Err(invalid_var(name, "유니코드가 아닙니다")),
+        Err(VarError::NotPresent) => return Err(invalid_var(name, "is not set")),
+        Err(VarError::NotUnicode(_)) => return Err(invalid_var(name, "is not valid Unicode")),
     };
     check(value.expose()).map_err(|reason| invalid_var(name, reason))?;
     Ok(value)
 }
 
 fn invalid_var(name: &str, reason: &str) -> Error {
-    invalid(&format!("환경 변수 {name}"), reason)
+    invalid(&format!("environment variable {name}"), reason)
 }
 
 #[cfg(test)]

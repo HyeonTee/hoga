@@ -1,4 +1,4 @@
-//! 계좌번호 (ADR-0011, `docs/spec/core-types.md`).
+//! Account numbers (ADR-0011, `docs/spec/core-types.md`).
 
 use std::fmt;
 use std::str::FromStr;
@@ -7,16 +7,16 @@ use crate::{Error, ErrorKind, Result};
 
 const MIN_DIGITS: usize = 8;
 const MAX_DIGITS: usize = 20;
-/// 출력에서 보이는 뒤쪽 자릿수.
+/// Number of trailing digits shown in output.
 const VISIBLE: usize = 4;
 
-/// 계좌번호.
+/// An account number.
 ///
-/// 계좌번호는 개인 금융 정보다. `Debug`와 `Display`는 뒤의 네 자리만 보여서, 로그에서
-/// 계좌를 서로 구분할 수는 있지만 전체 번호는 드러나지 않는다. 전체 번호는
-/// [`expose`](Self::expose)로만 얻는다.
+/// An account number is personal financial information. `Debug` and `Display` show only the
+/// last four digits, so accounts can be told apart in logs without revealing the full number.
+/// The full number is available only through [`expose`](Self::expose).
 ///
-/// 붙임표는 표기일 뿐이라 있든 없든 같은 계좌다.
+/// Hyphens are only notation: the same number with or without them is the same account.
 ///
 /// ```
 /// use hoga_core::AccountId;
@@ -29,8 +29,8 @@ const VISIBLE: usize = 4;
 /// # Ok::<(), hoga_core::Error>(())
 /// ```
 ///
-/// 직렬화는 제공하지 않는다 (CORE-TYPE-43). 전체 번호가 설정 파일이나 로그에 실수로
-/// 쓰이지 않게 한다.
+/// Serialization is not provided (CORE-TYPE-43), so the full number cannot end up in a
+/// configuration file or a log by accident.
 ///
 /// ```compile_fail
 /// use hoga_core::AccountId;
@@ -41,23 +41,25 @@ const VISIBLE: usize = 4;
 /// ```
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AccountId {
-    /// 붙임표를 뺀 숫자.
+    /// The digits, without hyphens.
     digits: Box<str>,
 }
 
 impl AccountId {
-    /// 계좌번호를 만든다. 붙임표는 숫자 사이에 하나씩 넣을 수 있다.
+    /// Creates an account number. Single hyphens are allowed between digits.
     ///
-    /// 형식만 검사한다. 증권사마다 다른 자릿수는 그 증권사의 기능을 부를 때 검사한다.
+    /// Only the format is checked. The number of digits a particular broker requires is
+    /// checked when one of that broker's features is called.
     ///
     /// # Errors
     ///
-    /// 숫자와 붙임표가 아닌 문자가 있거나, 숫자가 8자보다 적거나 20자보다 많거나,
-    /// 붙임표가 맨 앞이나 맨 뒤에 있거나 연달아 있으면 [`ErrorKind::InvalidRequest`].
-    /// 오류 메시지에는 받은 값이 들어가지 않는다.
+    /// Returns [`ErrorKind::InvalidRequest`] if the text contains a character other than a
+    /// digit or a hyphen, has fewer than 8 or more than 20 digits, or has a hyphen at the
+    /// start, at the end, or next to another hyphen. The error message does not contain the
+    /// input.
     pub fn new(text: &str) -> Result<Self> {
         let mut digits = String::with_capacity(text.len());
-        // 붙임표는 숫자 바로 뒤에만 올 수 있고, 그 뒤에는 숫자가 와야 한다.
+        // A hyphen may only come right after a digit, and a digit must follow it.
         let mut after_digit = false;
         for character in text.chars() {
             match character {
@@ -77,15 +79,18 @@ impl AccountId {
         })
     }
 
-    /// 전체 번호. 붙임표 없이 숫자만이다. 꺼낸 값을 로그나 오류 메시지에 넣지 않는다.
+    /// Returns the full number: digits only, without hyphens.
+    ///
+    /// Do not put the returned value in a log or an error message.
     #[must_use]
     pub fn expose(&self) -> &str {
         &self.digits
     }
 
-    /// 출력에 보이는 뒤의 네 자리.
+    /// The last four digits, which are the part shown in output.
     fn tail(&self) -> &str {
-        // 숫자는 ASCII이고 8자 이상이라 항상 있다. 없으면 아무것도 보이지 않는다.
+        // The digits are ASCII and there are at least 8 of them, so the tail always exists.
+        // If it ever did not, nothing would be shown.
         self.digits
             .len()
             .checked_sub(VISIBLE)
@@ -97,7 +102,7 @@ impl AccountId {
 fn invalid() -> Error {
     Error::new(
         ErrorKind::InvalidRequest,
-        "계좌번호는 8자 이상 20자 이하의 숫자여야 합니다. 붙임표는 숫자 사이에만 넣을 수 있습니다",
+        "account number must be 8 to 20 digits; hyphens are allowed only between digits",
     )
 }
 
@@ -176,7 +181,7 @@ mod tests {
         assert_eq!(long.to_string(), "****7801");
         assert_eq!(format!("{long:?}"), "AccountId(****7801)");
         assert_eq!(format!("{long:#?}"), "AccountId(****7801)");
-        // 가린 부분의 길이는 번호의 길이와 무관하다.
+        // The length of the masked part does not depend on the length of the number.
         assert_eq!(short.to_string(), "****5678");
         assert!(!format!("{long} {long:?}").contains("123456"));
     }

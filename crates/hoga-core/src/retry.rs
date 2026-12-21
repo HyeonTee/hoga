@@ -1,19 +1,20 @@
-//! 조회 요청의 재시도 정책 (`docs/spec/core-retry.md`).
+//! The retry policy for queries (`docs/spec/core-retry.md`).
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-/// 조회 요청의 재시도 정책.
+/// The retry policy for queries.
 ///
-/// 주문, 정정, 취소에는 적용되지 않는다. 그 요청들은 어떤 경우에도 다시 보내지 않는다
-/// (ADR-0007).
+/// It does not apply to order, amend and cancel requests. Those are never resent under any
+/// circumstances (ADR-0007).
 ///
-/// 재시도할 만한 오류([`Error::is_retryable`](crate::Error::is_retryable))에서만
-/// 재시도한다. 재시도 사이의 간격은 `base_delay`에서 시작해 시도마다 두 배가 되고
-/// `max_delay`를 넘지 않으며, 간격마다 0~50%의 무작위 값을 더한다. `base_delay`가
-/// `max_delay`보다 길면 간격은 늘 `max_delay`다.
+/// A query is retried only on a retryable error
+/// ([`Error::is_retryable`](crate::Error::is_retryable)). The delay between attempts starts
+/// at `base_delay`, doubles with each attempt and never exceeds `max_delay`; a random 0–50%
+/// is then added to each delay. If `base_delay` is longer than `max_delay`, the delay is
+/// always `max_delay`.
 ///
 /// ```
 /// use std::num::NonZeroU32;
@@ -21,9 +22,9 @@ use std::time::Duration;
 ///
 /// use hoga_core::RetryPolicy;
 ///
-/// // 처음 한 번을 포함해 최대 5번, 200ms에서 시작해 2초까지.
+/// // At most 5 attempts including the first, starting at 200 ms and capped at 2 seconds.
 /// let policy = RetryPolicy::default()
-///     .with_max_attempts(NonZeroU32::new(5).ok_or("0은 쓸 수 없다")?)
+///     .with_max_attempts(NonZeroU32::new(5).ok_or("zero is not allowed")?)
 ///     .with_base_delay(Duration::from_millis(200))
 ///     .with_max_delay(Duration::from_secs(2));
 /// assert_eq!(policy.max_attempts().get(), 5);
@@ -39,7 +40,7 @@ pub struct RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// 재시도하지 않는다.
+    /// Returns a policy that never retries.
     #[must_use]
     pub const fn none() -> Self {
         Self {
@@ -49,47 +50,48 @@ impl RetryPolicy {
         }
     }
 
-    /// 처음 한 번을 포함한 최대 시도 횟수를 바꾼다.
+    /// Sets the maximum number of attempts, including the first.
     #[must_use]
     pub const fn with_max_attempts(mut self, max_attempts: NonZeroU32) -> Self {
         self.max_attempts = max_attempts;
         self
     }
 
-    /// 첫 재시도 전에 기다리는 시간을 바꾼다.
+    /// Sets the time to wait before the first retry.
     #[must_use]
     pub const fn with_base_delay(mut self, base_delay: Duration) -> Self {
         self.base_delay = base_delay;
         self
     }
 
-    /// 재시도 사이 간격의 상한을 바꾼다. 무작위 값을 더하기 전의 상한이다.
+    /// Sets the upper bound on the delay between attempts. The bound applies before the
+    /// random part is added.
     #[must_use]
     pub const fn with_max_delay(mut self, max_delay: Duration) -> Self {
         self.max_delay = max_delay;
         self
     }
 
-    /// 처음 한 번을 포함한 최대 시도 횟수.
+    /// Returns the maximum number of attempts, including the first.
     #[must_use]
     pub const fn max_attempts(&self) -> NonZeroU32 {
         self.max_attempts
     }
 
-    /// 첫 재시도 전에 기다리는 시간.
+    /// Returns the time to wait before the first retry.
     #[must_use]
     pub const fn base_delay(&self) -> Duration {
         self.base_delay
     }
 
-    /// 재시도 사이 간격의 상한.
+    /// Returns the upper bound on the delay between attempts.
     #[must_use]
     pub const fn max_delay(&self) -> Duration {
         self.max_delay
     }
 
-    /// `failed_attempts`번 실패한 뒤 다음 시도까지 기다릴 시간. 무작위 값을 더하기
-    /// 전이다 (CORE-RETRY-2).
+    /// Returns the time to wait before the next attempt after `failed_attempts` failures,
+    /// before the random part is added (CORE-RETRY-2).
     #[must_use]
     pub fn backoff(&self, failed_attempts: u32) -> Duration {
         let doublings = failed_attempts.saturating_sub(1).min(31);
@@ -98,12 +100,13 @@ impl RetryPolicy {
             .min(self.max_delay)
     }
 
-    /// [`backoff`](Self::backoff)에 0~50%의 무작위 값을 더한 시간 (CORE-RETRY-3).
+    /// Returns [`backoff`](Self::backoff) plus a random 0–50% of it (CORE-RETRY-3).
     #[must_use]
     pub fn delay(&self, failed_attempts: u32) -> Duration {
         let backoff = self.backoff(failed_attempts);
-        // 표준 라이브러리의 해시 시드를 난수로 쓴다. 암호학적 품질은 필요 없고, 여러
-        // 클라이언트의 재시도가 같은 순간에 몰리지 않게 흩는 용도다.
+        // The standard library's hash seed serves as the random number. Cryptographic quality
+        // is not needed: the point is to spread out retries from many clients so that they do
+        // not all land at the same moment.
         let random = RandomState::new().build_hasher().finish();
         let permille = u32::try_from(random % 501).unwrap_or(0);
         backoff.saturating_add(backoff.saturating_mul(permille) / 1000)
@@ -111,7 +114,7 @@ impl RetryPolicy {
 }
 
 impl Default for RetryPolicy {
-    /// 최대 3번(재시도 2번), 500ms에서 4초까지 (CORE-RETRY-1).
+    /// At most 3 attempts (2 retries), from 500 ms up to 4 seconds (CORE-RETRY-1).
     fn default() -> Self {
         Self {
             max_attempts: NonZeroU32::MIN.saturating_add(2),

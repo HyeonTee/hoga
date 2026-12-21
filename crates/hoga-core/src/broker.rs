@@ -1,6 +1,6 @@
-//! 증권사 크레이트를 구현할 때 쓰는 것.
+//! Items for implementing a broker crate.
 //!
-//! hoga를 쓰는 프로그램에는 필요 없다. 증권사 크레이트는 이 모듈을 다시 내보내지 않는다
+//! Programs that use hoga do not need this module. Broker crates do not re-export it
 //! (ADR-0016).
 
 use jiff::Timestamp;
@@ -8,36 +8,38 @@ use jiff::Timestamp;
 use crate::error::{Error, TransportFailure};
 pub use crate::shared::{Registered, SharedKey, SharedRegistry};
 
-/// 증권사 구현만 붙이는 오류의 표시.
+/// Error markers that only a broker implementation sets.
 ///
-/// 이 표시들은 요청이 어디까지 진행됐는지 아는 자리, 즉 요청을 보내는 증권사 구현에서만
-/// 정할 수 있다. 그래서 [`Error`]의 공개 메서드가 아니라 이 trait으로 둔다.
+/// These markers can only be decided where it is known how far a request got, which is the
+/// broker implementation that sends it. That is why they are on this trait and not public
+/// methods of [`Error`].
 pub trait ErrorExt: sealed::Sealed + Sized {
-    /// 주문, 정정, 취소 요청이 확실히 접수되지 않았다고 표시한다.
+    /// Marks an order, amend or cancel request as definitely not accepted.
     ///
-    /// 요청을 보내기 전에 실패했거나 증권사가 거부 응답을 보낸 경우에만 부른다. 요청을
-    /// 보내기 시작한 뒤 확정 응답을 받지 못한 오류에는 붙이지 않는다(ADR-0007).
-    /// [`ErrorKind::OrderOutcomeUnknown`](crate::ErrorKind::OrderOutcomeUnknown) 오류에는
-    /// 붙지 않는다.
+    /// Call this only when the request failed before it was sent or the broker answered with
+    /// a rejection. Do not set it on an error where sending had started and no definite
+    /// response arrived (ADR-0007). It has no effect on an
+    /// [`ErrorKind::OrderOutcomeUnknown`](crate::ErrorKind::OrderOutcomeUnknown) error.
     #[must_use]
     fn order_not_placed(self) -> Self;
 
-    /// 주문, 정정, 취소 요청을 보내기 시작한 시각을 남긴다.
+    /// Records the time at which sending an order, amend or cancel request started.
     ///
-    /// 보내기 시작한 뒤의 오류에만 붙인다. 결과를 모르는 오류에는 반드시 붙인다. 호출한
-    /// 쪽이 이 시각으로 주문 내역에서 그 주문을 찾는다(ADR-0007).
+    /// Set this only on errors that happen after sending started, and always on errors with
+    /// an unknown outcome. The caller uses this time to find the order in the order history
+    /// (ADR-0007).
     #[must_use]
     fn with_order_sent_at(self, at: Timestamp) -> Self;
 
-    /// 응답의 HTTP 상태 코드를 남긴다.
+    /// Records the HTTP status code of the response.
     #[must_use]
     fn with_http_status(self, status: u16) -> Self;
 
-    /// 시간 제한을 넘어 실패했다고 표시한다.
+    /// Marks the error as a failure caused by exceeding a timeout.
     #[must_use]
     fn timed_out(self) -> Self;
 
-    /// 연결을 맺지 못해 실패했다고 표시한다. 요청은 나가지 않았다.
+    /// Marks the error as a failure to establish a connection. The request was not sent.
     #[must_use]
     fn not_connected(self) -> Self;
 }

@@ -1,7 +1,7 @@
 [package]
 name = "hoga-kis"
 version = "0.0.0"
-description = "한국투자증권 Open API 클라이언트. hoga의 일부."
+description = "Client for the Korea Investment & Securities (KIS) Open API. Part of hoga."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

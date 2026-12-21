@@ -1,4 +1,4 @@
-//! 현재가 조회 (`docs/spec/kis-quote.md`).
+//! Quote query (`docs/spec/kis-quote.md`).
 
 use std::str::FromStr;
 
@@ -15,46 +15,48 @@ use crate::wire::{Object, Text};
 const PATH: &str = "/uapi/domestic-stock/v1/quotations/inquire-price";
 const TR_ID: &str = "FHKST01010100";
 
-/// 한 종목의 현재가와 그에 딸린 요약.
+/// The last price of one symbol and the summary that comes with it.
 ///
-/// 값은 한국투자증권이 보낸 그대로다. 응답에 시세의 기준 시각이 없어 여기에도 없다.
+/// The values are exactly what Korea Investment & Securities (KIS) sent. The response carries no
+/// timestamp for the quote, so neither does this type.
 ///
-/// `price - base_price`가 `change`와 같은지 hoga는 검사하지 않는다.
+/// hoga does not check that `price - base_price` equals `change`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Quote {
-    /// 조회한 종목.
+    /// The symbol that was queried.
     pub symbol: Symbol,
-    /// 조회한 범위. 한 거래소이거나 통합이다.
+    /// The quote source that was queried: one venue, or consolidated.
     pub source: QuoteSource,
-    /// 현재가. 가장 최근 체결 가격이다.
+    /// Last price: the price of the most recent trade.
     pub price: Price,
-    /// 전일 대비. 내렸으면 음수다.
+    /// Change from the previous close. Negative when the price fell.
     pub change: PriceChange,
-    /// 등락률. `3.91`은 3.91%다.
+    /// Change rate. `3.91` means 3.91%.
     pub change_rate: Percent,
-    /// 시가.
+    /// Open.
     pub open: Price,
-    /// 고가.
+    /// High.
     pub high: Price,
-    /// 저가.
+    /// Low.
     pub low: Price,
-    /// 기준가. 전일 대비와 상·하한가를 계산하는 기준이며 보통 전일 종가다.
+    /// Base price. The change from the previous close and the upper and lower price limits are
+    /// computed from it. It is usually the previous close.
     pub base_price: Price,
-    /// 상한가.
+    /// Upper price limit.
     pub upper_limit: Price,
-    /// 하한가.
+    /// Lower price limit.
     pub lower_limit: Price,
-    /// 누적 거래량. 통합 시세에서는 거래소들의 합이다.
+    /// Cumulative volume. In a consolidated quote, the sum over the venues.
     pub volume: Quantity,
-    /// 누적 거래대금. 통합 시세에서는 거래소들의 합이다.
+    /// Cumulative turnover. In a consolidated quote, the sum over the venues.
     pub turnover: Amount,
 }
 
 impl<M: Mode> Kis<M> {
-    /// 한국거래소의 현재가를 조회한다.
+    /// Queries the quote on KRX.
     ///
-    /// 넥스트레이드나 통합 시세는 [`quote_on`](Self::quote_on)으로 조회한다.
+    /// Use [`quote_on`](Self::quote_on) for NXT (Nextrade) or the consolidated quote.
     ///
     /// ```no_run
     /// use hoga_kis::{Kis, Symbol};
@@ -68,19 +70,19 @@ impl<M: Mode> Kis<M> {
     ///
     /// let samsung = Symbol::kr("005930")?;
     /// let quote = kis.quote(samsung).await?;
-    /// println!("{samsung} 현재가 {} ({}%)", quote.price, quote.change_rate);
+    /// println!("{samsung} last price {} ({}%)", quote.price, quote.change_rate);
     /// # Ok(())
     /// # }
     /// ```
     ///
     /// # Errors
     ///
-    /// [`quote_on`](Self::quote_on)과 같다.
+    /// The same as [`quote_on`](Self::quote_on).
     pub async fn quote(&self, symbol: Symbol) -> Result<Quote> {
         self.quote_on(symbol, Venue::Krx).await
     }
 
-    /// 고른 거래소의 현재가, 또는 통합 시세를 조회한다.
+    /// Queries the quote on the chosen venue, or the consolidated quote.
     ///
     /// ```no_run
     /// use hoga_kis::{Kis, QuoteSource, Symbol, Venue};
@@ -97,13 +99,13 @@ impl<M: Mode> Kis<M> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::NotFound`]: 그런 종목이 없거나, 고른 거래소에서 거래되지 않는다.
-    ///   한국투자증권은 두 경우를 구분해 주지 않는다.
-    /// - [`ErrorKind::Unsupported`]: 한국 시장의 종목이 아니거나, 이 버전이 모르는
-    ///   거래소다. 요청은 나가지 않는다.
-    /// - [`ErrorKind::Decode`]: 응답의 모양이 예상과 다르다.
-    /// - 그 밖에 요청이 실패한 이유. 통신 실패와 호출 제한은 설정한 정책에 따라 다시
-    ///   시도한 뒤의 결과다.
+    /// - [`ErrorKind::NotFound`]: there is no such symbol, or it does not trade on the chosen
+    ///   venue. KIS does not tell the two cases apart.
+    /// - [`ErrorKind::Unsupported`]: the symbol is not on the Korean market, or this version does
+    ///   not know the venue. No request is sent.
+    /// - [`ErrorKind::Decode`]: the response does not have the expected shape.
+    /// - Any other reason the request failed. Transport failures and rate limits are reported
+    ///   after the configured policy has retried.
     pub async fn quote_on(&self, symbol: Symbol, source: impl Into<QuoteSource>) -> Result<Quote> {
         let source = source.into();
         let request = request(symbol, source)?;
@@ -118,18 +120,19 @@ fn request(symbol: Symbol, source: QuoteSource) -> Result<Request<Query>> {
         .param("FID_INPUT_ISCD", symbol.code()))
 }
 
-/// 시세 조회의 시장 구분 코드(`FID_COND_MRKT_DIV_CODE`). 현재가, 봉, 호가창 조회가 함께 쓴다.
+/// The market division code of the market data queries (`FID_COND_MRKT_DIV_CODE`). The quote,
+/// candle and order book queries share it.
 ///
-/// 한국 시장이 아닌 종목과 이 버전이 모르는 범위는 다른 값으로 바꾸지 않고 거부한다
-/// (ADR-0004).
+/// A symbol that is not on the Korean market, or a quote source this version does not know, is
+/// rejected instead of being replaced with another value (ADR-0004).
 pub(crate) fn division(symbol: Symbol, source: QuoteSource) -> Result<&'static str> {
-    // 다른 크레이트의 `#[non_exhaustive]` enum이라 `_` 가지가 필요하다.
+    // A `#[non_exhaustive]` enum from another crate, so the `_` arm is required.
     match symbol.market() {
         Market::Kr => {}
         _ => {
             return Err(Error::new(
                 ErrorKind::Unsupported,
-                "한국투자증권의 시세 조회는 한국 시장의 종목만 지원합니다",
+                "KIS market data queries support only symbols on the Korean market",
             ));
         }
     }
@@ -139,20 +142,22 @@ pub(crate) fn division(symbol: Symbol, source: QuoteSource) -> Result<&'static s
         QuoteSource::Consolidated => Ok("UN"),
         _ => Err(Error::new(
             ErrorKind::Unsupported,
-            "한국투자증권의 시세 조회가 지원하지 않는 거래소입니다",
+            "KIS market data queries do not support this venue",
         )),
     }
 }
 
-/// 응답의 본문. 판정에 쓰는 항목(`rt_cd` 등)은 HTTP 계층이 이미 보았다.
+/// The response body. The HTTP layer has already looked at the fields that decide the outcome
+/// (`rt_cd` and the like).
 #[derive(Deserialize)]
 struct Wire<'a> {
     #[serde(borrow)]
     output: Option<Object<Output<'a>>>,
 }
 
-/// `output`에서 읽는 항목. 모양이 달라도 여기서는 실패하지 않는다. 어느 항목이 틀렸는지
-/// 알려 주고, 종목이 없는 응답을 먼저 알아보기 위해서다. 문자열은 본문에서 빌려 온다.
+/// The fields read from `output`. Deserializing does not fail here even when the shape is wrong,
+/// so that the error can name the field at fault and the response for a missing symbol can be
+/// recognized first. Strings borrow from the body.
 #[derive(Deserialize)]
 struct Output<'a> {
     #[serde(borrow)]
@@ -190,22 +195,23 @@ impl Wire<'_> {
         let Some(output) = output else {
             return Err(Error::new(
                 ErrorKind::Decode,
-                "현재가 응답에 output 객체가 없습니다",
+                "quote response: the `output` object is missing",
             ));
         };
 
-        // 없는 종목에도 성공으로 응답하며, 종목 코드 항목만 빠진다. 다른 항목보다 먼저 본다.
+        // A missing symbol also gets a success response, with only the symbol code field left
+        // out. Check it before any other field.
         match output.stck_shrn_iscd.as_ref().and_then(Text::as_str) {
             None | Some("") => {
                 return Err(Error::new(
                     ErrorKind::NotFound,
-                    "그런 종목이 없거나, 고른 거래소에서 거래되지 않는 종목입니다",
+                    "no such symbol, or the symbol does not trade on the chosen venue",
                 ));
             }
             Some(code) if code != symbol.code() => {
                 return Err(Error::new(
                     ErrorKind::Decode,
-                    "현재가 응답이 요청한 종목의 것이 아닙니다",
+                    "quote response: it is not for the requested symbol",
                 ));
             }
             Some(_) => {}
@@ -229,7 +235,7 @@ impl Wire<'_> {
     }
 }
 
-/// 항목 하나를 십진 타입으로 바꾼다. 오류에는 항목의 이름만 넣는다.
+/// Parses one field into a decimal type. The error carries only the field's name.
 fn field<T: FromStr>(name: &'static str, value: &Option<Text<'_>>) -> Result<T> {
     value
         .as_ref()
@@ -238,7 +244,7 @@ fn field<T: FromStr>(name: &'static str, value: &Option<Text<'_>>) -> Result<T> 
         .ok_or_else(|| {
             Error::new(
                 ErrorKind::Decode,
-                format!("현재가 응답의 {name} 항목이 없거나 해석할 수 없습니다"),
+                format!("quote response: field `{name}` is missing or unreadable"),
             )
         })
 }

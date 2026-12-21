@@ -1,29 +1,29 @@
-# 증권사 사실
+# Broker facts
 
-증권사 Open API가 실제로 어떻게 동작하는지를 기록합니다. 명세와 ADR은 이곳의 사실에 기대므로, 무엇을 어떻게 확인했는지가 값만큼 중요합니다.
+This directory records how broker Open APIs actually behave. Specs and ADRs rely on these facts, so how a fact was verified matters as much as its value.
 
-## 규칙
+## Rules
 
-1. 사실마다 확인 수준과 확인한 날짜를 적습니다.
-2. 출처는 링크로 남깁니다. 증권사의 문서 원본은 복사하지 않습니다.
-3. 공식 문서와 실제 동작이 다르면 둘 다 적고 다르다고 표시합니다.
-4. 실제 계좌번호, 키, 토큰, 잔고를 적지 않습니다.
-5. 한도처럼 바뀔 수 있는 값은 hoga의 기본값을 정한 근거가 되므로, 값이 바뀌면 관련 코드와 함께 고칩니다.
+1. Every fact carries a confidence level and the date it was verified.
+2. Sources are recorded as links. The broker's original documents are not copied.
+3. When the official documentation and the actual behaviour differ, record both and mark the difference.
+4. Never record real account numbers, keys, tokens or balances.
+5. Values that can change, such as limits, are the basis for hoga's defaults. When such a value changes, update the related code with it.
 
-## 확인 수준
+## Confidence levels
 
-| 표시 | 뜻 |
+| Label | Meaning |
 |---|---|
-| `실측` | 직접 호출해 확인함. 환경(모의투자, 실전)을 함께 적음 |
-| `공식` | 증권사의 공식 문서나 공식 답변에서 확인함 |
-| `2차` | 블로그, 커뮤니티, 다른 SDK에서 확인함. 구현 전에 `공식`이나 `실측`으로 올려야 함 |
-| `미확인` | 알아내야 하는 것 |
+| `Measured` | Verified by calling the API directly. The environment (paper trading, live) is recorded with it |
+| `Official` | Verified in the broker's official documentation or an official answer |
+| `Secondary` | Verified in a blog, a community or another SDK. Must be raised to `Official` or `Measured` before implementation |
+| `Unverified` | Still to be found out |
 
-## 목록
+## Index
 
-| 증권사 | 문서 | 목표 버전 |
+| Broker | Document | Target version |
 |---|---|---|
-| 한국투자증권 | [kis.md](kis.md) | v0.1 |
-| 키움증권 | 아직 없음 | v0.2 |
-| 토스증권 | [toss.md](toss.md) | v0.3 |
-| LS증권 | 아직 없음 | v0.4 |
+| Korea Investment & Securities (KIS) | [kis.md](kis.md) | v0.1 |
+| Kiwoom Securities | Not yet written | v0.2 |
+| Toss Securities | [toss.md](toss.md) | v0.3 |
+| LS Securities | Not yet written | v0.4 |

@@ -1,41 +1,41 @@
-# 한국투자증권 봉 조회
+# KIS candles
 
-- 상태: 초안
-- 관련 ADR: ADR-0002, ADR-0004, ADR-0005, ADR-0010, ADR-0015
-- 관련 명세: [core-types](core-types.md), [kis-http](kis-http.md), [kis-quote](kis-quote.md)
-- 증권사 사실: [docs/brokers/kis.md](../brokers/kis.md)의 "봉 조회"
+- Status: Draft
+- Related ADRs: ADR-0002, ADR-0004, ADR-0005, ADR-0010, ADR-0015
+- Related specs: [core-types](core-types.md), [kis-http](kis-http.md), [kis-quote](kis-quote.md)
+- Broker facts: "Candles" in [docs/brokers/kis.md](../brokers/kis.md)
 
-## 요구 사항별 상태
+## Requirement status
 
-| 상태 | 요구 사항 |
+| Status | Requirements |
 |---|---|
-| 구현됨 | KIS-CANDLE-1~6, 10~12, 20~28, 30~38 |
-| 구현 전 | 원주가 봉, 1분보다 긴 분봉, 한 번에 여러 날의 분봉 |
+| Implemented | KIS-CANDLE-1~6, 10~12, 20~28, 30~38 |
+| Not implemented | Unadjusted-price candles, minute candles longer than 1 minute, minute candles for several days at once |
 
-## 범위
+## Scope
 
-다루는 것:
+Covers:
 
-- 국내 주식 한 종목의 일, 주, 월, 년 단위 봉을 날짜 기간으로 조회
-- 국내 주식 한 종목의 하루치 1분봉 조회
-- 거래소(한국거래소, 넥스트레이드)와 통합 시세의 선택
-- 한 번의 응답에 담기지 않는 기간을 이어서 받기
+- Daily, weekly, monthly and yearly candles for one domestic stock symbol at Korea Investment & Securities (KIS), queried by a date range
+- One day of 1-minute candles for one domestic stock symbol
+- Choosing between a venue (KRX, NXT) and consolidated data
+- Continuing to fetch a range that does not fit in one response
 
-다루지 않는 것:
+Does not cover:
 
-- 원주가(수정하지 않은 가격). 수정주가만 줍니다.
-- 3분, 5분 같은 긴 분봉. 한국투자증권은 1분봉만 줍니다. 합치는 것은 호출한 쪽의 일이며, 합치는 함수는 나중에 `hoga-core`에 둡니다.
-- 분봉의 거래대금. 한국투자증권이 분봉에는 그날의 누적 거래대금만 줍니다.
-- 틱 단위 체결 내역, 실시간 봉.
-- 해외 주식.
+- Unadjusted prices. Only adjusted prices are returned.
+- Longer minute candles such as 3 or 5 minutes. KIS provides only 1-minute candles. Aggregating them is the caller's job, and an aggregation function will later live in `hoga-core`.
+- Turnover of minute candles. For minute candles KIS provides only the day's cumulative turnover.
+- Tick-level trade history, realtime candles.
+- Overseas stocks.
 
-ADR-0002에 따라 `Candle`, `MinuteCandle`, `CandlePeriod`는 지금 `hoga-kis`에 있습니다. 두 번째 증권사를 구현한 뒤 겹치는 부분을 `hoga-core`로 올립니다.
+Following ADR-0002, `Candle`, `MinuteCandle` and `CandlePeriod` live in `hoga-kis` for now. Once a second broker is implemented, the overlapping parts move up to `hoga-core`.
 
-## 공개 API
+## Public API
 
 ```rust
 impl<M: Mode> Kis<M> {
-    /// 한국거래소의 일·주·월·년 봉. 날짜가 `dates` 안에 있는 봉을 과거부터.
+    /// KRX daily, weekly, monthly or yearly candles whose date falls in `dates`, oldest first.
     pub async fn candles(
         &self,
         symbol: Symbol,
@@ -43,7 +43,7 @@ impl<M: Mode> Kis<M> {
         dates: RangeInclusive<Date>,
     ) -> Result<Vec<Candle>>;
 
-    /// 고른 범위의 일·주·월·년 봉.
+    /// Daily, weekly, monthly or yearly candles from the chosen quote source.
     pub async fn candles_on(
         &self,
         symbol: Symbol,
@@ -52,10 +52,10 @@ impl<M: Mode> Kis<M> {
         dates: RangeInclusive<Date>,
     ) -> Result<Vec<Candle>>;
 
-    /// 한국거래소의 그날 1분봉 전부. 과거부터.
+    /// All KRX 1-minute candles of that day, oldest first.
     pub async fn minute_candles(&self, symbol: Symbol, date: Date) -> Result<Vec<MinuteCandle>>;
 
-    /// 고른 범위의 그날 1분봉 전부.
+    /// All 1-minute candles of that day from the chosen quote source.
     pub async fn minute_candles_on(
         &self,
         symbol: Symbol,
@@ -69,18 +69,18 @@ pub enum CandlePeriod { Day, Week, Month, Year }
 
 #[non_exhaustive]
 pub struct Candle {
-    pub date: Date,          // 봉의 날짜 (경계 조건 참고)
-    pub open: Price,         // 시가
-    pub high: Price,         // 고가
-    pub low: Price,          // 저가
-    pub close: Price,        // 종가
-    pub volume: Quantity,    // 거래량
-    pub turnover: Amount,    // 거래대금
+    pub date: Date,          // the candle's date (see Edge cases)
+    pub open: Price,         // open
+    pub high: Price,         // high
+    pub low: Price,          // low
+    pub close: Price,        // close
+    pub volume: Quantity,    // volume
+    pub turnover: Amount,    // turnover
 }
 
 #[non_exhaustive]
 pub struct MinuteCandle {
-    pub start: Timestamp,    // 봉이 시작하는 시각
+    pub start: Timestamp,    // the time the candle starts
     pub open: Price,
     pub high: Price,
     pub low: Price,
@@ -89,30 +89,30 @@ pub struct MinuteCandle {
 }
 ```
 
-`Date`는 `jiff::civil::Date`, `Timestamp`는 `jiff::Timestamp`입니다(ADR-0015). 일봉의 열쇠는 날짜이고 분봉의 열쇠는 시점이라 타입을 나눕니다.
+`Date` is `jiff::civil::Date` and `Timestamp` is `jiff::Timestamp` (ADR-0015). A daily candle is keyed by a date and a minute candle by an instant, so the types are separate.
 
-## 요구 사항
+## Requirements
 
-### 공통
+### Common
 
-- **KIS-CANDLE-1**: 네 메서드는 모든 모드에서 쓸 수 있다. future는 `Send`이며, 중간에 버려도 클라이언트의 상태가 깨지지 않는다.
-- **KIS-CANDLE-2**: `candles(symbol, period, dates)`는 `candles_on(symbol, Venue::Krx, period, dates)`와 같고, `minute_candles(symbol, date)`는 `minute_candles_on(symbol, Venue::Krx, date)`와 같다(ADR-0004).
-- **KIS-CANDLE-4**: 한국 시장이 아닌 종목과, 이 버전이 모르는 거래소나 범위는 요청을 보내지 않고 `Unsupported` 오류로 돌려준다. 시장 구분 `FID_COND_MRKT_DIV_CODE`의 값은 KIS-QUOTE-4와 같다.
-- **KIS-CANDLE-5**: 날짜의 연도가 1 이상 9999 이하가 아니면 요청을 보내지 않고 `InvalidRequest` 오류로 돌려준다. 기간의 양 끝과 분봉의 날짜에 모두 적용한다.
+- **KIS-CANDLE-1**: The four methods are available in every mode. The future is `Send`, and dropping it partway does not corrupt the client's state.
+- **KIS-CANDLE-2**: `candles(symbol, period, dates)` is the same as `candles_on(symbol, Venue::Krx, period, dates)`, and `minute_candles(symbol, date)` is the same as `minute_candles_on(symbol, Venue::Krx, date)` (ADR-0004).
+- **KIS-CANDLE-4**: A symbol that is not on the Korean market, or a venue or quote source this version does not know, returns an `Unsupported` error without sending a request. The values of the market code `FID_COND_MRKT_DIV_CODE` are the same as in KIS-QUOTE-4.
+- **KIS-CANDLE-5**: If the year of a date is not between 1 and 9999 inclusive, an `InvalidRequest` error is returned without sending a request. This applies to both ends of the range and to the date of minute candles.
 
-### 일, 주, 월, 년 봉의 요청
+### Request for daily, weekly, monthly and yearly candles
 
-- **KIS-CANDLE-3**: 요청은 `GET /uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice`, `tr_id` `FHKST03010100`이며 조회 요청으로 보낸다. 쿼리는 `FID_INPUT_ISCD`(종목 코드), `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_DATE_1`(기간의 시작, `YYYYMMDD`), `FID_INPUT_DATE_2`(끝), `FID_PERIOD_DIV_CODE`(`Day`는 `D`, `Week`는 `W`, `Month`는 `M`, `Year`는 `Y`), `FID_ORG_ADJ_PRC`(`0`, 수정주가)다. 재시도, 호출 제한, 토큰은 [kis-http](kis-http.md)를 따른다.
-- **KIS-CANDLE-6**: 기간의 시작이 끝보다 늦으면 요청을 보내지 않고 빈 목록을 돌려준다.
-- **KIS-CANDLE-10**: 첫 요청의 끝은 `dates`의 끝이다. 응답에 기간 안의 봉이 하나라도 있으면, 그중 가장 이른 봉의 전날을 끝으로 삼아 다시 요청한다. 시작은 바꾸지 않는다. 연속 조회 헤더(`tr_cont`)는 쓰지 않는다.
-- **KIS-CANDLE-11**: 응답에 기간 안의 봉이 하나도 없거나, 다음 요청의 끝이 시작보다 이르면 조회를 마친다. 응답에 담긴 봉의 수가 적다는 것만으로는 마치지 않는다.
-- **KIS-CANDLE-12**: 한 번의 조회가 요청을 200번 보내도 끝나지 않으면 `Decode` 오류다. 분봉에도 적용한다.
+- **KIS-CANDLE-3**: The request is `GET /uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice` with `tr_id` `FHKST03010100`, and it is sent as a query. The query parameters are `FID_INPUT_ISCD` (the symbol code), `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_DATE_1` (start of the range, `YYYYMMDD`), `FID_INPUT_DATE_2` (end), `FID_PERIOD_DIV_CODE` (`D` for `Day`, `W` for `Week`, `M` for `Month`, `Y` for `Year`) and `FID_ORG_ADJ_PRC` (`0`, adjusted price). Retry, rate limit and token handling follow [kis-http](kis-http.md).
+- **KIS-CANDLE-6**: If the start of the range is later than its end, an empty list is returned without sending a request.
+- **KIS-CANDLE-10**: The end of the first request is the end of `dates`. If the response has at least one candle inside the range, the next request uses the day before the earliest of them as its end. The start is not changed. The continuation header (`tr_cont`) is not used.
+- **KIS-CANDLE-11**: The query finishes when the response has no candle inside the range, or when the end of the next request would be earlier than the start. It does not finish merely because the response holds few candles.
+- **KIS-CANDLE-12**: If one query has sent 200 requests and still has not finished, the result is a `Decode` error. This also applies to minute candles.
 
-### 일, 주, 월, 년 봉의 응답
+### Response for daily, weekly, monthly and yearly candles
 
-- **KIS-CANDLE-20**: 응답의 `output2` 배열의 줄마다 다음 항목을 읽어 `Candle`을 만든다. 다른 항목은 읽지 않으며, 없거나 모양이 달라도 영향을 받지 않는다.
+- **KIS-CANDLE-20**: For each row of the response's `output2` array, the following fields are read to build a `Candle`. No other field is read, and a missing or differently shaped one has no effect.
 
-  | `Candle` | 응답 항목 |
+  | `Candle` | Response field |
   |---|---|
   | `date` | `stck_bsop_date` (`YYYYMMDD`) |
   | `open` | `stck_oprc` |
@@ -122,22 +122,22 @@ pub struct MinuteCandle {
   | `volume` | `acml_vol` |
   | `turnover` | `acml_tr_pbmn` |
 
-- **KIS-CANDLE-21**: 결과는 날짜가 이른 봉부터 차례로 담는다. 같은 날짜의 봉이 둘 있지 않다.
-- **KIS-CANDLE-22**: 날짜가 `dates` 밖인 봉은 버린다.
-- **KIS-CANDLE-23**: 기간 안의 봉이 최근 것부터 차례로 오지 않으면(앞선 요청의 응답까지 이어서 보아, 날짜가 앞의 봉보다 이르지 않으면) `Decode` 오류다.
-- **KIS-CANDLE-24**: `output1`에 `stck_shrn_iscd`(종목 코드)가 없거나 비어 있으면 `NotFound` 오류다. 다른 항목의 모양보다 먼저 본다. 빈 목록을 돌려주지 않는다.
-- **KIS-CANDLE-25**: `output1`의 `stck_shrn_iscd`가 요청한 종목 코드와 다르면 `Decode` 오류다.
-- **KIS-CANDLE-26**: KIS-CANDLE-20의 항목이 없거나, 문자열이 아니거나, 날짜나 십진 표기가 아니거나, 타입의 범위를 벗어나면 `Decode` 오류다. 기간 밖이라 버릴 봉에도 적용한다. 오류 메시지에는 항목의 이름만 넣고 값은 넣지 않는다. 값은 문자열에서 십진 타입으로 바로 바꾼다(ADR-0005).
-- **KIS-CANDLE-27**: `output1`이 없거나 객체가 아니면, `output2`가 없거나 배열이 아니면, `output2`의 줄이 객체가 아니면 `Decode` 오류다. 분봉에도 적용한다.
-- **KIS-CANDLE-28**: `Candle`과 `MinuteCandle`은 `Clone`, `Debug`, `PartialEq`, `Eq`이고 `CandlePeriod`는 거기에 `Copy`와 `Hash`를 더한다. 모두 `#[non_exhaustive]`다.
+- **KIS-CANDLE-21**: The result holds the candles in order, earliest date first. No two candles have the same date.
+- **KIS-CANDLE-22**: A candle whose date is outside `dates` is discarded.
+- **KIS-CANDLE-23**: If the candles inside the range do not arrive in order from the most recent (taken across the responses of earlier requests as well: if a candle's date is not earlier than that of the candle before it), the result is a `Decode` error.
+- **KIS-CANDLE-24**: If `stck_shrn_iscd` (the symbol code) is missing from `output1` or empty, the result is a `NotFound` error. This is checked before the shape of the other fields. An empty list is not returned.
+- **KIS-CANDLE-25**: If `stck_shrn_iscd` in `output1` differs from the requested symbol code, the result is a `Decode` error.
+- **KIS-CANDLE-26**: If a field in KIS-CANDLE-20 is missing, is not a string, is not in date or decimal notation, or is out of the type's range, the result is a `Decode` error. This also applies to a candle that will be discarded for being outside the range. The error message contains only the field's name, not its value. Values are converted from the string straight to a decimal type (ADR-0005).
+- **KIS-CANDLE-27**: If `output1` is missing or is not an object, if `output2` is missing or is not an array, or if a row of `output2` is not an object, the result is a `Decode` error. This also applies to minute candles.
+- **KIS-CANDLE-28**: `Candle` and `MinuteCandle` are `Clone`, `Debug`, `PartialEq` and `Eq`, and `CandlePeriod` adds `Copy` and `Hash` to those. All are `#[non_exhaustive]`.
 
-### 분봉
+### Minute candles
 
-- **KIS-CANDLE-30**: 요청은 `GET /uapi/domestic-stock/v1/quotations/inquire-time-dailychartprice`, `tr_id` `FHKST03010230`이며 조회 요청으로 보낸다. 쿼리는 `FID_INPUT_ISCD`, `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_DATE_1`(날짜, `YYYYMMDD`), `FID_INPUT_HOUR_1`(이 시각부터 과거로 받는다, `HHMMSS`), `FID_PW_DATA_INCU_YN`(`N`), `FID_FAKE_TICK_INCU_YN`(빈 값)이다. 첫 요청의 `FID_INPUT_HOUR_1`은 `235959`다.
-- **KIS-CANDLE-31**: 응답의 `output2`가 120줄이고 모두 요청한 날의 봉이면, 그중 가장 이른 봉의 1분 전을 `FID_INPUT_HOUR_1`로 삼아 다시 요청한다. 120줄보다 적거나, 다른 날의 봉이 섞였거나, 가장 이른 봉이 그날의 `00:00`에 시작하면 조회를 마친다.
-- **KIS-CANDLE-32**: `output2`의 줄마다 다음 항목을 읽어 `MinuteCandle`을 만든다. `start`는 `stck_bsop_date`의 날짜와 `stck_cntg_hour`의 시각을 한국 시각으로 읽은 시점이다(ADR-0015).
+- **KIS-CANDLE-30**: The request is `GET /uapi/domestic-stock/v1/quotations/inquire-time-dailychartprice` with `tr_id` `FHKST03010230`, and it is sent as a query. The query parameters are `FID_INPUT_ISCD`, `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_DATE_1` (the date, `YYYYMMDD`), `FID_INPUT_HOUR_1` (candles are returned from this time backwards, `HHMMSS`), `FID_PW_DATA_INCU_YN` (`N`) and `FID_FAKE_TICK_INCU_YN` (empty). `FID_INPUT_HOUR_1` of the first request is `235959`.
+- **KIS-CANDLE-31**: If the response's `output2` has 120 rows and all are candles of the requested day, the next request uses one minute before the earliest of them as `FID_INPUT_HOUR_1`. The query finishes if there are fewer than 120 rows, if candles of another day are mixed in, or if the earliest candle starts at `00:00` of that day.
+- **KIS-CANDLE-32**: For each row of `output2`, the following fields are read to build a `MinuteCandle`. `start` is the instant obtained by reading the date in `stck_bsop_date` and the time in `stck_cntg_hour` as Korean time (KST) (ADR-0015).
 
-  | `MinuteCandle` | 응답 항목 |
+  | `MinuteCandle` | Response field |
   |---|---|
   | `start` | `stck_bsop_date` (`YYYYMMDD`), `stck_cntg_hour` (`HHMMSS`) |
   | `open` | `stck_oprc` |
@@ -146,45 +146,45 @@ pub struct MinuteCandle {
   | `close` | `stck_prpr` |
   | `volume` | `cntg_vol` |
 
-- **KIS-CANDLE-33**: `stck_bsop_date`가 요청한 날이 아닌 봉은 버린다. 거래가 없던 날의 결과는 빈 목록이다.
-- **KIS-CANDLE-34**: 결과는 시작 시각이 이른 봉부터 차례로 담는다. 같은 시각의 봉이 둘 있지 않다.
-- **KIS-CANDLE-35**: 그날의 봉이 최근 것부터 차례로 오지 않으면(앞선 요청의 응답까지 이어서 보아, 시작 시각이 앞의 봉보다 이르지 않으면) `Decode` 오류다.
-- **KIS-CANDLE-36**: `output1`에 `hts_kor_isnm`(종목 이름)이 없거나 비어 있으면 `NotFound` 오류다. 다른 항목의 모양보다 먼저 본다. 이 응답에는 종목 코드가 없다.
-- **KIS-CANDLE-37**: KIS-CANDLE-32의 항목이 없거나, 문자열이 아니거나, 날짜·시각이나 십진 표기가 아니거나, 타입의 범위를 벗어나면 `Decode` 오류다. 다른 날의 봉이라 버릴 줄에도 적용한다. 오류 메시지에는 항목의 이름만 넣는다.
-- **KIS-CANDLE-38**: 여러 번의 요청 중 하나가 실패하면 그때까지 받은 봉을 돌려주지 않고 그 오류를 돌려준다. 일, 주, 월, 년 봉에도 적용한다.
+- **KIS-CANDLE-33**: A candle whose `stck_bsop_date` is not the requested day is discarded. The result for a day without trading is an empty list.
+- **KIS-CANDLE-34**: The result holds the candles in order, earliest start time first. No two candles have the same start time.
+- **KIS-CANDLE-35**: If the candles of that day do not arrive in order from the most recent (taken across the responses of earlier requests as well: if a candle's start time is not earlier than that of the candle before it), the result is a `Decode` error.
+- **KIS-CANDLE-36**: If `hts_kor_isnm` (the symbol name) is missing from `output1` or empty, the result is a `NotFound` error. This is checked before the shape of the other fields. This response has no symbol code.
+- **KIS-CANDLE-37**: If a field in KIS-CANDLE-32 is missing, is not a string, is not in date, time or decimal notation, or is out of the type's range, the result is a `Decode` error. This also applies to a row that will be discarded for being a candle of another day. The error message contains only the field's name.
+- **KIS-CANDLE-38**: If one of the several requests fails, that error is returned and the candles received so far are not. This also applies to daily, weekly, monthly and yearly candles.
 
-## 오류
+## Errors
 
-| 상황 | 분류 |
+| Situation | Classification |
 |---|---|
-| 없는 종목, 또는 고른 거래소에서 거래되지 않는 종목 | `NotFound` |
-| 한국 시장이 아닌 종목, 모르는 거래소 | `Unsupported` |
-| 연도가 1~9999 밖인 날짜 | `InvalidRequest` |
-| 응답의 항목이 없거나 모양이 다름, 다른 종목의 응답, 순서가 어긋난 봉, 끝나지 않는 응답 | `Decode` |
-| 그 밖 | [kis-http](kis-http.md)의 분류 |
+| Nonexistent symbol, or a symbol not traded on the chosen venue | `NotFound` |
+| Symbol not on the Korean market, unknown venue | `Unsupported` |
+| Date whose year is outside 1~9999 | `InvalidRequest` |
+| Response field missing or differently shaped, response for another symbol, candles out of order, response that never ends | `Decode` |
+| Anything else | Classification from [kis-http](kis-http.md) |
 
-## 경계 조건
+## Edge cases
 
-- **봉의 날짜**: 일봉은 그날입니다. 주봉은 그 주의 첫 거래일입니다(월요일이 휴장이면 화요일). 월봉과 년봉은 그 기간의 마지막 거래일이며, 아직 끝나지 않은 기간이면 가장 최근 거래일입니다. 한국투자증권이 주는 값 그대로입니다(실측 2026-12-21).
-- **기간에 걸친 주봉과 월봉**: 봉이 기간에 드는지는 봉의 날짜로 정합니다. 3월 10일부터 20일까지의 월봉을 물으면 3월의 봉(날짜가 3월 31일)은 기간 밖이라 빈 목록입니다. 한 달의 봉을 받으려면 그 달의 마지막 날까지 기간에 넣습니다.
-- **끝나지 않은 봉**: 오늘의 일봉, 이번 주·달·해의 봉은 조회한 시점까지의 값입니다. 장중에는 종가가 현재가입니다.
-- **빠져서 오는 봉**: 기간의 끝이 오늘이면 월봉과 년봉의 응답에서 가장 오래된 봉 하나가 빠져 옵니다(실측 2026-12-21). 그래서 응답이 한 번에 담는 100개보다 적게 와도 끝내지 않고, 기간 안의 봉이 없는 응답이 올 때까지 이어서 묻습니다(KIS-CANDLE-11). 그 대가로 조회마다 요청이 한 번쯤 더 나갑니다.
-- **요청의 수와 걸리는 시간**: 일봉은 요청 한 번에 100개씩 받습니다. 10년치 일봉은 요청 26번쯤이고, 요청 간격이 1초인 모의투자에서는 그만큼 걸립니다. 200번(일봉 약 80년치)을 넘는 기간은 나누어 묻습니다.
-- **거래가 없던 기간**: 휴장일만 든 기간, 아직 오지 않은 기간, 상장 전의 기간은 빈 목록입니다. 오류가 아닙니다.
-- **분봉이 있는 시간**: 한국거래소(`J`)의 2026-12-18 하루는 09:00부터 15:19까지, 15:30, 16:00부터 19:59까지 621개였고, 넥스트레이드(`NX`)는 08:00부터 19:59까지 690개였습니다. hoga는 시간대로 거르지 않고 받은 대로 돌려줍니다. 체결이 없던 1분에 봉이 오는지는 재지 못했습니다.
-- **끝나지 않은 분봉**: 오늘의 분봉을 장중에 물으면 마지막 봉은 지금 만들어지는 중인 봉입니다.
-- **분봉을 볼 수 있는 과거**: 석 달 전(2026-09-21)의 분봉이 조회되었습니다. 얼마나 먼 과거까지 되는지는 재지 못했습니다. 공식 문서는 1년이라고 합니다.
-- **`low <= open, close <= high`**: hoga는 검사하지 않습니다. 증권사의 값을 그대로 전합니다.
-- **중간에 실패한 조회**: 받은 만큼 돌려주지 않습니다(KIS-CANDLE-38). 일부만 받은 봉을 전부로 잘못 쓰는 일을 막기 위해서입니다.
+- **The candle's date**: For a daily candle it is that day. For a weekly candle it is the first trading day of the week (Tuesday if Monday is a market holiday). For monthly and yearly candles it is the last trading day of the period, or the most recent trading day if the period has not ended. These are the values KIS returns, as is (Measured 2026-12-21).
+- **Weekly and monthly candles straddling the range**: Whether a candle falls in the range is decided by the candle's date. Asking for monthly candles from March 10 to March 20 returns an empty list, because the March candle (dated March 31) is outside the range. To get a month's candle, include the last day of that month in the range.
+- **Unfinished candle**: Today's daily candle and the candle of the current week, month or year hold the values up to the time of the query. During market hours the close is the last price.
+- **Candle that goes missing**: When the end of the range is today, the oldest candle is missing from the response for monthly and yearly candles (Measured 2026-12-21). So the query does not stop when a response holds fewer than the 100 candles one response can carry; it keeps asking until a response with no candle inside the range arrives (KIS-CANDLE-11). The cost is about one extra request per query.
+- **Number of requests and time taken**: Daily candles arrive 100 per request. Ten years of daily candles take about 26 requests, and on the paper server, where requests are 1 second apart, that is how long it takes. A range that needs more than 200 requests (about 80 years of daily candles) has to be split by the caller.
+- **Range without trading**: A range containing only market holidays, a range that has not arrived yet, and a range before listing all return an empty list. This is not an error.
+- **Hours that have minute candles**: On KRX (`J`), the day 2026-12-18 had 621 candles: 09:00 to 15:19, 15:30, and 16:00 to 19:59. NXT (`NX`) had 690, from 08:00 to 19:59. hoga does not filter by time of day and returns what it receives. Whether a candle arrives for a minute without trades has not been measured.
+- **Unfinished minute candle**: When today's minute candles are queried during market hours, the last candle is the one still forming.
+- **How far back minute candles go**: Minute candles from three months earlier (2026-09-21) could be queried. How far back this works has not been measured. The official documentation says one year.
+- **`low <= open, close <= high`**: hoga does not check it. It passes on the broker's values as is.
+- **Query that fails partway**: The candles received so far are not returned (KIS-CANDLE-38). This prevents partial candles from being mistaken for the whole.
 
-## 검증 방법
+## Verification
 
-가짜 서버로 요청의 모양, 이어 받는 순서, 응답의 해석을 시험합니다. 응답 자료는 실측한 응답에서 값만 남긴 것입니다. 실제 모의투자 서버에는 예제 `candles`로 확인합니다.
+A fake server tests the shape of the request, the order of continued fetching, and the decoding of the response. The fixtures are measured responses reduced to their values. Against the real paper server, the `candles` example is used.
 
-## 열린 질문
+## Open questions
 
-- 실전 서버에서도 응답의 모양과 한 번에 담는 개수(100개, 120개)가 같은지.
-- 통합(`UN`)의 일, 주, 월, 년 봉이 어떻게 오는지. 분봉은 확인했습니다.
-- 체결이 없던 1분, 거래 정지 종목, 상장 첫날의 봉.
-- 가장 오래된 봉이 빠지는 현상이 장이 끝난 뒤에도 같은지.
-- 넥스트레이드에서 거래되지 않는 종목의 분봉 응답이 없는 종목과 같은 모양인지.
+- Whether the response shape and the number of candles per response (100, 120) are the same on the live server.
+- How consolidated (`UN`) daily, weekly, monthly and yearly candles arrive. Minute candles have been verified.
+- Candles for a minute without trades, for a symbol under a trading halt, and on the first day of listing.
+- Whether the oldest candle also goes missing after the market has closed.
+- Whether the minute-candle response for a symbol not traded on NXT has the same shape as for a nonexistent symbol.

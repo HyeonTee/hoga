@@ -1,54 +1,57 @@
-//! 클라이언트의 모드와 환경 (ADR-0006, `docs/spec/core-mode.md`).
+//! Client modes and environments (ADR-0006, `docs/spec/core-mode.md`).
 //!
-//! 모드는 환경(모의투자, 실전)과 주문 권한을 함께 나타내며, 클라이언트의 타입
-//! 매개변수로 쓰인다. 값이 없는 타입이라 실행 중에는 아무 비용도 없다.
+//! A mode combines an environment (paper trading or live) with an order permission, and is
+//! used as a type parameter of the client. Modes are uninhabited types, so they cost nothing
+//! at run time.
 //!
-//! 모드마다 환경과 주문 권한을 연관 타입으로 한 번만 적는다. [`Mode::LIVE`],
-//! [`Mode::ALLOWS_ORDERS`], [`OrdersAllowed`]는 모두 그 두 타입에서 나오므로 서로 어긋날
-//! 수 없다.
+//! Each mode states its environment and its order permission once, as associated types.
+//! [`Mode::LIVE`], [`Mode::ALLOWS_ORDERS`] and [`OrdersAllowed`] are all derived from those
+//! two types, so they cannot disagree.
 
 mod sealed {
     pub trait Sealed {}
 }
 
-/// 증권사가 따로 운영하는 거래 환경. [`PaperEnvironment`]와 [`LiveEnvironment`]만
-/// 구현한다.
+/// A trading environment that a broker operates separately. Implemented only by
+/// [`PaperEnvironment`] and [`LiveEnvironment`].
 ///
-/// 키와 접속 주소가 환경마다 다르다. 인증 정보의 타입 매개변수로 쓰여, 모의투자 키를
-/// 실전 클라이언트에 넣는 코드를 컴파일되지 않게 한다.
+/// Keys and endpoints differ between environments. This trait is used as a type parameter
+/// of the credentials, so that code which passes a paper trading key to a live client does
+/// not compile.
 pub trait Environment: sealed::Sealed + Send + Sync + 'static {
-    /// 기록과 `Debug` 출력에 쓰는 이름.
+    /// The name used in logs and in `Debug` output.
     const NAME: &'static str;
-    /// 실제 돈이 오가는 환경인지.
+    /// Whether real money moves in this environment.
     const LIVE: bool;
 }
 
-/// 모의투자 환경. 모드 [`Paper`]가 쓴다.
+/// The paper trading environment. Used by the mode [`Paper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PaperEnvironment {}
 
-/// 실전 환경. 실제 돈이 오간다. 모드 [`LiveReadOnly`]와 [`LiveTrading`]이 쓴다.
+/// The live environment, where real money moves. Used by the modes [`LiveReadOnly`] and
+/// [`LiveTrading`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LiveEnvironment {}
 
-/// 주문 권한. [`Permitted`]와 [`Forbidden`]만 구현한다.
+/// An order permission. Implemented only by [`Permitted`] and [`Forbidden`].
 pub trait OrderPermission: sealed::Sealed + Send + Sync + 'static {
-    /// 주문할 수 있는지.
+    /// Whether orders can be placed.
     const ALLOWED: bool;
 }
 
-/// 주문, 정정, 취소를 할 수 있다.
+/// Orders can be placed, amended and cancelled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Permitted {}
 
-/// 주문, 정정, 취소를 할 수 없다.
+/// Orders cannot be placed, amended or cancelled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Forbidden {}
 
-/// 클라이언트의 모드. [`Paper`], [`LiveReadOnly`], [`LiveTrading`]만 구현한다.
+/// A client mode. Implemented only by [`Paper`], [`LiveReadOnly`] and [`LiveTrading`].
 ///
-/// 밖에서 구현할 수 없다 (CORE-MODE-1). 모드가 늘어나면 주문 권한의 경계가 흐려지기
-/// 때문이다.
+/// It cannot be implemented outside this crate (CORE-MODE-1), because additional modes would
+/// blur the boundary of the order permission.
 ///
 /// ```compile_fail
 /// use hoga_core::mode::{LiveEnvironment, Mode, Permitted};
@@ -62,24 +65,25 @@ pub enum Forbidden {}
 /// }
 /// ```
 pub trait Mode: sealed::Sealed + Send + Sync + 'static {
-    /// 이 모드가 쓰는 환경.
+    /// The environment this mode uses.
     type Environment: Environment;
-    /// 이 모드의 주문 권한.
+    /// The order permission of this mode.
     type Orders: OrderPermission;
 
-    /// 기록과 `Debug` 출력에 쓰는 이름.
+    /// The name used in logs and in `Debug` output.
     const NAME: &'static str;
-    /// 실전 환경인지. 환경에서 정해진다.
+    /// Whether this is the live environment. Derived from the environment.
     const LIVE: bool = <Self::Environment as Environment>::LIVE;
-    /// 주문, 정정, 취소를 할 수 있는지. 주문 권한에서 정해지며 [`OrdersAllowed`]를
-    /// 구현하는 모드에서 참이다.
+    /// Whether orders can be placed, amended and cancelled. Derived from the order
+    /// permission; true for the modes that implement [`OrdersAllowed`].
     const ALLOWS_ORDERS: bool = <Self::Orders as OrderPermission>::ALLOWED;
 }
 
-/// 주문, 정정, 취소를 할 수 있는 모드.
+/// A mode in which orders can be placed, amended and cancelled.
 ///
-/// 주문 권한이 [`Permitted`]인 모드, 곧 [`Paper`]와 [`LiveTrading`]이 구현한다. 이
-/// trait을 요구하는 기능을 조회 전용 클라이언트로 호출하는 코드는 컴파일되지 않는다.
+/// Implemented by the modes whose order permission is [`Permitted`], namely [`Paper`] and
+/// [`LiveTrading`]. Code that calls a feature requiring this trait on a read-only client
+/// does not compile.
 ///
 /// ```
 /// use hoga_core::{LiveTrading, OrdersAllowed, Paper};
@@ -101,15 +105,15 @@ pub trait OrdersAllowed: Mode<Orders = Permitted> {}
 
 impl<M: Mode<Orders = Permitted>> OrdersAllowed for M {}
 
-/// 모의투자. 가상의 돈으로 거래한다.
+/// Paper trading. Trades use virtual money.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Paper {}
 
-/// 실전 환경의 조회 전용. 주문, 정정, 취소를 할 수 없다.
+/// Read-only access to the live environment. Orders cannot be placed, amended or cancelled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LiveReadOnly {}
 
-/// 실전 환경의 주문 허용. 실제 돈으로 주문이 나간다.
+/// The live environment with orders allowed. Orders are placed with real money.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LiveTrading {}
 

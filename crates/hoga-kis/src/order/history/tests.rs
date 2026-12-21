@@ -1,7 +1,7 @@
-//! 당일 주문 조회의 테스트. 이름의 `kis_order_N`은 명세의 `KIS-ORDER-N`을 가리킨다.
+//! Tests for today's orders. `kis_order_N` in a test name refers to `KIS-ORDER-N` in the spec.
 //!
-//! 응답 자료는 2026-12-21에 모의투자에서 받은 응답에서 항목의 이름과 값의 형태만 남긴
-//! 것이다. 계좌번호와 주문번호는 지어낸 값이다.
+//! The fixtures are responses received from the paper server on 2026-12-21, reduced to their
+//! field names and the form of their values. The account numbers and order numbers are made up.
 
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ fn account() -> AccountId {
     AccountId::new(ACCOUNT).unwrap()
 }
 
-/// 체결되지 않은 지정가 매수 주문의 줄. 읽지 않는 항목도 남겨 두었다.
+/// The row of an unfilled limit buy order. Fields that are not read are kept.
 fn resting(number: &str) -> Value {
     json!({
         "ord_dt": "20261221",
@@ -61,7 +61,7 @@ fn with(mut row: Value, changes: &[(&str, Value)]) -> Value {
     row
 }
 
-/// 체결된 시장가 매수 주문의 줄.
+/// The row of a filled market buy order.
 fn filled(number: &str) -> Value {
     with(
         resting(number),
@@ -167,7 +167,7 @@ fn kis_order_50_every_mode_can_list_its_orders() {
         drop(kis.orders(account));
     }
 
-    // 컴파일되면 통과다. 주문 권한이 없는 모드에도 있다.
+    // Compiling is passing. Modes without order permission have the method too.
     let _ = check::<Paper>;
     let _ = check::<LiveReadOnly>;
     let _ = check::<LiveTrading>;
@@ -175,7 +175,7 @@ fn kis_order_50_every_mode_can_list_its_orders() {
 
 #[test]
 fn kis_order_50_today_is_the_date_in_korea() {
-    // 한국 시각 12월 21일 08:59와 12월 22일 00:00.
+    // December 21 08:59 and December 22 00:00 in Korean time (KST).
     assert_eq!(date_of(timestamp("2026-12-20T23:59:59Z")), "20261221");
     assert_eq!(date_of(timestamp("2026-12-21T14:59:59Z")), "20261221");
     assert_eq!(date_of(timestamp("2026-12-21T15:00:00Z")), "20261222");
@@ -276,7 +276,7 @@ async fn kis_order_52_later_pages_are_asked_for_with_the_position_the_broker_gav
     let numbers: Vec<_> = records.iter().map(|record| record.order.number()).collect();
     assert_eq!(numbers, ["0000000003", "0000000002", "0000000001"]);
     let requests = queries(&server);
-    // 둘째 쪽은 한 번 거부된 뒤 정책에 따라 다시 나갔다.
+    // The second page was rejected once and then sent again as the policy says.
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[0].header("tr_cont"), None);
     for request in &requests[1..] {
@@ -317,7 +317,7 @@ async fn kis_order_53_a_row_is_read_into_a_record() {
     assert_eq!(resting.order.branch(), "00950");
     assert_eq!(resting.order.number(), "0000000001");
     assert_eq!(resting.original, None);
-    // 한국 시각 09:11:53.
+    // 09:11:53 Korean time (KST).
     assert_eq!(resting.ordered_at, timestamp("2026-12-21T00:11:53Z"));
     assert_eq!(resting.symbol, Symbol::kr("005930").unwrap());
     assert_eq!(resting.name, "삼성전자");
@@ -379,7 +379,7 @@ async fn kis_order_53_no_orders_is_an_empty_list() {
 
 #[tokio::test]
 async fn kis_order_54_amendments_and_cancellations_point_at_their_original() {
-    // 주문 1을 정정해 2가 됐고, 2를 취소한 것이 3이다.
+    // Order 1 was amended into 2, and 3 is the cancel of 2.
     let cancel = with(
         resting("0000000003"),
         &[
@@ -497,7 +497,7 @@ async fn kis_order_56_a_field_that_cannot_be_read_fails_the_whole_query() {
             assert!(error.to_string().contains(name), "{name}: {error}");
         }
     }
-    let not_object = orders_of([last(&[json!("주문")])]).await.unwrap_err();
+    let not_object = orders_of([last(&[json!("order")])]).await.unwrap_err();
     assert_eq!(not_object.kind(), ErrorKind::Decode);
 }
 
@@ -510,10 +510,10 @@ async fn kis_order_56_unknown_codes_and_garbled_values_name_the_field_but_not_th
         ("ord_dt", "20261340"),
         ("ord_tmd", "9:11:53"),
         ("ord_tmd", "256199"),
-        ("odno", "주문번호987"),
+        ("odno", "number987"),
         ("ord_gno_brno", ""),
         ("pdno", "삼성전자우선주"),
-        ("ord_qty", "987654321주"),
+        ("ord_qty", "987654321 shares"),
         ("ord_unpr", "-124700"),
     ];
     for (name, value) in cases {
@@ -532,12 +532,12 @@ async fn kis_order_56_unknown_codes_and_garbled_values_name_the_field_but_not_th
 async fn kis_order_56_unknown_fields_are_ignored() {
     let mut row = with(
         resting("0000000001"),
-        &[("새로_생긴_항목", json!({"안": [1]}))],
+        &[("a_new_field", json!({"inner": [1]}))],
     );
     row["ord_dvsn_cd"] = json!("99");
     let mut page = body(&[row], BLANK, BLANK);
     page["output3"] = json!([1, 2, 3]);
-    page["output2"] = json!("합계");
+    page["output2"] = json!("total");
 
     let records = orders_of([reply(&page, "E")]).await.unwrap();
 
@@ -560,7 +560,7 @@ async fn kis_order_57_numbers_keep_every_digit() {
         records[0].average_fill_price.unwrap().to_string(),
         "178500.1234"
     );
-    // f64로는 담을 수 없는 값이다.
+    // An f64 cannot hold this value.
     assert_eq!(records[0].filled_amount.to_string(), "900719925474099312");
 }
 
@@ -583,7 +583,7 @@ async fn kis_order_59_the_future_is_send_and_nothing_about_the_orders_is_logged(
     let (log, _guard) = capture_log();
     let server = FakeServer::start().await;
     let slow = last(&[resting("0000000001")]).after(Duration::from_millis(300));
-    let broken = with(resting("0000000777"), &[("ord_qty", json!("많음"))]);
+    let broken = with(resting("0000000777"), &[("ord_qty", json!("many"))]);
     let kis = client(
         &server,
         [slow, last(&[filled("0000000002")]), last(&[broken])],
@@ -599,7 +599,10 @@ async fn kis_order_59_the_future_is_send_and_nothing_about_the_orders_is_logged(
 
     assert_eq!(records.len(), 1);
     let shown = format!("{} {error} {error:?}", log.text());
-    assert!(shown.contains(PATH), "기록이 모였는지 확인: {shown}");
+    assert!(
+        shown.contains(PATH),
+        "check that the log was captured: {shown}"
+    );
     for hidden in [
         NUMBER,
         "CANO",
@@ -612,7 +615,7 @@ async fn kis_order_59_the_future_is_send_and_nothing_about_the_orders_is_logged(
     }
 }
 
-// ---- 결과를 모르는 주문의 대조 ----
+// ---- Reconciling an order with an unknown outcome ----
 
 fn limit_buy() -> Order {
     Order::buy(Symbol::kr("005930").unwrap(), Quantity::from(3_u32))
@@ -620,7 +623,7 @@ fn limit_buy() -> Order {
         .unwrap()
 }
 
-/// `resting`의 주문 시각(한국 시각 09:11:53)의 2초 전.
+/// Two seconds before the order time of `resting` (09:11:53 Korean time).
 fn sent() -> Timestamp {
     timestamp("2026-12-21T00:11:51Z")
 }
@@ -665,7 +668,7 @@ async fn kis_order_60_an_unknown_outcome_says_when_the_order_was_sent() {
         assert!(before <= at && at <= after, "{at}");
     }
     assert!(unreadable.order_sent_at() >= cut.order_sent_at());
-    // 접수되지 않은 것이 확실한 오류에는 대조할 것이 없다.
+    // An error that is certain the order was not accepted has nothing to reconcile.
     assert_eq!(refused.order_sent_at(), None);
     assert_eq!(unsent.order_sent_at(), None);
 }
@@ -684,7 +687,7 @@ async fn kis_order_61_candidates_are_new_orders_with_the_same_terms() {
             resting("0000000002"),
             &[("orgn_odno", json!("0000000001")), ("cncl_yn", json!("Y"))],
         ),
-        // 체결됐어도 같은 주문이다.
+        // It is the same order even after it fills.
         with(
             resting("0000000001"),
             &[("tot_ccld_qty", json!("3")), ("rmn_qty", json!("0"))],
@@ -703,12 +706,12 @@ async fn kis_order_61_candidates_are_new_orders_with_the_same_terms() {
 
 #[tokio::test]
 async fn kis_order_62_orders_from_well_before_the_send_are_left_out() {
-    // 주문 시각은 한국 시각 09:11:53이다.
+    // The order time is 09:11:53 Korean time (KST).
     let rows = [resting("0000000001")];
     let ordered = timestamp("2026-12-21T00:11:53Z");
     let seconds = |seconds: i64| Timestamp::from_second(ordered.as_second() + seconds).unwrap();
 
-    // 보낸 시각이 주문 시각보다 늦어도 60초까지는 시계의 차이로 본다.
+    // A send time up to 60 seconds later than the order time is put down to clock difference.
     assert_eq!(found(&rows, &limit_buy(), seconds(-5)).await.len(), 1);
     assert_eq!(found(&rows, &limit_buy(), seconds(0)).await.len(), 1);
     assert_eq!(found(&rows, &limit_buy(), seconds(60)).await.len(), 1);
@@ -718,7 +721,7 @@ async fn kis_order_62_orders_from_well_before_the_send_are_left_out() {
 
 #[tokio::test]
 async fn kis_order_63_the_routing_is_not_compared() {
-    // 모의투자는 자동주문전송으로 보낸 주문을 한국거래소 주문으로 기록한다.
+    // The paper server records an order sent through smart order routing (SOR) as a KRX order.
     let rows = [resting("0000000001")];
 
     let candidates = found(&rows, &limit_buy().smart(), sent()).await;
@@ -751,7 +754,7 @@ async fn kis_order_64_the_answer_is_a_list_of_candidates_from_one_query() {
     let requests = queries(&server);
     assert_eq!(requests.len(), 2);
     assert!(requests[0].target.starts_with(&format!("{PATH}?")));
-    // 계좌가 틀리면 조회와 같은 오류다.
+    // A wrong account gives the same error as the query.
     let error = kis
         .find_orders(&AccountId::new(NUMBER).unwrap(), &limit_buy(), sent())
         .await

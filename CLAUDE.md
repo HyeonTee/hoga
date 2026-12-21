@@ -1,25 +1,25 @@
-# hoga 작업 규칙
+# Working on hoga
 
-한국 증권사 Open API를 하나의 인터페이스로 다루는 비동기 Rust SDK. 목표와 범위는 `README.md`.
+An async Rust SDK that puts Korean brokerage Open APIs behind one interface. Goals and scope are in `README.md`.
 
-## 문서
+## Documents
 
-- 문서 지도: `docs/README.md`
-- 결정과 이유: `docs/adr/` (목록은 `docs/adr/README.md`)
-- 기능 명세: `docs/spec/`
-- 증권사 API의 사실: `docs/brokers/`
-- 용어: `CONTEXT.md`
+- Map of the docs: `docs/README.md`
+- Decisions and their reasons: `docs/adr/` (index in `docs/adr/README.md`)
+- Feature specs: `docs/spec/`
+- Facts about broker APIs: `docs/brokers/`
+- Glossary: `CONTEXT.md`
 
-## 작업 순서
+## Workflow
 
-1. 공개 동작을 만들거나 바꾸기 전에 `docs/spec/`의 명세를 먼저 쓰거나 고친다.
-2. 명세의 요구 사항 식별자(예: `KIS-AUTH-3`)를 가리키는 테스트를 쓴다.
-3. 구현한다.
-4. 명세, 테스트, 구현을 같은 커밋에 담는다.
+1. Before adding or changing public behaviour, write or update the spec in `docs/spec/`.
+2. Write tests that point at the spec's requirement IDs (for example `KIS-AUTH-3`).
+3. Implement.
+4. Put the spec, the tests and the implementation in the same commit.
 
-## 검사
+## Checks
 
-커밋 전에 모두 통과해야 한다.
+All of these must pass before a commit.
 
 ```
 cargo fmt --all -- --check
@@ -29,34 +29,34 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 python3 tools/check_spec_tests.py --strict
 ```
 
-테스트 이름의 `kis_auth_N`은 명세의 요구 사항 `KIS-AUTH-N`을 가리킨다. "구현됨"인 요구 사항에는 그런 테스트가 있어야 한다. 컴파일되지 않아야 하는 것은 식별자를 적은 문서 주석의 `compile_fail` 예제로, 시험으로 보일 수 없는 것은 명세의 "코드 검토로 확인하는 요구 사항" 줄로 대신한다. CI(`.github/workflows/ci.yml`)가 같은 검사와 `cargo deny check`, 비밀값 검사를 돌린다.
+A test named `kis_auth_N_…` points at requirement `KIS-AUTH-N`. Every requirement marked "Implemented" needs such a test. Where the point is that something must not compile, use a `compile_fail` example in a doc comment that cites the ID. Where a test cannot show it, list the ID on the spec's "Requirements verified by code review" line. CI (`.github/workflows/ci.yml`) runs the same checks plus `cargo deny check` and a secret scan.
 
-## 품질 기준
+## Quality bar
 
-Rust 증권사 SDK의 표준이 될 만한 수준을 목표로 한다.
+The aim is to be good enough to become the standard Rust SDK for brokers.
 
-- **아키텍처**: 크레이트 경계와 의존 방향을 지킨다. 증권사 크레이트는 서로를 모른다. 공개 API에 외부 크레이트의 타입을 노출할 때는 ADR에 근거가 있어야 한다.
-- **견고함**: 라이브러리 코드에서 `unwrap`, `expect`, `panic!`, 범위를 벗어날 수 있는 인덱싱을 쓰지 않는다. 증권사 응답은 신뢰하지 않고 검증한다. 모르는 값은 오류나 `Other`로 받고 패닉하지 않는다.
-- **성능**: 요청 경로에서 불필요한 할당과 복제를 피한다. 실시간 경로의 변경은 측정한 뒤에 한다. 다만 정확성과 안전을 성능과 바꾸지 않는다.
-- **보안**: `unsafe`를 쓰지 않는다(`#![forbid(unsafe_code)]`). 의존성을 추가할 때는 필요성, 유지 상태, 라이선스를 확인한다.
-- **유연함**: 공개 enum과 구조체는 나중에 항목을 추가할 수 있게 `#[non_exhaustive]`를 기본으로 한다. 동작을 바꿀 지점은 trait이나 빌더 설정으로 연다.
-- **Rust다운 코드**: 규칙을 지키는 수준이 아니라 Rust의 강점을 최대한 활용한다. 실행 중 검사나 문서의 당부로 막던 것을 컴파일러가 막게 만드는 것이 기준이다.
-  - **잘못된 상태를 표현할 수 없게 한다.** 함께 있을 수 없는 값은 `Option` 여러 개가 아니라 enum으로 묶는다. 뜻이 다른 값은 newtype으로 나눈다. 검증은 생성할 때 한 번 하고, 그 뒤로는 타입이 유효함을 보증한다.
-  - **순서와 조건을 타입으로 강제한다.** 필수 설정이 빠진 빌더는 `build()`가 컴파일되지 않게 한다(typestate). 지원하지 않는 기능은 trait을 구현하지 않는 것으로 표현한다.
-  - **소유권으로 자원을 관리한다.** 연결, 구독, 백그라운드 작업은 값이 해제될 때 함께 정리된다(`Drop`). 따로 호출해야 하는 정리 함수에 의존하지 않는다.
-  - **한 번만 쓸 수 있는 것은 값을 소비한다.** 다시 쓰면 안 되는 것은 `self`를 받아 재사용이 컴파일되지 않게 한다.
-  - **빠뜨림을 컴파일러가 잡게 한다.** 내부 enum의 `match`에는 `_` 가지를 두지 않는다. 무시하면 안 되는 반환값에는 `#[must_use]`를 붙인다.
-  - **동시성 안전을 타입에 맡긴다.** 공유 상태는 `Send`와 `Sync`의 규칙 안에서 설계하고, 잠금을 `await` 너머로 들고 가지 않는다. 비동기 함수는 중간에 취소되어도 상태가 깨지지 않아야 한다.
-  - **추상화에 비용을 치르지 않는다.** 정적 디스패치를 기본으로 하고, 빌려 쓸 수 있는 곳에서 복제하지 않는다. 동적 디스패치와 할당은 필요한 곳에서 의도적으로 쓴다.
-  - **기본기는 전제다.** Rust API 가이드라인을 따르고, `cargo fmt`와 `cargo clippy -- -D warnings`를 통과하며, 모든 공개 항목에 문서와 예제가 있다(`#![deny(missing_docs)]`).
+- **Architecture**: Keep crate boundaries and dependency directions. Broker crates do not know about each other. Exposing a third-party type in the public API needs an ADR that justifies it.
+- **Robustness**: Library code does not use `unwrap`, `expect`, `panic!`, or indexing that can go out of bounds. Broker responses are validated, not trusted. Unknown values become an error or `Other`, never a panic.
+- **Performance**: Avoid needless allocation and cloning on the request path. Measure before changing the realtime path. Never trade correctness or safety for speed.
+- **Security**: No `unsafe` (`#![forbid(unsafe_code)]`). Before adding a dependency, check that it is needed, maintained and suitably licensed.
+- **Flexibility**: Public enums and structs are `#[non_exhaustive]` by default so that items can be added later. Points where behaviour should vary are opened through traits or builder settings.
+- **Idiomatic Rust**: Following the rules is not enough; use what Rust is good at. The test is whether the compiler now prevents what a runtime check or a note in the docs used to.
+  - **Make invalid states unrepresentable.** Values that cannot coexist go in one enum, not several `Option`s. Values with different meanings get separate newtypes. Validate once at construction; after that the type guarantees validity.
+  - **Enforce order and preconditions with types.** A builder missing a required setting does not compile at `build()` (typestate). An unsupported capability is expressed by not implementing the trait.
+  - **Manage resources through ownership.** Connections, subscriptions and background tasks are cleaned up when the value is dropped (`Drop`). Do not rely on a cleanup function that must be called separately.
+  - **Consume what may be used only once.** If something must not be reused, take `self` so that reuse does not compile.
+  - **Let the compiler catch omissions.** No `_` arm when matching on an internal enum. Return values that must not be ignored get `#[must_use]`.
+  - **Leave concurrency safety to the types.** Design shared state within the rules of `Send` and `Sync`, and never hold a lock across an `await`. An async function must leave state intact if it is cancelled midway.
+  - **Pay nothing for abstraction.** Default to static dispatch, and do not clone where a borrow will do. Use dynamic dispatch and allocation deliberately, where they are needed.
+  - **The basics are assumed.** Follow the Rust API Guidelines, pass `cargo fmt` and `cargo clippy -- -D warnings`, and give every public item documentation and an example (`#![deny(missing_docs)]`).
 
-## 지킬 것
+## Rules
 
-- 채택된 ADR을 따른다. ADR과 구현은 항상 일치해야 한다.
-- 결정을 바꿔야 하면 사용자와 합의한 뒤 ADR, 명세, 구현을 같은 커밋에서 함께 고친다. ADR을 그대로 둔 채 구현만 다르게 만들지 않는다.
-- 증권사 API에 대한 사실은 추측으로 적지 않는다. `docs/brokers/`에 확인 수준과 출처를 함께 적는다.
-- 용어는 `CONTEXT.md`를 따른다. 새 용어가 생기면 먼저 거기에 추가한다.
-- 주문, 정정, 취소 요청을 다시 보내는 코드를 쓰지 않는다 (ADR-0007).
-- 비밀값과 계좌번호를 로그, 오류, 테스트 자료에 남기지 않는다 (ADR-0011).
-- 실제 계좌번호, 키, 토큰, 마스킹하지 않은 응답을 커밋하지 않는다.
-- 문서는 한국어로 쓴다. 파일 이름과 코드의 이름은 영어로 쓴다.
+- Follow the accepted ADRs. ADRs and the implementation must always agree.
+- If a decision has to change, agree it with the user first, then change the ADR, the spec and the implementation in the same commit. Never leave an ADR as it is while the implementation does something else.
+- Do not write guesses as facts about a broker's API. Record each fact in `docs/brokers/` with its confidence level and source.
+- Use the terms in `CONTEXT.md`. Add a new term there before using it.
+- Never write code that resends an order, amend or cancel request (ADR-0007).
+- Never leave secrets or account numbers in logs, errors or test data (ADR-0011).
+- Never commit real account numbers, keys, tokens or unmasked responses.
+- Write documentation, comments and messages in English. Korean appears only as data: text a broker sent, and the Korean terms in the glossary.

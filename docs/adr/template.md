@@ -1,24 +1,24 @@
-# ADR-NNNN: 결정을 한 문장으로
+# ADR-NNNN: The decision in one sentence
 
-- 상태: 제안
-- 날짜: YYYY-MM-DD
+- Status: Proposed
+- Date: YYYY-MM-DD
 
-## 맥락
+## Context
 
-어떤 문제가 있고, 어떤 제약과 사실이 결정에 영향을 주는가. 증권사 API의 사실은 `docs/brokers/`를 링크한다.
+What the problem is, and which constraints and facts bear on the decision. Link to `docs/brokers/` for facts about broker APIs.
 
-## 결정
+## Decision
 
-무엇을 하기로 했는가. 구현자가 이 절만 읽고도 따를 수 있게 쓴다.
+What was decided. Write it so that an implementer can follow it from this section alone.
 
-## 검토한 대안
+## Alternatives considered
 
-- **대안 이름**: 무엇이고 왜 택하지 않았는가.
+- **Name of the alternative**: what it is and why it was not chosen.
 
-## 결과
+## Consequences
 
-이 결정으로 쉬워지는 것, 어려워지는 것, 감수하는 비용.
+What this decision makes easier, what it makes harder, and the costs accepted.
 
-## 열린 질문
+## Open questions
 
-아직 정하지 않은 것. 없으면 이 절을 지운다.
+What is not decided yet. Delete this section if there is nothing.

@@ -1,48 +1,48 @@
-# ADR-0009: rate limiter를 내장하고 프로세스 안에서 키별로 공유한다
+# ADR-0009: Build in a rate limiter and share it per key within a process
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-증권사는 키 단위로 호출 횟수를 제한하고, 한도는 증권사와 환경(모의투자, 실전)에 따라 다릅니다([한국투자증권](../brokers/kis.md)). 한도를 넘으면 요청이 거부되고, 반복되면 일시적으로 차단될 수 있습니다. 사용자가 직접 제한을 구현하면 증권사별 한도를 각자 알아내야 하고, 같은 키로 클라이언트를 두 개 만들었을 때 서로를 모르는 두 제한기가 합쳐서 한도를 넘습니다.
+Brokers limit the number of calls per key, and the limit depends on the broker and the environment (paper, live) ([Korea Investment & Securities (KIS)](../brokers/kis.md)). Going over the limit gets requests rejected, and doing it repeatedly can get the key blocked temporarily. If users implement the limiting themselves, each has to find out every broker's limits, and when two clients are built with the same key, two rate limiters that do not know about each other add up to more than the limit.
 
-## 결정
+## Decision
 
-- 모든 요청은 hoga에 내장된 rate limiter를 거칩니다. 증권사 고유 기능을 직접 호출할 때도 같습니다.
-- 한도의 기본값은 증권사와 환경별로 hoga가 가지고 있으며, 근거는 `docs/brokers/`에 기록합니다.
-- 제한기는 증권사, 환경, 키, 접속 주소의 조합마다 하나입니다. **같은 프로세스 안에서 같은 조합으로 만든 클라이언트는 따로 만들어도 하나의 제한기를 공유합니다.** 이를 위해 프로세스 전역 등록부를 둡니다.
-- 등록부의 키에는 앱 키 자체가 아닌 해시를 씁니다. 접속 주소를 키에 넣는 것은, 주소를 바꿔 가짜 서버에 붙는 테스트가 실제 서버용 상태와 섞이지 않게 하기 위해서입니다.
-- 등록부는 같은 조합의 토큰 발급 상태도 함께 공유합니다(ADR-0008). 같은 키의 클라이언트 둘이 동시에 토큰을 발급받으려 해도 요청은 하나만 나갑니다.
-- 등록부는 상태를 약한 참조로 들고 있습니다. 그 조합을 쓰는 클라이언트가 모두 해제되면 상태도 해제되고, 등록부의 항목도 상태가 해제될 때 저절로 지워집니다. 따로 부를 정리 함수는 없습니다.
-- 등록부와 그 이름(`SharedKey`)은 증권사 크레이트를 구현할 때만 쓰므로 `hoga_core::broker` 모듈에 두고, 증권사 크레이트는 다시 내보내지 않습니다.
-- 같은 조합을 다른 시크릿으로 쓰는 클라이언트는 만들지 않습니다(`build()`의 `Configuration` 오류). 한쪽의 실패한 발급이 다른 쪽의 발급을 막기 때문입니다.
-- 제한기는 요청을 고르게 띄워 보냅니다. 한도만큼 한꺼번에 보낸 뒤 쉬는 방식을 쓰지 않습니다. 증권사가 요청을 처리한 시각으로 세고 처리 지연이 일정하지 않아, 몰아서 보내면 한도 안에서도 거부되기 때문입니다.
-- 한도에 도달하면 기본 동작은 기다리는 것입니다. 기다리지 않고 바로 오류를 돌려주도록 설정할 수 있습니다. 이 설정은 클라이언트마다 따로입니다.
-- 기다리는 요청 중에서는 주문, 정정, 취소와 토큰 발급이 조회보다 먼저 나갑니다. 같은 종류 안에서는 먼저 온 요청이 먼저 나갑니다. 토큰 발급은 바로 오류를 돌려주도록 설정했더라도 차례를 기다립니다. 토큰이 없으면 어떤 요청도 나갈 수 없기 때문입니다.
-- 대기가 발생하면 `tracing`과 지표로 드러냅니다. 조용히 느려지지 않습니다. 지표는 내보내는 방법을 정한 뒤에 구현하며, 그때까지는 `tracing`과 제한기가 돌려주는 대기 시간으로 드러냅니다.
-- 사용자는 한도를 낮출 수 있습니다. 기본값보다 높이는 것도 허용하되 경고를 남깁니다.
-- 같은 조합으로 만든 클라이언트들이 서로 다른 한도를 주면 그중 가장 느린 한도를 함께 씁니다. 한도를 넘는 쪽보다 느려지는 쪽으로 틀리기 위해서입니다.
-- 테스트를 위해 전역 등록부를 거치지 않는 격리된 상태를 주입하거나 제한기를 끌 수 있습니다.
-- 여러 프로세스 사이의 조율은 하지 않습니다. 같은 키를 여러 프로세스가 쓰면 사용자가 프로세스별 한도를 나누어 설정해야 합니다.
-- 제한기를 거쳤는데도 증권사가 호출 제한으로 거부하면 `RateLimited` 오류로 분류합니다. 조회는 설정에 따라 간격을 두고 재시도하고, 주문은 다시 보내지 않습니다(ADR-0007).
-- 실시간 연결의 세션당 구독 한도는 이 ADR의 대상이 아닙니다. 실시간 명세에서 다룹니다.
+- Every request passes through the rate limiter built into hoga. That includes direct calls to broker-specific features.
+- hoga holds the default limits per broker and environment, and the evidence for them is recorded in `docs/brokers/`.
+- There is one rate limiter per combination of broker, environment, key and endpoint. **Clients built with the same combination in the same process share one rate limiter, even when they are built separately.** A process-wide registry exists for this.
+- The registry key uses a hash of the app key, not the app key itself. The endpoint is part of the key so that tests that change the endpoint to reach a fake server do not mix with the state for the real server.
+- The registry also shares the token issuance state of the same combination (ADR-0008). Even when two clients with the same key try to have a token issued at the same time, only one request goes out.
+- The registry holds the state through weak references. Once every client that uses a combination is dropped, the state is dropped too, and the registry entry removes itself when the state is dropped. There is no cleanup function to call.
+- The registry and its key type (`SharedKey`) are used only when implementing a broker crate, so they live in the `hoga_core::broker` module, and broker crates do not re-export them.
+- A client that uses the same combination with a different app secret is not built (a `Configuration` error from `build()`), because a failed issuance on one side would block issuance on the other.
+- The rate limiter spaces requests out evenly. It does not send a full limit's worth at once and then rest. The broker counts by the time it processes each request, and the processing delay is not constant, so bunched requests get rejected even within the limit.
+- When the limit is reached, the default behaviour is to wait. It can be configured to return an error at once without waiting. This setting is per client.
+- Among waiting requests, order, amend, cancel and token issuance go out ahead of queries. Within the same class, the request that came first goes out first. Token issuance waits its turn even when the client is configured to return an error at once, because no request can go out without a token.
+- When a wait occurs, it is surfaced through `tracing` and metrics. Nothing slows down silently. Metrics will be implemented once the way to export them is decided; until then waits are surfaced through `tracing` and the wait duration the rate limiter returns.
+- Users can lower the limit. Raising it above the default is also allowed, but leaves a warning.
+- If clients built with the same combination give different limits, the slowest of them is used by all. The intent is to err on the side of being slow rather than exceeding the limit.
+- For tests, an isolated state that bypasses the global registry can be injected, or the rate limiter can be turned off.
+- There is no coordination between processes. If several processes use the same key, the user must divide the limit between them in each process's configuration.
+- If the broker still rejects a request for the rate limit after it has passed through the rate limiter, the error is classified as `RateLimited`. Queries are retried after an interval, according to configuration, and orders are not resent (ADR-0007).
+- The per-session subscription limit of a realtime connection is outside this ADR. The realtime spec covers it.
 
-## 검토한 대안
+## Alternatives considered
 
-- **제한기를 내장하지 않음**: hoga는 단순해지지만 증권사별 한도라는 지식을 사용자에게 떠넘깁니다.
-- **클라이언트마다 독립된 제한기**: 전역 상태가 없어 깔끔하지만 같은 키의 클라이언트가 둘이면 한도를 넘습니다. 안전한 쪽이 기본이 되도록 공유를 택합니다.
-- **사용자가 제한기 핸들을 직접 공유**: 전역 상태 없이 공유할 수 있지만 잊으면 한도를 넘고, 잊었다는 사실이 드러나지 않습니다.
-- **프로세스 간 분산 제한기**: 외부 저장소가 필요하며 라이브러리의 범위를 넘습니다.
+- **No built-in rate limiter**: hoga gets simpler, but the knowledge of each broker's limits is pushed onto users.
+- **An independent rate limiter per client**: clean, with no global state, but two clients with the same key exceed the limit. Sharing is chosen so that the safe side is the default.
+- **Users share a rate limiter handle themselves**: sharing without global state is possible, but forgetting to do it exceeds the limit, and nothing reveals that it was forgotten.
+- **A distributed rate limiter across processes**: it needs external storage and is beyond the scope of a library.
 
-## 결과
+## Consequences
 
-- 프로세스 전역 상태가 생깁니다. 테스트가 서로 영향을 주지 않도록 주입 경로를 반드시 제공합니다.
-- 증권사가 한도를 바꾸면 hoga의 기본값이 틀려집니다. 사용자가 설정으로 덮어쓸 수 있으므로 새 버전을 기다리지 않아도 됩니다.
-- 주문이 계속 들어오면 조회가 오래 기다릴 수 있습니다. 조회의 대기 시간도 지표로 드러냅니다.
-- 차례는 줄의 맨 앞에 선 요청이 깨어나 가져갑니다. 그 요청을 기다리는 작업이 오래 실행되지 않으면 뒤의 요청도 늦어집니다. 버려진 요청은 곧바로 줄에서 빠지므로, 이 지연은 런타임이 바빠 실행이 밀린 경우에만 생깁니다.
+- There is process-wide state. An injection path must be provided so that tests do not affect each other.
+- When a broker changes its limits, hoga's defaults become wrong. Users can override them in configuration, so they do not have to wait for a new version.
+- If orders keep arriving, queries can wait a long time. The wait time of queries is surfaced through metrics as well.
+- A turn is taken by the request at the head of the queue when it wakes. If the task awaiting that request does not run for a long time, the requests behind it are delayed too. A dropped request leaves the queue immediately, so this delay occurs only when the runtime is busy and execution is backed up.
 
-## 열린 질문
+## Open questions
 
-- 실전 환경에서 한도를 세는 방식. 모의투자 실측은 [한국투자증권](../brokers/kis.md)에 있으며, 실전 키로 다시 측정해야 합니다.
-- 증권사가 기능별로 다른 한도를 두는 경우의 표현.
+- How the limit is counted in the live environment. The paper measurements are in [KIS](../brokers/kis.md), and they have to be repeated with a live key.
+- How to express a broker that sets different limits for different features.

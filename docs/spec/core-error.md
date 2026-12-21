@@ -1,16 +1,16 @@
-# 오류
+# Errors
 
-- 상태: 구현됨
-- 관련 ADR: ADR-0007, ADR-0010, ADR-0011
+- Status: Implemented
+- Related ADRs: ADR-0007, ADR-0010, ADR-0011
 
-## 범위
+## Scope
 
-모든 증권사 크레이트가 함께 쓰는 오류 타입 `Error`, 분류 `ErrorKind`, 증권사의 원본 오류 `BrokerError`를 다룹니다. 증권사의 응답을 어느 분류로 바꾸는지는 각 증권사의 명세가 정합니다.
+Covers the error type `Error`, its kind `ErrorKind`, and the broker's original error `BrokerError`, which every broker crate shares. How a broker's response maps to a kind is defined by that broker's spec.
 
-## 공개 API
+## Public API
 
 ```rust
-pub struct Error { /* 비공개 */ }
+pub struct Error { /* private */ }
 
 impl Error {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self;
@@ -30,7 +30,7 @@ impl Error {
 pub enum ErrorKind { Auth, RateLimited, InvalidRequest, NotFound, OrderRejected, OrderOutcomeUnknown,
                      MarketClosed, Unsupported, Transport, Configuration, Storage, Decode, Other }
 
-pub struct BrokerError { /* 증권사 이름, 코드, 메시지, HTTP 상태 */ }
+pub struct BrokerError { /* broker name, code, message, HTTP status */ }
 
 impl BrokerError {
     pub fn new(broker: &'static str, code: impl Into<String>, message: impl Into<String>, http_status: Option<u16>) -> Self;
@@ -39,10 +39,10 @@ impl BrokerError {
     pub fn message(&self) -> &str;
     pub fn http_status(&self) -> Option<u16>;
 }
-impl Display for BrokerError { /* "코드: 메시지" */ }
+impl Display for BrokerError { /* "code: message" */ }
 impl std::error::Error for BrokerError {}
 
-// 증권사 구현만 쓰는 것 (hoga_core::broker)
+// Used only by broker implementations (hoga_core::broker)
 pub trait ErrorExt {
     fn order_not_placed(self) -> Self;
     fn with_order_sent_at(self, at: jiff::Timestamp) -> Self;
@@ -52,17 +52,17 @@ pub trait ErrorExt {
 }
 ```
 
-## 요구 사항
+## Requirements
 
-- **CORE-ERROR-1**: `Error`는 분류, 메시지, 증권사의 원본 오류, HTTP 상태, 원인을 담는다. 메시지와 원인에는 비밀값, 계좌번호, 응답 본문을 넣지 않는다(ADR-0011).
-- **CORE-ERROR-2**: `is_retryable`은 분류가 `RateLimited`나 `Transport`일 때만 참이다. 분류를 더하면 이 판단을 고치기 전에는 컴파일되지 않는다(모든 분류를 적은 `match`).
-- **CORE-ERROR-3**: "주문이 확실히 접수되지 않았다"는 표시는 증권사 구현만 `broker::ErrorExt::order_not_placed`로 붙일 수 있다. `OrderOutcomeUnknown` 오류에는 붙지 않는다. 표시가 없는 오류는 결과를 모른다는 뜻이다(ADR-0007).
-- **CORE-ERROR-4**: `http_status`는 응답을 받았을 때의 HTTP 상태 코드다. 증권사가 판정할 수 있는 오류를 보내지 않은 경우(게이트웨이의 502 등)에도 남는다. `with_broker`로 원본 오류를 붙이면 그 상태 코드가 함께 남는다.
-- **CORE-ERROR-5**: `BrokerError`는 어느 증권사의 오류인지를 담는다. 같은 코드도 증권사마다 뜻이 다르기 때문이다. `Display`는 `코드: 메시지`이고, `Error`의 `Display`는 그것을 덧붙인다.
-- **CORE-ERROR-6**: `Error`는 복제할 수 있고, 복제본은 원본의 모든 내용을 담는다. `Send`이고 `Sync`다.
-- **CORE-ERROR-7**: `is_timeout`과 `is_connect`는 증권사 구현이 `ErrorExt::timed_out`, `not_connected`로 표시한 통신 실패에서만 참이다.
-- **CORE-ERROR-8**: `order_sent_at`은 주문, 정정, 취소 요청을 보내기 시작한 시각이다. 증권사 구현이 `ErrorExt::with_order_sent_at`으로 붙인 오류에서만 값이 있다. 결과를 모르는 주문을 주문 내역과 대조하는 데 쓴다(ADR-0007). 오류가 주문의 내용을 담지 않는 것은 주문 타입이 아직 증권사 크레이트에 있고(ADR-0002), 그 내용은 주문을 낸 쪽이 이미 갖고 있기 때문이다.
+- **CORE-ERROR-1**: `Error` holds a kind, a message, the broker's original error, an HTTP status and a source. The message and the source never contain a secret, an account number or a response body (ADR-0011).
+- **CORE-ERROR-2**: `is_retryable` is true only when the kind is `RateLimited` or `Transport`. Adding a kind does not compile until this decision is updated (a `match` that lists every kind).
+- **CORE-ERROR-3**: Only a broker implementation can attach the "order definitely not placed" mark, through `broker::ErrorExt::order_not_placed`. The mark is never attached to an `OrderOutcomeUnknown` error. An error without the mark means the outcome is unknown (ADR-0007).
+- **CORE-ERROR-4**: `http_status` is the HTTP status code of the response, when one was received. It is kept even when the broker did not send an error that can be classified (for example a 502 from a gateway). Attaching an original error with `with_broker` keeps that error's status code as well.
+- **CORE-ERROR-5**: `BrokerError` records which broker the error came from, because the same code means different things at different brokers. Its `Display` is `code: message`, and the `Display` of `Error` appends it.
+- **CORE-ERROR-6**: `Error` can be cloned, and the clone holds everything the original holds. It is `Send` and `Sync`.
+- **CORE-ERROR-7**: `is_timeout` and `is_connect` are true only for transport failures that a broker implementation marked with `ErrorExt::timed_out` or `not_connected`.
+- **CORE-ERROR-8**: `order_sent_at` is the time at which sending of an order, amend or cancel request began. It has a value only on errors to which a broker implementation attached it with `ErrorExt::with_order_sent_at`. It is used to reconcile an order with an unknown outcome against the order history (ADR-0007). The error does not carry the contents of the order because the order types still live in the broker crates (ADR-0002) and the caller that placed the order already has them.
 
-## 열린 질문
+## Open questions
 
-없음.
+None.

@@ -1,40 +1,40 @@
-# ADR-0012: tokio만 지원하고 TLS는 rustls를 기본으로 쓴다
+# ADR-0012: Support tokio only, and use rustls for TLS by default
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-hoga는 HTTP 요청, WebSocket 연결, 타이머(토큰 갱신, rate limiter, 재연결 간격), 백그라운드 작업(재연결, 재구독)을 필요로 합니다. 이들은 모두 비동기 런타임에 의존합니다. 여러 런타임을 지원하려면 이 모든 부분을 추상화해야 하고, 그 추상화를 런타임마다 시험해야 합니다.
+hoga needs HTTP requests, WebSocket connections, timers (token refresh, rate limiter, reconnect intervals) and background tasks (reconnection, resubscription). All of these depend on an async runtime. Supporting several runtimes means abstracting every one of these parts and testing the abstraction on each runtime.
 
-TLS 구현은 빌드와 배포에 영향을 줍니다. 시스템의 OpenSSL에 의존하면 교차 컴파일과 정적 링크, 컨테이너 배포에서 문제가 자주 생깁니다.
+The TLS implementation affects building and deployment. Depending on the system's OpenSSL often causes problems with cross-compilation, static linking and container deployment.
 
-## 결정
+## Decision
 
-- 비동기 런타임은 tokio만 지원합니다.
-- 공개 API에는 가능한 한 tokio의 타입을 노출하지 않습니다. 스트림은 `futures_core::Stream`으로, 길이는 `std::time::Duration`으로, 시각은 `jiff`의 타입으로 표현합니다(ADR-0015).
-- 동기(blocking) API는 제공하지 않습니다.
-- hoga는 런타임을 직접 만들지 않습니다. 사용자의 런타임 위에서 동작합니다.
-- 백그라운드 작업은 클라이언트나 스트림이 해제되면 함께 끝납니다. 남아서 도는 작업이 없어야 합니다. 예외는 이미 보내기 시작한 주문의 응답을 받는 작업 하나이며, 요청 시간 제한 안에 끝납니다(ADR-0007).
-- TLS는 rustls를 기본으로 씁니다. 시스템 TLS 라이브러리에 의존하지 않습니다.
-- 암호화되지 않은 연결은 기본으로 쓰지 않습니다. 증권사가 실시간 연결을 평문(`ws://`)으로만 제공하면, 사용자가 빌더에서 평문 연결을 명시적으로 허용한 클라이언트만 그 연결을 쓸 수 있습니다. 허용하지 않은 클라이언트에서 이것을 타입으로 어떻게 표현할지는 실시간 명세에서 정합니다.
-- rustls의 암호 구현은 `ring`을 씁니다. 선택 기준은 빌드에 필요한 도구가 적은 쪽입니다.
-- 신뢰할 인증서 목록은 내장한 것을 기본으로 씁니다. 운영체제의 인증서 저장소를 쓰는 것은 선택 기능으로 제공합니다. 사내 프록시처럼 자체 인증서가 필요한 환경을 위해서입니다. 이 선택 기능은 v0.1 배포 전에 만듭니다.
-- 지원하는 최소 Rust 버전(MSRV)은 v0.1 배포 때 정해 `Cargo.toml`에 명시하고 CI에서 검사합니다. MSRV를 올리는 것은 마이너 버전 변경으로 취급합니다.
+- tokio is the only supported async runtime.
+- The public API exposes tokio types as little as possible. Streams are `futures_core::Stream`, durations are `std::time::Duration`, and times are `jiff` types (ADR-0015).
+- No synchronous (blocking) API is provided.
+- hoga does not create a runtime itself. It runs on the user's runtime.
+- Background tasks end when their client or stream is dropped. No task may be left running. The one exception is the task that receives the response to an order that has already started sending, and it ends within the request timeout (ADR-0007).
+- TLS uses rustls by default. hoga does not depend on the system TLS library.
+- Unencrypted connections are not used by default. If a broker offers its realtime connection only in plaintext (`ws://`), only a client for which the user explicitly allowed plaintext connections on the builder can use that connection. How a client without that permission is expressed in types is decided in the realtime spec.
+- rustls uses `ring` as its cryptography implementation. The criterion is whichever needs fewer tools to build.
+- The built-in list of trusted certificates is used by default. Using the operating system's certificate store is offered as an optional feature, for environments that need their own certificates, such as a corporate proxy. This optional feature will be built before the v0.1 release.
+- The minimum supported Rust version (MSRV) will be set at the v0.1 release, stated in `Cargo.toml` and checked in CI. Raising the MSRV is treated as a minor version change.
 
-## 검토한 대안
+## Alternatives considered
 
-- **런타임 중립**: 더 많은 사용자를 받을 수 있지만 타이머와 작업 생성, WebSocket까지 추상화해야 하고 시험할 조합이 늘어납니다. Rust의 네트워크 생태계가 사실상 tokio 중심이므로 얻는 것에 비해 비용이 큽니다.
-- **동기 API 함께 제공**: 간단한 스크립트에는 편하지만 실시간 스트림을 동기로 표현하기 어렵고 유지할 표면이 두 배가 됩니다. 필요한 사용자는 자신의 코드에서 런타임을 만들어 감쌀 수 있습니다.
-- **시스템 TLS(native-tls)를 기본으로**: 운영체제의 인증서 정책을 따르지만 빌드 환경에 의존합니다. 요구가 있으면 선택 기능으로 추가를 검토합니다.
+- **Runtime-neutral**: it would admit more users, but timers, task spawning and even WebSocket would have to be abstracted, and there would be more combinations to test. Rust's networking ecosystem is in practice centred on tokio, so the cost is large for what is gained.
+- **Providing a synchronous API as well**: convenient for simple scripts, but realtime streams are hard to express synchronously and the surface to maintain doubles. Users who need it can create a runtime in their own code and wrap hoga.
+- **System TLS (native-tls) as the default**: it follows the operating system's certificate policy, but depends on the build environment. If there is demand, adding it as an optional feature will be considered.
 
-## 결과
+## Consequences
 
-- 평문 실시간 연결만 제공하는 증권사에서는 실시간 기능을 쓰려면 한 줄을 더 적어야 합니다. 그 대신 접속 키와 체결 통보가 암호화 없이 오간다는 사실을 사용자가 알고 고릅니다.
-- 다른 런타임을 쓰는 프로젝트는 hoga를 쓸 수 없습니다.
-- 공개 API에 tokio 타입이 없으므로, 나중에 다른 런타임을 지원하게 되더라도 공개 API를 깨지 않고 추가할 수 있습니다.
-- 교차 컴파일과 정적 링크 빌드가 단순해집니다.
+- With a broker that offers only a plaintext realtime connection, using realtime features takes one more line. In return, the user knows that the connection key and order updates travel unencrypted, and chooses that.
+- Projects on other runtimes cannot use hoga.
+- The public API has no tokio types, so if another runtime is supported later it can be added without breaking the public API.
+- Cross-compilation and statically linked builds become simpler.
 
-## 열린 질문
+## Open questions
 
-- rustls가 0.23.48부터 `ring` 구현을 폐기 예정으로 표시했습니다. 이유는 양자 내성 키 교환을 지원하지 않는다는 것입니다. rustls가 권하는 `aws-lc-rs`는 빌드에 C 컴파일러가 필요해, `ring`을 고른 기준(빌드에 필요한 도구가 적은 쪽)과 충돌합니다. 지금은 `ring`을 쓰고 폐기 예정 경고를 코드에서 명시적으로 받아들입니다. rustls가 `ring`을 실제로 제거하기 전에 다시 정해야 합니다.
+- From 0.23.48, rustls marks the `ring` implementation as deprecated. The reason given is that it does not support post-quantum key exchange. `aws-lc-rs`, which rustls recommends, needs a C compiler to build, which conflicts with the criterion by which `ring` was chosen (whichever needs fewer tools to build). For now hoga uses `ring` and explicitly accepts the deprecation warning in code. This has to be decided again before rustls actually removes `ring`.

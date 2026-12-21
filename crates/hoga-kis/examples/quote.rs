@@ -1,8 +1,8 @@
-//! 모의투자 서버에서 현재가를 조회한다.
+//! Queries the quote from the paper server.
 //!
-//! 실행하기 전에 `HOGA_KIS_PAPER_APP_KEY`와 `HOGA_KIS_PAPER_APP_SECRET`을 환경 변수로
-//! 설정한다. 첫 번째 인자는 종목 코드(없으면 `005930`), 두 번째 인자는 토큰을 저장할
-//! 디렉터리(없으면 `.hoga`)다.
+//! Set the `HOGA_KIS_PAPER_APP_KEY` and `HOGA_KIS_PAPER_APP_SECRET` environment variables before
+//! running. The first argument is the symbol code (default `005930`). The second is the directory
+//! that stores the token (default `.hoga`).
 //!
 //! ```text
 //! cargo run -p hoga-kis --example quote -- 005930
@@ -24,14 +24,14 @@ async fn main() -> hoga_kis::Result<()> {
         .await?;
 
     let sources = [
-        ("한국거래소", QuoteSource::Venue(Venue::Krx)),
-        ("넥스트레이드", QuoteSource::Venue(Venue::Nxt)),
-        ("통합", QuoteSource::Consolidated),
+        ("KRX", QuoteSource::Venue(Venue::Krx)),
+        ("NXT", QuoteSource::Venue(Venue::Nxt)),
+        ("consolidated", QuoteSource::Consolidated),
     ];
     for (name, source) in sources {
         match kis.quote_on(symbol, source).await {
             Ok(quote) => println!(
-                "{symbol} {name}: 현재가 {} ({:+}, {}%), 거래량 {}",
+                "{symbol} {name}: last price {} ({:+}, {}%), volume {}",
                 quote.price,
                 quote.change.as_decimal(),
                 quote.change_rate,

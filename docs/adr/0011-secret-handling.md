@@ -1,50 +1,50 @@
-# ADR-0011: 비밀값과 계좌번호는 타입으로 가린다
+# ADR-0011: Hide secrets and account numbers with types
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-앱 키, 시크릿, 접근 토큰이 유출되면 타인이 계좌로 주문을 낼 수 있습니다. 유출은 대개 의도하지 않은 곳에서 일어납니다. `{:?}`로 찍은 설정 구조체, 오류 메시지에 담긴 요청 정보, 로그에 남은 URL, 이슈에 붙여 넣은 디버그 출력, 테스트용으로 저장한 응답 파일이 그런 곳입니다. "로그에 찍지 않도록 주의한다"는 규칙은 지켜지지 않으므로 타입이 막아야 합니다.
+If an app key, app secret or access token leaks, someone else can place orders on the account. Leaks mostly happen in unintended places: a configuration struct printed with `{:?}`, request details carried in an error message, a URL left in a log, debug output pasted into an issue, a response file saved for tests. A rule that says "take care not to log it" does not get followed, so the types have to prevent it.
 
-계좌번호는 인증 수단은 아니지만 개인 금융 정보입니다. 한편 계좌가 여럿일 때 어느 계좌의 일인지 로그에서 구분할 수 있어야 합니다.
+An account number is not a means of authentication, but it is personal financial information. On the other hand, when there are several accounts, logs must make it possible to tell which account something concerns.
 
-## 결정
+## Decision
 
-비밀값(앱 키, 시크릿, 접근 토큰, 실시간 접속 키)은 전용 타입으로 감쌉니다.
+Secrets (app key, app secret, access token, realtime connection key) are wrapped in a dedicated type.
 
-- `Debug`는 값 대신 고정된 문구를 출력합니다. `Display`와 `Serialize`는 구현하지 않습니다.
-- 값을 꺼내려면 이름이 드러나는 메서드를 명시적으로 호출해야 합니다.
-- 메모리에서 해제될 때 내용을 지웁니다.
-- 이 타입은 hoga 안에 직접 정의합니다. 공개 API에 외부 크레이트의 타입을 노출하지 않기 위해서입니다.
-- 요청마다 붙이는 비밀값(앱 키, 시크릿, `Bearer` 토큰)은 HTTP 헤더 값으로 한 번 만들어 보관하고 재사용합니다. 그 헤더 값은 HTTP 라이브러리가 디버그 출력에서 가리도록 표시합니다. 그래서 비밀값의 복사본이 비밀값 타입 밖(헤더 값)에도 하나 더 있으며, 이 복사본은 해제될 때 지워지지 않습니다. 요청마다 새 헤더 값을 만들면 지워지지 않는 복사본이 요청 수만큼 생기므로 한 번 만드는 쪽이 낫다고 판단합니다.
-- 비밀값은 만들 때 HTTP 헤더에 쓸 수 있는 문자(보이는 ASCII)만 받습니다. 그래서 헤더 값을 만드는 일은 실패하지 않습니다.
-- 사용자가 준 접속 주소는 사용자 정보(비밀번호)를 담을 수 있으므로, 검사를 통과하지 못한 주소는 디버그 출력에 그대로 내지 않습니다.
+- `Debug` prints a fixed text in place of the value. `Display` and `Serialize` are not implemented.
+- Taking the value out requires an explicit call to a method whose name makes that plain.
+- The contents are wiped when the value is freed from memory.
+- The type is defined inside hoga itself, so that no external crate's type is exposed in the public API.
+- Secrets attached to every request (app key, app secret, `Bearer` token) are built once as HTTP header values, kept and reused. Those header values are marked so that the HTTP library hides them in debug output. So one more copy of each secret exists outside the secret type (in the header value), and that copy is not wiped when it is freed. Building a new header value per request would create as many unwiped copies as there are requests, so we judge building it once to be better.
+- At construction a secret accepts only characters that can go in an HTTP header (visible ASCII). Building the header value therefore cannot fail.
+- An endpoint supplied by the user may contain user information (a password), so an endpoint that fails validation is not printed as it is in debug output.
 
-계좌번호는 `AccountId` 타입으로 표현합니다(CORE-TYPE-40~45).
+An account number is an `AccountId` (CORE-TYPE-40 to CORE-TYPE-45).
 
-- `Debug`와 `Display`는 뒤의 네 자리만 남기고 가려서 출력합니다. 계좌를 서로 구분할 수는 있지만 전체 번호는 드러나지 않습니다.
-- 직렬화는 제공하지 않습니다. 전체 번호가 설정 파일이나 로그에 실수로 쓰이지 않게 합니다.
-- 전체 번호는 명시적인 메서드로만 꺼낼 수 있습니다.
+- `Debug` and `Display` mask everything except the last four digits. Accounts can be told apart, but the full number is not revealed.
+- Serialization is not provided, so that the full number is not written to a configuration file or a log by mistake.
+- The full number can be taken out only through an explicit method.
 
-기록에 관한 규칙은 다음과 같습니다.
+The rules for logging are as follows.
 
-- `tracing`에는 요청과 응답의 본문, 헤더를 기록하지 않습니다. 기록 수준과 무관합니다.
-- URL은 경로만 기록합니다. 조회 요청의 쿼리 문자열에 계좌번호가 들어가기 때문입니다.
-- 오류 타입은 요청 본문과 헤더를 담지 않습니다.
-- 본문을 기록하는 디버깅 기능을 나중에 추가한다면, 명시적으로 켜야 하고 알려진 비밀 필드를 가린 뒤 출력해야 합니다.
-- 테스트용으로 녹화한 응답은 비밀값, 계좌번호, 잔고를 가린 뒤에만 저장소에 올립니다. 가리는 도구를 제공하고, 가려지지 않은 형식이 남아 있는지 CI에서 검사합니다. 녹화 기능과 CI는 아직 없으며, 녹화한 응답을 처음 저장소에 올릴 때 함께 만듭니다. 그때까지 테스트 자료는 손으로 값만 남긴 것입니다.
+- Request and response bodies and headers are not recorded in `tracing`, whatever the log level.
+- Only the path of a URL is recorded, because the query string of a query request contains the account number.
+- Error types do not carry request bodies or headers.
+- If a debugging feature that records bodies is added later, it must be turned on explicitly and must mask known secret fields before printing.
+- Responses recorded for tests are committed to the repository only after secrets, account numbers and balances are masked. A masking tool is provided, and CI checks that no unmasked form remains. The recording feature and that CI check do not exist yet; they will be built when recorded responses are first committed to the repository. Until then the test data consists of values written out by hand.
 
-## 검토한 대안
+## Alternatives considered
 
-- **문서로 주의를 당부**: 비용이 없지만 실수를 막지 못합니다.
-- **기존 크레이트의 비밀값 타입 사용**: 검증된 구현이지만 그 타입이 공개 API에 드러나 hoga의 SemVer가 그 크레이트에 묶입니다. 필요한 기능이 작아 직접 정의합니다.
-- **계좌번호를 완전히 가림**: 더 안전하지만 여러 계좌를 운영할 때 로그로 문제를 추적할 수 없습니다.
-- **계좌번호를 가리지 않음**: 편하지만 로그와 이슈에 개인 금융 정보가 남습니다.
+- **Asking for care in the documentation**: costs nothing, but does not prevent mistakes.
+- **Using the secret type of an existing crate**: a proven implementation, but that type would appear in the public API and tie hoga's SemVer to that crate. The functionality needed is small, so hoga defines its own.
+- **Masking the account number completely**: safer, but problems cannot be traced through logs when several accounts are in operation.
+- **Not masking the account number**: convenient, but personal financial information ends up in logs and issues.
 
-## 결과
+## Consequences
 
-- 빌더, 클라이언트, 오류를 `{:?}`로 출력해도 비밀값이 나오지 않습니다.
-- 통신 문제를 조사할 때 본문을 볼 수 없어 불편합니다. 본문 기록 기능이 필요해지면 위 조건을 지켜 추가합니다.
-- 증권사 오류 메시지 원문은 그대로 보존합니다(ADR-0010). 원문에 개인 정보가 들어 있는 경우가 확인되면 해당 증권사 구현에서 가립니다.
-- 메모리를 지우는 것은 최선의 노력입니다. 복사본이 다른 곳(HTTP 클라이언트의 버퍼 등)에 남을 수 있습니다.
+- Printing a builder, a client or an error with `{:?}` does not reveal secrets.
+- Investigating transport problems is inconvenient because bodies cannot be seen. If a body recording feature becomes necessary, it is added under the conditions above.
+- The original text of a broker's error message is kept as it is (ADR-0010). If a broker's messages are found to contain personal information, that broker's implementation masks it.
+- Wiping memory is best effort. Copies may remain elsewhere (in the HTTP client's buffers and so on).

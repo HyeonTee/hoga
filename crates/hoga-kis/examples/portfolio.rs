@@ -1,10 +1,10 @@
-//! 모의투자 계좌의 잔고와 보유 종목을 조회한다.
+//! Queries the balance and positions of a paper account.
 //!
-//! 실행하기 전에 `HOGA_KIS_PAPER_APP_KEY`, `HOGA_KIS_PAPER_APP_SECRET`,
-//! `HOGA_KIS_PAPER_ACCOUNT`를 환경 변수로 설정한다. 계좌번호는 종합계좌번호 8자와 상품
-//! 코드 2자를 합친 10자다(예: `12345678-01`). 계좌번호를 환경 변수에서 읽는 것은 이
-//! 예제이며, hoga는 계좌번호를 어디서도 읽지 않는다. 첫 번째 인자는 토큰을 저장할
-//! 디렉터리(없으면 `.hoga`)다.
+//! Set the `HOGA_KIS_PAPER_APP_KEY`, `HOGA_KIS_PAPER_APP_SECRET` and `HOGA_KIS_PAPER_ACCOUNT`
+//! environment variables before running. The account number is 10 digits: the 8-digit account
+//! number (`CANO`) followed by the 2-digit product code (for example `12345678-01`). It is this
+//! example that reads the account number from an environment variable; hoga does not read it from
+//! anywhere. The first argument is the directory that stores the token (default `.hoga`).
 //!
 //! ```text
 //! cargo run -p hoga-kis --example portfolio
@@ -21,7 +21,7 @@ async fn main() -> hoga_kis::Result<()> {
         .map_err(|_| {
             Error::new(
                 ErrorKind::Configuration,
-                "환경 변수 HOGA_KIS_PAPER_ACCOUNT가 없습니다",
+                "the HOGA_KIS_PAPER_ACCOUNT environment variable is not set",
             )
         })?
         .parse()?;
@@ -32,17 +32,17 @@ async fn main() -> hoga_kis::Result<()> {
         .build()
         .await?;
 
-    // 계좌번호는 뒤 네 자리만 출력된다.
+    // Only the last four digits of the account number are printed.
     let portfolio = kis.portfolio(&account).await?;
     let balance = &portfolio.balance;
-    println!("계좌 {account}");
-    println!("  예수금 {}", balance.deposit);
+    println!("Account {account}");
+    println!("  deposit {}", balance.deposit);
     println!(
-        "  총평가금액 {} (순자산 {})",
+        "  total valuation {} (net assets {})",
         balance.total_valuation, balance.net_assets
     );
     println!(
-        "  보유 종목 {}개: 매입 {}, 평가 {}, 손익 {}",
+        "  {} positions: purchase amount {}, valuation {}, profit and loss {}",
         portfolio.positions.len(),
         balance.purchase_amount,
         balance.valuation,
@@ -50,7 +50,7 @@ async fn main() -> hoga_kis::Result<()> {
     );
     for position in &portfolio.positions {
         println!(
-            "  {} {}: {}주 (주문 가능 {}주), 평균 {} → 현재 {}, 손익 {} ({}%)",
+            "  {} {}: {} shares ({} orderable), average {} -> last {}, profit and loss {} ({}%)",
             position.symbol,
             position.name,
             position.quantity,

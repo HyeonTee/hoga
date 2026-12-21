@@ -1,34 +1,34 @@
-# ADR-0014: HTTP 클라이언트로 reqwest를 내부에서만 쓴다
+# ADR-0014: Use reqwest as the HTTP client, internally only
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-hoga는 tokio 위에서 rustls로 HTTP/1.1 요청을 보내야 합니다(ADR-0012, [한국투자증권](../brokers/kis.md)). HTTP 클라이언트의 선택은 두 가지에 영향을 줍니다.
+hoga has to send HTTP/1.1 requests over rustls on tokio (ADR-0012, [Korea Investment & Securities (KIS)](../brokers/kis.md)). The choice of HTTP client affects two things.
 
-첫째는 공개 API입니다. HTTP 클라이언트의 타입이 공개 API에 드러나면 그 크레이트의 주 버전이 hoga의 주 버전을 묶습니다.
+The first is the public API. If the HTTP client's types appear in the public API, that crate's major version ties hoga's major version.
 
-둘째는 주문의 안전입니다. HTTP 클라이언트는 연결 풀에서 꺼낸 연결이 끊겨 있을 때 요청을 스스로 다시 보내는 경우가 있습니다. 주문에서 이런 일이 생기면 ADR-0007을 어깁니다. 연결 풀과 재전송 동작을 hoga가 통제할 수 있어야 합니다.
+The second is order safety. An HTTP client sometimes resends a request by itself when a connection taken from the pool turns out to be closed. If that happens to an order, it violates ADR-0007. hoga must be able to control the connection pool and the resend behaviour.
 
-## 결정
+## Decision
 
-- HTTP 클라이언트로 reqwest를 씁니다.
-- reqwest는 내부 의존성입니다. reqwest의 타입을 공개 API의 인자, 반환값, 오류의 공개 메서드에 노출하지 않습니다.
-- 사용자가 HTTP 클라이언트를 주입하거나 교체하는 방법을 제공하지 않습니다.
-- 주문 안전에 필요한 동작(변경 요청을 한 번만 보냄, 변경 요청마다 새 연결을 맺음)은 명세의 요구 사항으로 적고, 요청을 세는 가짜 서버를 상대로 한 테스트로 검증합니다([kis-http 명세](../spec/kis-http.md)).
-- 조회와 변경에 reqwest 클라이언트를 따로 둡니다. 변경용 클라이언트는 연결을 보관하지 않게 설정합니다. reqwest가 쓰는 연결 풀은 재사용한 연결이 끊겨 있을 때만 요청을 다시 보내므로, 재사용할 연결이 없는 클라이언트에서는 재전송이 일어나지 않습니다. reqwest 자체의 재시도 기능도 끕니다.
-- reqwest로 그 요구 사항을 만족할 수 없다는 것이 테스트로 드러나면 hyper를 직접 쓰는 것으로 바꿉니다. 내부 의존성이므로 공개 API는 바뀌지 않습니다.
+- reqwest is the HTTP client.
+- reqwest is an internal dependency. reqwest types are not exposed in the arguments or return values of the public API, or in the public methods of errors.
+- There is no way for users to inject or replace the HTTP client.
+- The behaviour that order safety needs (a mutation is sent only once; every mutation opens a new connection) is written down as requirements in the spec and verified by tests against a fake server that counts requests ([`kis-http` spec](../spec/kis-http.md)).
+- Queries and mutations have separate reqwest clients. The client for mutations is configured not to keep connections. The connection pool reqwest uses resends a request only when a reused connection turns out to be closed, so a client with no connection to reuse never resends. reqwest's own retry feature is turned off as well.
+- If tests show that reqwest cannot meet those requirements, hoga switches to using hyper directly. It is an internal dependency, so the public API does not change.
 
-## 검토한 대안
+## Alternatives considered
 
-- **hyper를 직접 사용**: 연결과 재전송을 완전히 통제할 수 있지만 연결 풀, 시간 제한, TLS 설정을 직접 조립해야 합니다. reqwest로 요구 사항을 만족하지 못할 때의 대안으로 남겨 둡니다.
-- **HTTP 클라이언트를 trait으로 추상화해 사용자가 주입**: 유연하지만, 주입된 클라이언트가 요청을 다시 보내지 않는다는 것을 hoga가 보증할 수 없습니다. 주문 안전을 사용자의 구현에 맡기게 됩니다.
-- **reqwest의 `Client`를 사용자가 넘기게 함**: 프록시나 인증서 설정을 사용자가 자유롭게 할 수 있지만 reqwest가 공개 의존성이 되고, 연결 풀 설정을 hoga가 통제하지 못합니다.
+- **Using hyper directly**: full control over connections and resends, but the connection pool, timeouts and TLS setup have to be assembled by hand. It is kept as the fallback for when reqwest cannot meet the requirements.
+- **Abstracting the HTTP client as a trait that users inject**: flexible, but hoga cannot guarantee that an injected client does not resend requests. Order safety would be left to the user's implementation.
+- **Letting users pass in a reqwest `Client`**: users can configure proxies and certificates freely, but reqwest becomes a public dependency and hoga cannot control the connection pool settings.
 
-## 결과
+## Consequences
 
-- 프록시, 추가 인증서 같은 통신 설정은 hoga가 빌더의 설정으로 하나씩 열어야 합니다. 요구가 생길 때 추가합니다.
-- reqwest의 주 버전이 올라도 hoga의 공개 API는 영향을 받지 않습니다.
-- 테스트용 가짜 서버가 필요합니다. 요청 수와 연결 수를 셀 수 있어야 합니다.
-- reqwest 0.13.5로 구현했고 위 요구 사항의 테스트가 통과합니다. "재사용한 연결에서만 다시 보낸다"는 reqwest가 쓰는 연결 풀(hyper-util)의 소스에서 확인한 동작이며 공개 문서의 약속은 아닙니다. 그래서 변경 요청이 매번 새 연결로 나가는지를 테스트로 지키고, reqwest를 올릴 때마다 그 테스트를 봅니다.
+- Transport settings such as proxies and additional certificates have to be opened up by hoga one at a time as builder settings. They are added when there is demand.
+- A new major version of reqwest does not affect hoga's public API.
+- A fake server for tests is needed. It must be able to count requests and connections.
+- hoga is implemented with reqwest 0.13.5 and the tests for the requirements above pass. "It resends only on a reused connection" is behaviour confirmed in the source of the connection pool reqwest uses (hyper-util); it is not a promise in the public documentation. So a test guards that every mutation goes out on a new connection, and that test is checked every time reqwest is upgraded.

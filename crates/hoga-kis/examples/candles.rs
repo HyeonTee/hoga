@@ -1,8 +1,8 @@
-//! 모의투자 서버에서 봉을 조회한다.
+//! Queries candles from the paper server.
 //!
-//! 실행하기 전에 `HOGA_KIS_PAPER_APP_KEY`와 `HOGA_KIS_PAPER_APP_SECRET`을 환경 변수로
-//! 설정한다. 첫 번째 인자는 종목 코드(없으면 `005930`), 두 번째 인자는 토큰을 저장할
-//! 디렉터리(없으면 `.hoga`)다.
+//! Set the `HOGA_KIS_PAPER_APP_KEY` and `HOGA_KIS_PAPER_APP_SECRET` environment variables before
+//! running. The first argument is the symbol code (default `005930`). The second is the directory
+//! that stores the token (default `.hoga`).
 //!
 //! ```text
 //! cargo run -p hoga-kis --example candles -- 005930
@@ -24,11 +24,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .await?;
 
-    // 한국 시각의 오늘.
+    // Today in Korean time (KST).
     let korea = tz::offset(9);
     let today = korea.to_datetime(Timestamp::now()).date();
 
-    // 최근 반년의 일봉. 한 번에 100개씩 오므로 hoga가 이어서 받는다.
+    // Daily candles for the last six months. They arrive 100 at a time, so hoga keeps fetching.
     let days = kis
         .candles(
             symbol,
@@ -36,18 +36,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             today.checked_sub(6.months())?..=today,
         )
         .await?;
-    println!("{symbol} 일봉 {}개", days.len());
+    println!("{symbol}: {} daily candles", days.len());
     for candle in days.iter().rev().take(3) {
         println!(
-            "  {} 시가 {} 고가 {} 저가 {} 종가 {} 거래량 {}",
+            "  {} open {} high {} low {} close {} volume {}",
             candle.date, candle.open, candle.high, candle.low, candle.close, candle.volume
         );
     }
 
     let periods = [
-        ("주봉", CandlePeriod::Week, 1.year()),
-        ("월봉", CandlePeriod::Month, 3.years()),
-        ("년봉", CandlePeriod::Year, 10.years()),
+        ("weekly", CandlePeriod::Week, 1.year()),
+        ("monthly", CandlePeriod::Month, 3.years()),
+        ("yearly", CandlePeriod::Year, 10.years()),
     ];
     for (name, period, span) in periods {
         let candles = kis
@@ -55,22 +55,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
         match (candles.first(), candles.last()) {
             (Some(first), Some(last)) => println!(
-                "{symbol} {name} {}개 ({} ~ {})",
+                "{symbol}: {} {name} candles ({} to {})",
                 candles.len(),
                 first.date,
                 last.date
             ),
-            _ => println!("{symbol} {name} 없음"),
+            _ => println!("{symbol}: no {name} candles"),
         }
     }
 
-    // 가장 최근 거래일의 1분봉.
+    // One-minute candles for the most recent trading day.
     if let Some(last) = days.last() {
         let minutes = kis.minute_candles(symbol, last.date).await?;
-        println!("{symbol} {} 1분봉 {}개", last.date, minutes.len());
+        println!(
+            "{symbol} {}: {} one-minute candles",
+            last.date,
+            minutes.len()
+        );
         for candle in minutes.iter().rev().take(3) {
             println!(
-                "  {} 시가 {} 종가 {} 거래량 {}",
+                "  {} open {} close {} volume {}",
                 korea.to_datetime(candle.start).time(),
                 candle.open,
                 candle.close,

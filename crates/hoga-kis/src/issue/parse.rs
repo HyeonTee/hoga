@@ -1,7 +1,7 @@
-//! 토큰 발급 응답의 해석 (KIS-AUTH-11 ~ KIS-AUTH-13, KIS-AUTH-54).
+//! Parses token issuance responses (KIS-AUTH-11 to KIS-AUTH-13, KIS-AUTH-54).
 //!
-//! 이 모듈은 받은 본문을 해석하기만 하고 요청을 보내지 않는다. 거부 응답의 분류는 다른
-//! 요청과 같은 표(`http::judge`)를 쓴다.
+//! This module only parses a body it is given; it sends no requests. Rejections are classified
+//! with the same table as other requests (`http::judge`).
 
 use std::time::Duration;
 
@@ -11,27 +11,30 @@ use jiff::civil::DateTime;
 use jiff::tz;
 use serde::Deserialize;
 
-/// 한국 표준시와 UTC의 차이(시간). 한국은 일광 절약 시간을 쓰지 않는다.
+/// The offset of Korean time (KST) from UTC, in hours. Korea does not observe daylight saving
+/// time.
 const KST_OFFSET_HOURS: i8 = 9;
 
-/// 토큰의 만료 시각으로 믿는 가장 먼 때. 한국투자증권의 토큰은 24시간 유효하며, 시계
-/// 차이를 감안해 한 시간을 더 둔다 (KIS-AUTH-54, KIS-AUTH-55).
+/// The furthest expiry that is trusted for a token. Korea Investment & Securities (KIS) tokens
+/// are valid for 24 hours; one more hour allows for clock differences (KIS-AUTH-54,
+/// KIS-AUTH-55).
 pub(crate) const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(25 * 60 * 60);
 
-/// 발급 응답에서 읽는 항목. `expires_in`은 남은 시간이 아니므로 읽지 않는다 (KIS-AUTH-11).
+/// The fields read from an issuance response. `expires_in` is not read because it is not the
+/// remaining lifetime (KIS-AUTH-11).
 #[derive(Deserialize)]
 struct IssueResponse {
     access_token: Option<String>,
     access_token_token_expired: Option<String>,
 }
 
-/// HTTP 200으로 온 발급 응답에서 토큰과 만료 시각을 꺼낸다.
+/// Extracts the token and its expiry from an issuance response that came with HTTP 200.
 ///
-/// 오류에는 응답 본문을 담지 않는다. 본문에 토큰이 들어 있기 때문이다.
+/// Errors never carry the response body, because the body contains the token.
 pub(crate) fn parse_issue_response(body: &[u8], now: Timestamp) -> Result<StoredToken> {
     let response: IssueResponse = serde_json::from_slice(body).map_err(|error| {
         decode_error(format!(
-            "토큰 발급 응답이 예상한 JSON 형식이 아닙니다 ({}행 {}열)",
+            "token issuance response is not the expected JSON (line {}, column {})",
             error.line(),
             error.column()
         ))
@@ -39,7 +42,7 @@ pub(crate) fn parse_issue_response(body: &[u8], now: Timestamp) -> Result<Stored
 
     let token = Secret::new(response.access_token.unwrap_or_default());
     if token.expose().is_empty() {
-        return Err(decode_error("토큰 발급 응답에 access_token이 없습니다"));
+        return Err(decode_error("token issuance response has no access_token"));
     }
     let Some(expires_at) = response
         .access_token_token_expired
@@ -47,22 +50,23 @@ pub(crate) fn parse_issue_response(body: &[u8], now: Timestamp) -> Result<Stored
         .and_then(parse_kst)
     else {
         return Err(decode_error(
-            "토큰 발급 응답의 access_token_token_expired를 해석할 수 없습니다",
+            "token issuance response: cannot parse access_token_token_expired",
         ));
     };
     if expires_at <= now {
         return Err(decode_error(
-            "토큰 발급 응답의 만료 시각이 현재 시각보다 이릅니다",
+            "token issuance response: the expiry is earlier than the current time",
         ));
     }
-    // 터무니없이 먼 만료 시각은 믿지 않고 줄인다 (KIS-AUTH-54). 그 시각까지 갱신하지 않고
-    // 무효가 된 토큰을 계속 쓰는 일을 막는다.
+    // An absurdly distant expiry is not trusted and is cut short (KIS-AUTH-54). This prevents
+    // using an invalidated token until that time without ever refreshing it.
     let expires_at = expires_at.min(latest_expiry(now));
-    StoredToken::from_secret(token, expires_at)
-        .map_err(|_| decode_error("토큰 발급 응답의 access_token을 HTTP 헤더에 쓸 수 없습니다"))
+    StoredToken::from_secret(token, expires_at).map_err(|_| {
+        decode_error("token issuance response: access_token cannot be used in an HTTP header")
+    })
 }
 
-/// 지금 받는 토큰의 만료 시각으로 믿는 가장 먼 때.
+/// The furthest expiry that is trusted for a token received now.
 pub(crate) fn latest_expiry(now: Timestamp) -> Timestamp {
     jiff::SignedDuration::try_from(MAX_TOKEN_LIFETIME)
         .ok()
@@ -74,10 +78,11 @@ fn decode_error(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Decode, message)
 }
 
-/// `YYYY-MM-DD HH:MM:SS` 형식의 한국 표준시를 시각으로 바꾼다 (KIS-AUTH-12).
+/// Converts Korean time (KST) in the form `YYYY-MM-DD HH:MM:SS` to a timestamp (KIS-AUTH-12).
 ///
-/// 형식이 정확히 맞지 않거나 달력에 없는 날짜면 `None`이다. 자릿수와 구분자는 직접
-/// 확인하고, 달력 계산과 시간대 변환은 jiff에 맡긴다(ADR-0015).
+/// Returns `None` if the form is not exact or the date is not on the calendar. Digit counts
+/// and separators are checked here; calendar arithmetic and time zone conversion are left to
+/// jiff (ADR-0015).
 fn parse_kst(text: &str) -> Option<Timestamp> {
     let (date, time) = text.split_once(' ')?;
     let [year, month, day] = fields(date, '-', [4, 2, 2])?;
@@ -96,7 +101,7 @@ fn parse_kst(text: &str) -> Option<Timestamp> {
     tz::offset(KST_OFFSET_HOURS).to_timestamp(local).ok()
 }
 
-/// 구분자로 나뉜 숫자 세 개를 읽는다. 각 숫자는 정해진 자릿수여야 한다.
+/// Reads three numbers split by a separator. Each number must have the given number of digits.
 fn fields(text: &str, separator: char, widths: [usize; 3]) -> Option<[i16; 3]> {
     let mut parts = text.split(separator);
     let mut values = [0_i16; 3];
@@ -120,7 +125,7 @@ mod tests {
         Timestamp::from_second(unix_seconds).unwrap()
     }
 
-    /// 2026-12-17 14:35:06 KST. 실측한 발급 시각이다.
+    /// 2026-12-17 14:35:06 KST, the measured time of issuance.
     fn now() -> Timestamp {
         at(1_797_485_706)
     }
@@ -150,7 +155,7 @@ mod tests {
 
     #[test]
     fn kis_auth_11_ignores_expires_in() {
-        // 기존 토큰을 다시 받으면 남은 시간과 무관하게 86400이 온다.
+        // When an existing token is returned again, 86400 comes back whatever lifetime remains.
         let one_hour_left = br#"{"access_token":"t","access_token_token_expired":"2026-12-17 15:35:06","expires_in":86400}"#;
         let without_it =
             br#"{"access_token":"t","access_token_token_expired":"2026-12-17 15:35:06"}"#;
@@ -236,7 +241,7 @@ mod tests {
 
     #[test]
     fn kis_auth_12_reads_times_before_the_unix_epoch_as_they_are() {
-        // 이런 만료 시각은 현재 시각보다 이르므로 KIS-AUTH-13에서 걸러진다.
+        // Such an expiry is earlier than the current time, so KIS-AUTH-13 filters it out.
         assert_eq!(parse_kst("1970-01-01 08:59:59"), Some(at(-1)));
         assert_eq!(parse_kst("1969-12-31 09:00:00"), Some(at(-86_400)));
     }
@@ -272,7 +277,7 @@ mod tests {
 
     #[test]
     fn kis_auth_13_expiry_that_is_not_in_the_future_is_a_decode_error() {
-        // 2026-12-17 14:35:06 KST가 현재 시각이다.
+        // The current time is 2026-12-17 14:35:06 KST.
         assert_decode_error(parse_issue_response(
             &body(TOKEN, "2026-12-17 14:35:05"),
             now(),
@@ -318,7 +323,7 @@ mod tests {
         assert_eq!(
             measured.expires_at(),
             at(1_797_572_111),
-            "실측한 24시간은 그대로"
+            "the measured 24 hours stay as they are"
         );
         assert_eq!(far.expires_at(), at(1_797_485_706 + 25 * 3600));
     }

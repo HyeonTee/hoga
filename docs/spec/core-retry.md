@@ -1,19 +1,19 @@
-# 조회의 재시도 정책
+# Retry policy for queries
 
-- 상태: 구현됨
-- 관련 ADR: ADR-0007, ADR-0010
+- Status: Implemented
+- Related ADRs: ADR-0007, ADR-0010
 
-## 범위
+## Scope
 
-조회 요청을 다시 보낼 때의 횟수와 간격을 정하는 `RetryPolicy`를 다룹니다. 어느 오류에서 재시도하는지는 `Error::is_retryable`(CORE-ERROR-2)이, 실제로 다시 보내는 일은 각 증권사의 HTTP 명세(예: [kis-http](kis-http.md))가 다룹니다. 주문, 정정, 취소는 이 정책과 무관하게 다시 보내지 않습니다(ADR-0007).
+Covers `RetryPolicy`, which sets how many times and at what intervals a query is resent. Which errors are retried is decided by `Error::is_retryable` (CORE-ERROR-2), and the resending itself is covered by each broker's HTTP spec (for example [kis-http](kis-http.md)). Order, amend and cancel requests are never resent, whatever this policy says (ADR-0007).
 
-KIS-HTTP-51, 52였던 요구 사항을 옮겨 왔습니다.
+These requirements were moved here from KIS-HTTP-51 and 52.
 
-## 공개 API
+## Public API
 
 ```rust
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RetryPolicy { /* 비공개 */ }
+pub struct RetryPolicy { /* private */ }
 
 impl RetryPolicy {
     pub const fn none() -> Self;
@@ -23,21 +23,21 @@ impl RetryPolicy {
     pub const fn max_attempts(&self) -> NonZeroU32;
     pub const fn base_delay(&self) -> Duration;
     pub const fn max_delay(&self) -> Duration;
-    /// 무작위 값을 더하기 전의 간격.
+    /// The delay before the random amount is added.
     pub fn backoff(&self, failed_attempts: u32) -> Duration;
-    /// 무작위 값을 더한 간격.
+    /// The delay with the random amount added.
     pub fn delay(&self, failed_attempts: u32) -> Duration;
 }
 
 impl Default for RetryPolicy { /* CORE-RETRY-1 */ }
 ```
 
-## 요구 사항
+## Requirements
 
-- **CORE-RETRY-1**: 기본 정책은 처음 한 번을 포함해 최대 3번, 간격 500ms에서 4초까지다. `none()`은 한 번만 보낸다.
-- **CORE-RETRY-2**: `n`번 실패한 뒤의 간격(`backoff(n)`)은 `base_delay × 2^(n-1)`이며 `max_delay`를 넘지 않는다. `base_delay`가 `max_delay`보다 길면 간격은 늘 `max_delay`다. 계산은 넘치지 않는다.
-- **CORE-RETRY-3**: `delay(n)`은 `backoff(n)`에 0~50%의 무작위 값을 더한 것이다. 여러 클라이언트의 재시도가 같은 순간에 몰리지 않게 하기 위해서이며, 암호학적 품질은 필요 없다.
+- **CORE-RETRY-1**: The default policy makes at most 3 attempts, counting the first, with delays from 500ms up to 4 seconds. `none()` sends once only.
+- **CORE-RETRY-2**: The delay after `n` failures (`backoff(n)`) is `base_delay × 2^(n-1)` and never exceeds `max_delay`. When `base_delay` is longer than `max_delay`, the delay is always `max_delay`. The calculation does not overflow.
+- **CORE-RETRY-3**: `delay(n)` is `backoff(n)` plus a random amount of 0–50%. This keeps the retries of several clients from landing at the same instant; cryptographic quality is not needed.
 
-## 열린 질문
+## Open questions
 
-- 기본값은 근거 없이 정한 값입니다. 장중에 호출 제한 거부가 얼마나 자주 나는지 측정한 뒤 조정합니다.
+- The defaults were chosen without evidence. They will be adjusted after measuring how often rate-limit rejections occur during market hours.

@@ -1,48 +1,48 @@
-# ADR-0003: 공통 인터페이스를 기능별 trait으로 나눈다
+# ADR-0003: Split the common interface into capability traits
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-증권사마다 제공하는 기능이 다릅니다. 실시간 시세를 제공하지 않거나 범위가 불분명한 곳이 있고([토스증권](../brokers/toss.md)), 모의투자에서 일부 기능이 빠지는 곳도 있습니다. 모든 기능을 trait 하나에 넣으면 지원하지 않는 메서드도 호출할 수 있게 되고, 그 사실은 장 중에 호출해 봐야 드러납니다.
+Brokers differ in the features they offer. Some provide no realtime data, or its scope is unclear ([Toss Securities](../brokers/toss.md)), and some leave features out of paper trading. If every feature goes into one trait, unsupported methods can still be called, and that only shows up when they are called during market hours.
 
-## 결정
+## Decision
 
-공통 인터페이스를 네 개의 trait으로 나눕니다.
+The common interface is split into four traits.
 
-| trait | 담는 것 |
+| Trait | Contents |
 |---|---|
-| `MarketData` | 현재가, 호가, 봉, 종목 정보 조회 |
-| `Account` | 잔고, 보유 종목, 주문 내역과 체결 내역 조회 |
-| `Trading` | 주문, 정정, 취소 |
-| `Realtime` | 실시간 체결, 호가, 내 주문의 체결 통보 |
+| `MarketData` | Quote, order book, candle and symbol information queries |
+| `Account` | Balance, position, order history and fill history queries |
+| `Trading` | Place, amend and cancel orders |
+| `Realtime` | Realtime trades, order book, and updates on your own orders |
 
-- `Trading`에는 계좌의 상태를 바꾸는 요청만 둡니다. 주문 내역과 체결 내역은 조회이므로 `Account`에 둡니다. 그래서 `Trading`을 구현하지 않는 클라이언트(실전 조회 전용, ADR-0006)도 자기 주문과 체결을 볼 수 있고, trait의 경계가 "다시 보내면 안 되는 요청"의 경계(ADR-0007)와 같아집니다.
-- 증권사 클라이언트는 지원하는 trait만 구현합니다. 지원하지 않는 기능을 쓰는 코드는 컴파일되지 않습니다.
-- trait 안에서 일부만 지원하지 않는 경우(특정 주문 유형, 특정 거래소, 모의투자에서 빠진 기능)는 네트워크 요청을 보내기 전에 `Unsupported` 오류를 돌려줍니다.
-- 무엇이 `Unsupported`인지 호출 전에 알 수 있도록, 각 클라이언트는 지원 범위를 값으로 조회하는 방법을 제공합니다. 이 방법은 trait을 추출하는 v0.2에서 만듭니다(ADR-0002).
-- 네 trait을 모두 구현한 타입을 가리키는 편의 trait `Broker`를 둡니다. `Broker`는 메서드를 추가하지 않습니다.
-- trait의 메서드는 `async fn`으로 선언하며 정적 디스패치가 기본입니다. 반환하는 future는 `Send`입니다.
-- 실행 중에 증권사를 고르는 사용을 위해 trait마다 `dyn`으로 쓸 수 있는 짝 trait(예: `DynTrading`)을 제공합니다. 짝 trait은 future를 박싱해 돌려주고, 원래 trait을 구현한 모든 타입에 자동으로 구현됩니다. 박싱 비용은 `dyn`을 쓰는 사용자만 치릅니다.
-- trait은 봉인하지 않습니다. 제3자가 다른 증권사를 구현할 수 있습니다.
-- 실전 주문 권한도 같은 방식으로 표현합니다. 권한이 없는 클라이언트는 `Trading`을 구현하지 않습니다(ADR-0006).
+- `Trading` holds only requests that change the state of the account. Order history and fill history are queries, so they go in `Account`. A client that does not implement `Trading` (live read-only, ADR-0006) can therefore still see its own orders and fills, and the trait boundary coincides with the boundary of "requests that must not be resent" (ADR-0007).
+- A broker client implements only the traits it supports. Code that uses an unsupported feature does not compile.
+- When only part of a trait is unsupported (a particular order type, a particular venue, a feature missing from paper trading), the call returns an `Unsupported` error before any network request is sent.
+- So that callers can know what is `Unsupported` before calling, each client provides a way to query its supported scope as a value. This is built in v0.2, when the traits are extracted (ADR-0002).
+- There is a convenience trait, `Broker`, for types that implement all four traits. `Broker` adds no methods.
+- Trait methods are declared as `async fn`, and static dispatch is the default. The returned futures are `Send`.
+- For callers that choose a broker at run time, each trait has a companion trait that can be used as `dyn` (for example `DynTrading`). The companion trait returns boxed futures and is implemented automatically for every type that implements the original trait. Only users of `dyn` pay the boxing cost.
+- The traits are not sealed. Third parties can implement other brokers.
+- Live order permission is expressed the same way. A client without the permission does not implement `Trading` (ADR-0006).
 
-## 검토한 대안
+## Alternatives considered
 
-- **trait 하나와 실행 중 오류**: 가장 단순하지만 지원 여부가 컴파일 시점에 드러나지 않습니다.
-- **trait 하나와 기능 조회 메서드**: 호출 전에 확인할 수는 있지만 확인을 강제하지 못합니다. 이 방식은 trait 안의 세부 차이에만 보조로 씁니다.
-- **주문 내역 조회를 `Trading`에 둠**: 주문과 그 결과 확인이 한 trait에 모이지만, 주문 권한이 없는 클라이언트가 자기 주문을 볼 수 없고 `Trading` 안에 재시도해도 되는 요청과 안 되는 요청이 섞입니다.
-- **메서드마다 trait 하나**: 정확하지만 전략 코드의 제약 조건이 길어집니다.
-- **모든 메서드가 박싱한 future를 반환**: trait 하나로 `dyn`까지 되지만, 정적 디스패치로 충분한 사용자도 호출마다 할당 비용을 치릅니다.
-- **trait 봉인**: 메서드를 자유롭게 추가할 수 있지만, hoga가 다루지 않는 증권사를 제3자가 구현할 수 없습니다.
+- **One trait and run-time errors**: the simplest, but support is not visible at compile time.
+- **One trait and a capability query method**: callers can check before calling, but nothing forces them to. This approach is used only as a supplement, for the finer differences within a trait.
+- **Putting the order history query in `Trading`**: placing an order and checking its result sit in one trait, but a client without order permission cannot see its own orders, and `Trading` ends up mixing requests that may be retried with requests that may not.
+- **One trait per method**: precise, but the bounds in strategy code grow long.
+- **Every method returns a boxed future**: one trait covers `dyn` as well, but users for whom static dispatch is enough pay an allocation on every call.
+- **Sealing the traits**: methods can be added freely, but third parties cannot implement brokers that hoga does not cover.
 
-## 결과
+## Consequences
 
-- 전략 코드는 필요한 trait만 요구하므로, 조회만 하는 프로그램은 실시간이 없는 증권사와도 동작합니다.
-- 기능이 두 trait에 걸치면 어느 쪽에 둘지 판단해야 합니다. 기준은 "그 기능을 지원하지 않는 증권사가 있을 때 무엇이 함께 빠지는가"입니다.
-- trait에 메서드를 추가하면 외부 구현이 깨집니다. 추가하는 메서드에는 기본 구현(`Unsupported` 반환)을 둡니다.
+- Strategy code asks only for the traits it needs, so a program that only queries also works with a broker that has no realtime data.
+- When a feature spans two traits, someone has to judge where it belongs. The test is "if a broker did not support this feature, what else would be missing along with it?".
+- Adding a method to a trait breaks external implementations. Added methods get a default implementation (returning `Unsupported`).
 
-## 열린 질문
+## Open questions
 
-- **`Realtime`의 추가 분리**: 시세 스트림과 내 주문 체결 통보는 인증과 연결이 다를 수 있습니다. 둘 중 하나만 제공하는 증권사가 확인되면 나눕니다.
+- **Splitting `Realtime` further**: the market data stream and the updates on your own orders may differ in authentication and connection. If a broker is found to offer only one of the two, the trait is split.

@@ -1,26 +1,26 @@
-# ADR-0013: MIT OR Apache-2.0으로 배포한다
+# ADR-0013: Release under MIT OR Apache-2.0
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-hoga는 다른 프로그램에 포함되어 쓰이는 라이브러리입니다. 라이선스는 기여를 받기 시작한 뒤에는 모든 기여자의 동의 없이 바꾸기 어려우므로 첫 코드가 들어가기 전에 정해야 합니다.
+hoga is a library that is used by being included in other programs. Once contributions start arriving, a license is hard to change without the consent of every contributor, so it has to be decided before the first code goes in.
 
-## 결정
+## Decision
 
-- 모든 크레이트를 `MIT OR Apache-2.0`으로 배포합니다. 사용자는 둘 중 하나를 골라 따릅니다.
-- 저장소 루트에 `LICENSE-MIT`와 `LICENSE-APACHE`를 두고, 각 크레이트의 `Cargo.toml`에 `license = "MIT OR Apache-2.0"`을 적습니다.
-- 기여는 별도 약정이 없는 한 같은 조건으로 제공된 것으로 봅니다. 이 문장을 기여 안내에 적습니다.
-- 증권사가 제공한 명세 파일과 예제 코드는 그 증권사의 조건을 따르므로 저장소에 복사해 넣지 않습니다. 명세에서 타입을 생성하는 경우, 생성에 쓰는 원본의 재배포 조건을 먼저 확인합니다.
+- Every crate is released under `MIT OR Apache-2.0`. Users choose either one and follow it.
+- `LICENSE-MIT` and `LICENSE-APACHE` are at the repository root, and each crate's `Cargo.toml` states `license = "MIT OR Apache-2.0"`.
+- Unless agreed otherwise, contributions are taken to be provided under the same terms. This sentence goes in the contributing guide.
+- Specification files and example code provided by a broker are subject to that broker's terms, so they are not copied into the repository. Where types are generated from a specification, the redistribution terms of the source used for generation are checked first.
 
-## 검토한 대안
+## Alternatives considered
 
-- **MIT만**: 가장 단순하지만 명시적인 특허 조항이 없습니다.
-- **Apache-2.0만**: 특허 조항이 있지만 GPLv2 프로젝트와 함께 쓸 수 없습니다.
-- **카피레프트 계열**: 개선이 공유되도록 강제할 수 있지만, 자동매매 프로그램에 포함해 쓰는 것을 꺼리게 만듭니다.
+- **MIT only**: the simplest, but it has no explicit patent clause.
+- **Apache-2.0 only**: it has a patent clause, but cannot be used together with GPLv2 projects.
+- **A copyleft license**: it can force improvements to be shared, but it makes people reluctant to include hoga in automated trading programs.
 
-## 결과
+## Consequences
 
-- Rust 생태계의 관례와 같아 의존성으로 받아들이기 쉽습니다.
-- 이중 라이선스이므로 의존하는 크레이트의 라이선스가 두 조건 모두와 호환되는지 확인해야 합니다. CI에서 의존성 라이선스를 검사합니다.
+- It matches the convention of the Rust ecosystem, so hoga is easy to accept as a dependency.
+- Because it is a dual license, the licenses of the crates hoga depends on have to be checked for compatibility with both. CI checks dependency licenses.

@@ -1,7 +1,8 @@
-//! 호출 제한기 (ADR-0009, `docs/spec/core-rate-limiter.md`).
+//! The rate limiter (ADR-0009, `docs/spec/core-rate-limiter.md`).
 //!
-//! 요청을 고르게 띄워 보낸다. 한도만큼 몰아서 보낸 뒤 쉬는 방식이 아니다. 기다리는
-//! 요청은 줄을 서고, 줄의 맨 앞만 다음 차례의 시각까지 잠든다. 백그라운드 작업은 없다.
+//! Requests are spaced evenly. The limiter does not send a burst up to the limit and then
+//! pause. Waiting requests form a queue, and only the head of the queue sleeps until the time
+//! of the next turn. There is no background task.
 
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
@@ -14,10 +15,11 @@ use tokio::time::Instant;
 use crate::error::{Error, ErrorKind, Result};
 use crate::shared::{Registered, SharedKey, SharedRegistry};
 
-/// 간격의 상한. 이보다 긴 간격은 호출 제한이라기보다 설정 실수로 본다.
+/// The upper bound on the interval. A longer interval is treated as a configuration mistake,
+/// not a rate limit.
 const MAX_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// 요청 사이에 두는 최소 간격. 0보다 길고 1시간 이하다.
+/// The minimum interval between requests. It is longer than zero and at most 1 hour.
 ///
 /// ```
 /// use std::num::NonZeroU32;
@@ -36,45 +38,48 @@ pub struct RateLimit {
 }
 
 impl RateLimit {
-    /// 요청 사이에 `interval`을 둔다.
+    /// Creates a limit that leaves `interval` between requests.
     ///
     /// # Errors
     ///
-    /// 간격이 0이거나 1시간보다 길면 [`ErrorKind::Configuration`] (CORE-RATE-6).
+    /// Returns [`ErrorKind::Configuration`] if the interval is zero or longer than 1 hour
+    /// (CORE-RATE-6).
     pub fn every(interval: Duration) -> Result<Self> {
         if interval.is_zero() || interval > MAX_INTERVAL {
             return Err(Error::new(
                 ErrorKind::Configuration,
-                "호출 간격은 0보다 길고 1시간 이하여야 합니다",
+                "rate limit interval must be longer than zero and at most 1 hour",
             ));
         }
         Ok(Self { interval })
     }
 
-    /// 1초에 `count`건이 나가도록 간격을 둔다.
+    /// Creates a limit whose interval lets `count` requests go out per second.
     #[must_use]
     pub fn per_second(count: NonZeroU32) -> Self {
         let interval = Duration::from_secs(1) / count.get();
         Self {
-            // 초당 10억 건을 넘으면 나눈 값이 0이 된다. 간격은 0이 될 수 없다.
+            // Above one billion per second the division yields zero. The interval must not be
+            // zero.
             interval: interval.max(Duration::from_nanos(1)),
         }
     }
 
-    /// 요청 사이의 간격.
+    /// Returns the interval between requests.
     #[must_use]
     pub fn interval(&self) -> Duration {
         self.interval
     }
 }
 
-/// 기다리는 요청 사이의 순서.
+/// The order among waiting requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Priority {
-    /// 조회.
+    /// Queries.
     Normal,
-    /// 주문, 정정, 취소. 기다리는 [`Normal`](Self::Normal)보다 먼저 나간다.
+    /// Order, amend and cancel requests. They go out before any waiting
+    /// [`Normal`](Self::Normal) request.
     Urgent,
 }
 
@@ -87,22 +92,22 @@ impl Priority {
     }
 }
 
-/// 바로 차례를 받을 수 없을 때의 동작.
+/// What to do when a turn is not available immediately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum WhenLimited {
-    /// 차례가 올 때까지 기다린다.
+    /// Wait until the turn comes.
     #[default]
     Wait,
-    /// 기다리지 않고 [`ErrorKind::RateLimited`] 오류를 돌려준다.
+    /// Do not wait; return an [`ErrorKind::RateLimited`] error.
     Reject,
 }
 
-/// 요청을 고르게 띄워 보내는 제한기.
+/// A rate limiter that spaces requests evenly.
 ///
-/// 복제본은 원본과 상태를 공유한다. [`shared`](Self::shared)로 만들면 같은 이름으로 만든
-/// 다른 제한기와도 상태를 공유하므로, 같은 키로 클라이언트를 여러 개 만들어도 합쳐서
-/// 한도를 넘지 않는다.
+/// A clone shares its state with the original. A limiter created with
+/// [`shared`](Self::shared) also shares its state with every other limiter created under the
+/// same name, so several clients created with the same key stay within the limit together.
 ///
 /// ```
 /// use std::time::Duration;
@@ -127,7 +132,7 @@ pub struct RateLimiter {
     mode: WhenLimited,
 }
 
-/// 제한하는지와, 제한한다면 그 상태.
+/// Whether the limiter limits at all and, if it does, its state.
 #[derive(Debug, Clone)]
 enum Spacing {
     Unlimited,
@@ -135,14 +140,15 @@ enum Spacing {
 }
 
 impl RateLimiter {
-    /// 같은 이름으로 만든 제한기와 상태를 공유하는 제한기 (CORE-RATE-20).
+    /// Creates a limiter that shares its state with the limiters created under the same name
+    /// (CORE-RATE-20).
     ///
-    /// 그 이름의 제한기가 이미 있고 간격이 다르면 둘 중 긴 간격을 함께 쓴다
-    /// (CORE-RATE-25).
+    /// If a limiter with that name already exists and its interval differs, both use the
+    /// longer of the two intervals (CORE-RATE-25).
     #[must_use]
     pub fn shared(key: SharedKey, limit: RateLimit) -> Self {
         let shared = REGISTRY.get_or_insert_with(&key, || Shared::new(limit));
-        // 방금 만든 상태라면 간격이 같으므로 아무 일도 하지 않는다.
+        // If the state was just created the intervals are equal, so this does nothing.
         shared.join(limit);
         Self {
             spacing: Spacing::Spaced(shared),
@@ -150,7 +156,8 @@ impl RateLimiter {
         }
     }
 
-    /// 누구와도 상태를 공유하지 않는 제한기. 테스트에 쓴다 (CORE-RATE-26).
+    /// Creates a limiter that shares its state with no one. Intended for tests
+    /// (CORE-RATE-26).
     #[must_use]
     pub fn isolated(limit: RateLimit) -> Self {
         Self {
@@ -159,7 +166,7 @@ impl RateLimiter {
         }
     }
 
-    /// 제한하지 않는 제한기. 테스트에 쓴다 (CORE-RATE-7).
+    /// Creates a limiter that does not limit. Intended for tests (CORE-RATE-7).
     #[must_use]
     pub fn unlimited() -> Self {
         Self {
@@ -168,16 +175,17 @@ impl RateLimiter {
         }
     }
 
-    /// 바로 차례를 받을 수 없을 때의 동작을 정한다.
+    /// Sets what to do when a turn is not available immediately.
     ///
-    /// 이 핸들과 그 복제본에만 적용된다. 상태를 공유하는 다른 핸들은 바뀌지 않는다.
+    /// This applies only to this handle and its clones. Other handles that share the state
+    /// are not affected.
     #[must_use]
     pub fn when_limited(mut self, mode: WhenLimited) -> Self {
         self.mode = mode;
         self
     }
 
-    /// 지금 쓰는 간격. 제한하지 않는 제한기면 `None`이다.
+    /// Returns the interval currently in use, or `None` if the limiter does not limit.
     #[must_use]
     pub fn limit(&self) -> Option<RateLimit> {
         match &self.spacing {
@@ -188,14 +196,15 @@ impl RateLimiter {
         }
     }
 
-    /// 차례를 기다리고, 기다린 시간을 돌려준다.
+    /// Waits for a turn and returns how long the wait was.
     ///
-    /// 이 future를 중간에 버리면 줄에서 빠지며 차례를 쓰지 않는다 (CORE-RATE-12).
+    /// If this future is dropped before it completes, the request leaves the queue and does
+    /// not use up a turn (CORE-RATE-12).
     ///
     /// # Errors
     ///
-    /// [`WhenLimited::Reject`]로 설정했고 바로 차례를 받을 수 없으면
-    /// [`ErrorKind::RateLimited`] (CORE-RATE-13).
+    /// Returns [`ErrorKind::RateLimited`] if the limiter is set to [`WhenLimited::Reject`]
+    /// and a turn is not available immediately (CORE-RATE-13).
     pub async fn acquire(&self, priority: Priority) -> Result<Duration> {
         let shared = match &self.spacing {
             Spacing::Unlimited => return Ok(Duration::ZERO),
@@ -214,7 +223,7 @@ impl RateLimiter {
                     return Err(Error::new(
                         ErrorKind::RateLimited,
                         format!(
-                            "호출 제한에 도달했습니다 (간격 {}ms). 요청을 보내지 않았습니다",
+                            "rate limit reached (interval {} ms); the request was not sent",
                             state.interval.as_millis()
                         ),
                     ));
@@ -235,22 +244,23 @@ impl RateLimiter {
         tracing::debug!(
             waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
             priority = priority.as_str(),
-            "호출 제한기에서 차례를 기다렸습니다"
+            "waited for a turn in the rate limiter"
         );
         Ok(waited)
     }
 }
 
-/// 이름과 제한기의 상태를 잇는 등록부.
+/// The registry that maps names to limiter state.
 static REGISTRY: LazyLock<SharedRegistry<Shared>> = LazyLock::new(SharedRegistry::new);
 
-/// `at`에서 `interval` 뒤. 간격은 1시간 이하라 넘치지 않지만, 넘쳐도 패닉하지 않는다.
+/// The instant `interval` after `at`. The interval is at most 1 hour, so this does not
+/// overflow, and if it did it would not panic.
 fn later(at: Instant, interval: Duration) -> Instant {
     at.checked_add(interval).unwrap_or(at)
 }
 
-/// 잠금을 얻는다. 잠근 채 패닉한 스레드가 있었어도 상태는 매 갱신이 한 번에 끝나므로
-/// 그대로 쓸 수 있다.
+/// Acquires the lock. Every update to the state completes in one step, so the state is still
+/// usable even if a thread panicked while holding the lock.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -273,7 +283,7 @@ impl Shared {
         }
     }
 
-    /// 다른 클라이언트가 같은 이름으로 들어올 때 간격을 맞춘다 (CORE-RATE-25).
+    /// Reconciles the interval when another client joins under the same name (CORE-RATE-25).
     fn join(&self, limit: RateLimit) {
         let mut state = lock(&self.state);
         if state.interval == limit.interval {
@@ -284,7 +294,7 @@ impl Shared {
             current_ms = u64::try_from(state.interval.as_millis()).unwrap_or(u64::MAX),
             requested_ms = u64::try_from(limit.interval.as_millis()).unwrap_or(u64::MAX),
             used_ms = u64::try_from(longer.as_millis()).unwrap_or(u64::MAX),
-            "같은 키의 제한기에 다른 호출 간격이 주어져 긴 쪽을 씁니다"
+            "limiters for the same key were given different intervals; using the longer one"
         );
         state.interval = longer;
     }
@@ -293,7 +303,7 @@ impl Shared {
 #[derive(Debug)]
 struct State {
     interval: Duration,
-    /// 다음 차례를 줄 수 있는 가장 이른 시각.
+    /// The earliest time at which the next turn can be granted.
     next: Instant,
     urgent: VecDeque<Waiter>,
     normal: VecDeque<Waiter>,
@@ -325,28 +335,30 @@ impl State {
         }
     }
 
-    /// 다음 차례를 받을 요청 (CORE-RATE-10, CORE-RATE-11).
+    /// The request that gets the next turn (CORE-RATE-10, CORE-RATE-11).
     fn head(&self) -> Option<&Waiter> {
         self.urgent.front().or_else(|| self.normal.front())
     }
 
-    /// 맨 앞의 요청에게 차례를 준다. 줄에서 빼고 다음 맨 앞을 깨운다.
+    /// Grants the turn to the request at the head: removes it from the queue and wakes the
+    /// new head.
     fn grant_head(&mut self, priority: Priority, now: Instant) {
         self.next = later(now, self.interval);
         self.queue(priority).pop_front();
         self.wake_head();
     }
 
-    /// 버려진 요청을 줄에서 뺀다. 그 때문에 맨 앞이 바뀌었으면 새 맨 앞을 깨운다.
+    /// Removes a dropped request from the queue. If that changed the head, wakes the new
+    /// head.
     ///
-    /// 번호는 줄마다 늘어나는 순서로 들어가므로 이분 탐색으로 찾는다.
+    /// Ids enter each queue in increasing order, so the request is found by binary search.
     fn cancel(&mut self, priority: Priority, id: u64) {
         let was_head = self.head().is_some_and(|head| head.id == id);
         let queue = self.queue(priority);
         let index = queue
             .binary_search_by_key(&id, |waiter| waiter.id)
             .ok()
-            // 번호가 한 바퀴 돌아 순서가 깨진 경우에만 여기에 온다.
+            // Reached only when the ids have wrapped around and the order is broken.
             .or_else(|| queue.iter().position(|waiter| waiter.id == id));
         if let Some(index) = index {
             queue.remove(index);
@@ -363,7 +375,7 @@ impl State {
     }
 }
 
-/// 줄에 선 요청 하나. 해제되면 줄에서 빠진다.
+/// One request waiting in the queue. When dropped, it leaves the queue.
 struct Ticket<'a> {
     shared: &'a Shared,
     id: u64,
@@ -400,7 +412,8 @@ impl Ticket<'_> {
                     self.granted = true;
                     return;
                 }
-                // 잠든 사이 더 급한 요청이 앞에 서면 깨어나 다시 판단한다.
+                // If a more urgent request moves ahead during the sleep, wake up and decide
+                // again.
                 Step::SleepUntil(deadline) => {
                     let _ = tokio::time::timeout_at(deadline, self.wake.notified()).await;
                 }

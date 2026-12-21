@@ -1,349 +1,349 @@
-# 한국투자증권
+# Korea Investment & Securities (KIS)
 
-- 개발자 포털: <https://apiportal.koreainvestment.com>
-- 공식 예제 저장소: <https://github.com/koreainvestment/open-trading-api>
+- Developer portal: <https://apiportal.koreainvestment.com>
+- Official example repository: <https://github.com/koreainvestment/open-trading-api>
 
-확인 수준의 뜻은 [README](README.md)를 봅니다. `공식`으로 표시한 값의 출처는 공식 예제 저장소의 `README.md`, `kis_devlp.yaml`, `examples_user/kis_auth.py`입니다(2026-11-30 기준 최신 커밋). 예제 코드의 주석과 상수에서 읽은 값이므로, 구현 전에 모의투자에서 실측해 다시 확인합니다.
+See the [README](README.md) for what the confidence levels mean. Values marked `Official` come from `README.md`, `kis_devlp.yaml` and `examples_user/kis_auth.py` in the official example repository (latest commit as of 2026-11-30). They were read from comments and constants in example code, so they are measured again on the paper server before implementation.
 
-공식 예제 저장소에는 라이선스가 명시되어 있지 않습니다. 코드와 설정 파일을 복사하지 않고 사실만 옮겨 적습니다(ADR-0013).
+The official example repository states no license. Code and configuration files are not copied; only facts are written down (ADR-0013).
 
-## 접속 주소
+## Endpoints
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 실전 REST | `https://openapi.koreainvestment.com:9443` | 공식 | 2026-12-17 |
-| 모의투자 REST | `https://openapivts.koreainvestment.com:29443` | 공식 | 2026-12-17 |
-| 실전 WebSocket | `ws://ops.koreainvestment.com:21000` | 공식 | 2026-12-17 |
-| 모의투자 WebSocket | `ws://ops.koreainvestment.com:31000` | 공식 | 2026-12-17 |
-| 위 두 WebSocket 포트의 암호화 | 평문만 받음. TLS 연결 시도는 응답 없이 시간 초과되고, 평문 WebSocket 연결 요청에는 `101 Switching Protocols`로 응답함 (인증 정보 없이 확인) | 실측 | 2026-12-17 |
-| 다른 주소나 포트의 `wss://` 제공 여부 | | 미확인 | |
+| Live REST | `https://openapi.koreainvestment.com:9443` | Official | 2026-12-17 |
+| Paper trading REST | `https://openapivts.koreainvestment.com:29443` | Official | 2026-12-17 |
+| Live WebSocket | `ws://ops.koreainvestment.com:21000` | Official | 2026-12-17 |
+| Paper trading WebSocket | `ws://ops.koreainvestment.com:31000` | Official | 2026-12-17 |
+| Encryption on the two WebSocket ports above | Plaintext only. A TLS connection attempt times out with no response, and a plaintext WebSocket connection request is answered with `101 Switching Protocols` (checked without credentials) | Measured | 2026-12-17 |
+| Whether `wss://` is offered on another address or port | | Unverified | |
 
-## 인증
+## Authentication
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 모의투자와 실전의 키 | 앱 키와 시크릿이 각각 따로 발급됨 | 공식 | 2026-12-17 |
-| 접근 토큰 유효 기간 | 발급 시각부터 24시간 | 실측(모의투자) | 2026-12-17 |
-| 접근 토큰 발급 제한 | 1분에 1회. 5초 뒤 다시 요청하면 HTTP 403, 오류 코드 `EGW00133` | 실측(모의투자) | 2026-12-17 |
-| 유효한 토큰이 있을 때 다시 발급을 요청하면 | 64초 뒤 요청에 같은 토큰과 같은 만료 일시를 돌려줌. 공식 예제의 주석은 이 동작이 6시간 동안이라고 함 | 실측(모의투자), 6시간은 공식 | 2026-12-17 |
-| 토큰 만료 시각 | 응답의 `access_token_token_expired`가 실제 만료 일시임 | 실측(모의투자) | 2026-12-17 |
-| 응답의 `expires_in` | 남은 시간이 아님. 기존 토큰을 다시 받았을 때도 86400이 옴 | 실측(모의투자) | 2026-12-17 |
-| 토큰 발급 시 알림 | 발급할 때마다 사용자에게 알림톡이 발송됨 | 공식 | 2026-12-17 |
-| 토큰 발급 응답 시간 | 장중 2.4초, 5.2초 (2회). 장외 0.13초, 연결을 포함해 0.9초 (2회) | 실측(모의투자) | 2026-12-18 |
-| 발급 6시간 뒤의 재발급 | 발급 8시간 18분 뒤에 요청하니 새 토큰과 새 만료 일시(요청 시각부터 24시간)를 돌려줌. 응답 시간 0.13초 | 실측(모의투자) | 2026-12-17 |
-| 새 토큰을 받은 뒤의 기존 토큰 | 계속 쓸 수 있음. 재발급 1초, 12초, 44초 뒤의 조회가 기존 토큰과 새 토큰 모두 성공. 재발급 10시간 32분 뒤(원래 만료 5시간 10분 전)에도 기존 토큰의 조회가 성공함. 원래 만료 일시 직전까지 유효한지는 미확인 | 실측(모의투자) | 2026-12-18 |
-| 토큰 안의 만료 시각 | 토큰은 점으로 나뉜 세 부분이며, 가운데 부분의 `exp`가 응답의 `access_token_token_expired`와 초 단위까지 같음(2개) | 실측(모의투자) | 2026-12-18 |
-| 만료된 토큰으로 요청하면 | HTTP 500, `rt_cd` `1`, `msg_cd` `EGW00123`, "기간이 만료된 token 입니다." 만료 31시간 뒤와 23시간 뒤의 토큰 2개가 같음. 만료 시각에 정확히 거부되기 시작하는지는 미확인 | 실측(모의투자) | 2026-12-19 |
-| 실시간 접속 키 발급 | REST의 `/oauth2/Approval`로 발급받음 | 공식 | 2026-12-17 |
-| 실시간 접속 키의 수명 | | 미확인 | |
-| HTS ID | 체결 통보 구독에 필요함 | 공식 | 2026-12-17 |
+| Keys for paper trading and live | The app key and app secret are issued separately for each | Official | 2026-12-17 |
+| Access token lifetime | 24 hours from the time of issuance | Measured (paper) | 2026-12-17 |
+| Access token issuance limit | Once per minute. A second request 5 seconds later gets HTTP 403 with error code `EGW00133` | Measured (paper) | 2026-12-17 |
+| Requesting issuance again while a valid token exists | A request 64 seconds later returns the same token and the same expiry time. A comment in the official example says this behaviour lasts 6 hours | Measured (paper); the 6 hours is Official | 2026-12-17 |
+| Token expiry time | `access_token_token_expired` in the response is the actual expiry time | Measured (paper) | 2026-12-17 |
+| `expires_in` in the response | Not the remaining time. It is 86400 even when an existing token is returned again | Measured (paper) | 2026-12-17 |
+| Notification on token issuance | A KakaoTalk notification is sent to the user on every issuance | Official | 2026-12-17 |
+| Token issuance response time | During market hours 2.4 s and 5.2 s (2 calls). Outside market hours 0.13 s, and 0.9 s including the connection (2 calls) | Measured (paper) | 2026-12-18 |
+| Reissuance 6 hours after issuance | A request 8 hours 18 minutes after issuance returned a new token and a new expiry time (24 hours from the time of the request). Response time 0.13 s | Measured (paper) | 2026-12-17 |
+| The old token after a new one is issued | It keeps working. Queries 1 second, 12 seconds and 44 seconds after reissuance succeeded with both the old and the new token. A query with the old token also succeeded 10 hours 32 minutes after reissuance (5 hours 10 minutes before its original expiry). Whether it stays valid right up to its original expiry time is unverified | Measured (paper) | 2026-12-18 |
+| Expiry time inside the token | The token has three dot-separated parts, and `exp` in the middle part equals `access_token_token_expired` in the response to the second (2 tokens) | Measured (paper) | 2026-12-18 |
+| A request with an expired token | HTTP 500, `rt_cd` `1`, `msg_cd` `EGW00123`, "기간이 만료된 token 입니다." (the token has expired). The same for 2 tokens, 31 hours and 23 hours past expiry. Whether rejection starts exactly at the expiry time is unverified | Measured (paper) | 2026-12-19 |
+| Realtime connection key issuance | Issued by REST `/oauth2/Approval` | Official | 2026-12-17 |
+| Lifetime of the realtime connection key | | Unverified | |
+| HTS ID | Required to subscribe to order updates | Official | 2026-12-17 |
 
-## 오류 응답
+## Error responses
 
-2026-12-17에 모의투자에서 실측했습니다.
+Measured on the paper server on 2026-12-17.
 
-| 사실 | 값 |
+| Fact | Value |
 |---|---|
-| 토큰 발급 오류의 형식 | HTTP 403, 본문에 `error_code`와 `error_description` |
-| API 요청 오류의 형식 | HTTP 500, 본문에 `rt_cd`(`1`), `msg_cd`, `msg1` |
-| API 요청 성공의 형식 | HTTP 200, `rt_cd`(`0`), `msg_cd`(`MCA00000`) |
-| `EGW00101` | 토큰 발급에서 `grant_type`이 틀림. "유효하지 않은 요청입니다." |
-| `EGW00103` | 앱 키가 틀림. "유효하지 않은 AppKey입니다." |
-| `EGW00104` | 시크릿이 비어 있음. "AppSecret은 필수입니다." |
-| `EGW00105` | 시크릿이 틀림. "유효하지 않은 AppSecret입니다." |
-| `EGW00121` | 토큰이 변조되었거나 형식이 아님. "유효하지 않은 token 입니다." |
-| `EGW00123` | 토큰이 만료됨. "기간이 만료된 token 입니다." (2026-12-19 실측) |
-| `EGW00133` | 토큰 발급 제한. "접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)" |
-| `EGW00201` | 호출 한도 초과. "초당 거래건수를 초과하였습니다." |
-| `EGW00205` | `authorization` 헤더 없음. "credentials_type이 유효하지 않습니다.(Bearer)" |
-| `EGW00102` | `appkey` 헤더 없음. "AppKey는 필수입니다." |
-| `EGW00304` | `appsecret` 헤더가 틀림. "고객식별키(법인 personalSeckey, 개인 appSecret)가 유효하지 않습니다." |
-| `EGW00203` | `tr_id` 헤더 없음. "OPS라우팅 중 오류가 발생했습니다." |
-| `EGW02006` | 모의투자에 없는 `tr_id`. "모의투자 TR 이 아닙니다." |
-| `OPSQ2001` | 필수 파라미터 없음. HTTP 200이고 `rt_cd`가 `2`. "ERROR INPUT FIELD NOT FOUND [필드 이름]" |
-| 없는 경로 | HTTP 404, 본문 없음 |
+| Format of a token issuance error | HTTP 403, with `error_code` and `error_description` in the body |
+| Format of an API request error | HTTP 500, with `rt_cd` (`1`), `msg_cd` and `msg1` in the body |
+| Format of an API request success | HTTP 200, `rt_cd` (`0`), `msg_cd` (`MCA00000`) |
+| `EGW00101` | Wrong `grant_type` in token issuance. "유효하지 않은 요청입니다." (invalid request) |
+| `EGW00103` | Wrong app key. "유효하지 않은 AppKey입니다." (invalid AppKey) |
+| `EGW00104` | Empty app secret. "AppSecret은 필수입니다." (AppSecret is required) |
+| `EGW00105` | Wrong app secret. "유효하지 않은 AppSecret입니다." (invalid AppSecret) |
+| `EGW00121` | The token was tampered with or is malformed. "유효하지 않은 token 입니다." (invalid token) |
+| `EGW00123` | The token has expired. "기간이 만료된 token 입니다." (measured on 2026-12-19) |
+| `EGW00133` | Token issuance limit. "접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)" (try issuing the access token again shortly; once per minute) |
+| `EGW00201` | Rate limit exceeded. "초당 거래건수를 초과하였습니다." (exceeded the number of transactions per second) |
+| `EGW00205` | No `authorization` header. "credentials_type이 유효하지 않습니다.(Bearer)" (credentials_type is invalid (Bearer)) |
+| `EGW00102` | No `appkey` header. "AppKey는 필수입니다." (AppKey is required) |
+| `EGW00304` | Wrong `appsecret` header. "고객식별키(법인 personalSeckey, 개인 appSecret)가 유효하지 않습니다." (the customer identification key (personalSeckey for corporations, appSecret for individuals) is invalid) |
+| `EGW00203` | No `tr_id` header. "OPS라우팅 중 오류가 발생했습니다." (an error occurred during OPS routing) |
+| `EGW02006` | A `tr_id` that does not exist on the paper server. "모의투자 TR 이 아닙니다." (not a paper trading TR) |
+| `OPSQ2001` | A required parameter is missing. HTTP 200 with `rt_cd` `2`. "ERROR INPUT FIELD NOT FOUND [field name]" |
+| A path that does not exist | HTTP 404, no body |
 
-## HTTP 동작
+## HTTP behaviour
 
-2026-12-17 16:20(장 마감 뒤)에 모의투자에서 실측했습니다.
+Measured on the paper server on 2026-12-17 at 16:20 (after the market close).
 
-| 사실 | 값 |
+| Fact | Value |
 |---|---|
-| HTTP 버전 | HTTP/1.1만 지원. TLS 협상에서 HTTP/2를 고르지 않음 |
-| TLS 버전 | TLS 1.3으로 연결됨 |
-| 연결 재사용 | 1.3초 뒤 같은 연결로 보낸 요청이 정상 처리됨 |
-| 유휴 연결 | 약 5초 뒤 서버가 끊음 (장중 실측) |
-| 오류 응답 뒤의 연결 | HTTP 500 응답에는 `connection: close`가 붙음. 서버가 그 연결을 닫음 |
-| 성공 응답의 헤더 | `tr_id`(요청과 같은 값), `tr_cont`(이번 조회에서는 빈 값), `gt_uid`(요청마다 다른 32자) |
-| 응답 본문 형식 | `content-type: application/json` |
-| `rt_cd`의 값 | 성공 `0`, 오류 `1`과 `2`를 봄. 오류가 HTTP 200으로 오는 경우가 있음 |
-| `custtype` 헤더 | 없어도 시세 조회가 됨. 공식 예제는 `P`를 보냄 |
-| **없는 종목의 현재가 조회** | **오류가 아님.** `000000`과 `ZZ` 모두 HTTP 200, `rt_cd` `0`으로 응답하며 `output`의 항목 수만 정상(80개)보다 적음(72개) |
-| 새 연결의 비용 | TCP와 TLS 연결에 24~67ms, 중앙값 25ms (2026-12-17 21:41, 8회). 같은 측정에서 요청 하나의 응답 시간은 새 연결과 재사용 연결 모두 중앙값 16ms |
-| 응답 시간 | 장 마감 뒤에는 18~140ms. 장중 한도 측정 때는 절반 가까이가 3~5초였음. 원인이 장중 부하인지 한도 초과 뒤의 지연인지는 미확인 |
-| 연속 조회에서의 `tr_cont` 값 | 아래 "당일 주문 조회"와 "잔고 조회" |
-| 주문 요청에 `hashkey` 헤더가 필요한지 | 필요 없음. 헤더 없이 보낸 주문, 정정, 취소가 모두 접수됨(모의투자, 2026-12-21). 공식 예제도 이 헤더를 붙이는 줄을 주석으로 꺼 두었음 |
+| HTTP version | HTTP/1.1 only. HTTP/2 is not selected in TLS negotiation |
+| TLS version | The connection uses TLS 1.3 |
+| Connection reuse | A request sent on the same connection 1.3 seconds later was processed normally |
+| Idle connections | The server closes them after about 5 seconds (measured during market hours) |
+| The connection after an error response | An HTTP 500 response carries `connection: close`. The server closes that connection |
+| Headers of a success response | `tr_id` (same value as the request), `tr_cont` (empty in this query), `gt_uid` (32 characters, different for every request) |
+| Response body format | `content-type: application/json` |
+| Values of `rt_cd` | Success `0`; errors `1` and `2` were seen. Some errors arrive as HTTP 200 |
+| `custtype` header | Market data queries work without it. The official example sends `P` |
+| **Quote query for a symbol that does not exist** | **Not an error.** Both `000000` and `ZZ` get HTTP 200 with `rt_cd` `0`; only the number of fields in `output` is smaller (72) than normal (80) |
+| Cost of a new connection | 24–67 ms for the TCP and TLS connection, median 25 ms (2026-12-17 21:41, 8 times). In the same measurement the response time of a single request had a median of 16 ms on both new and reused connections |
+| Response time | 18–140 ms after the market close. In the rate limit measurements during market hours, close to half took 3–5 seconds. Whether the cause is load during market hours or a delay after exceeding the limit is unverified |
+| `tr_cont` values in paginated queries | See "Today's orders" and "Balance query" below |
+| Whether order requests need the `hashkey` header | Not needed. Place, amend and cancel requests sent without the header were all accepted (paper, 2026-12-21). The official example also has the line that adds this header commented out |
 
-## 계좌
+## Accounts
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 계좌번호 형식 | 앞 8자리와 뒤 2자리(상품 코드) | 공식 | 2026-12-17 |
-| 상품 코드 | `01` 종합, `03` 국내 선물옵션, `08` 해외 선물옵션, `22` 개인연금, `29` 퇴직연금 | 공식 | 2026-12-17 |
-| 모의투자 계좌 | 실전 계좌와 다른 번호가 발급됨 | 공식 | 2026-12-17 |
+| Account number format | The first 8 digits and the last 2 digits (the product code) | Official | 2026-12-17 |
+| Product code | `01` general, `03` domestic futures and options, `08` overseas futures and options, `22` personal pension, `29` retirement pension | Official | 2026-12-17 |
+| Paper account | It is issued a different number from the live account | Official | 2026-12-17 |
 
-### 잔고 조회
+### Balance query
 
-`GET /uapi/domestic-stock/v1/trading/inquire-balance`. 2026-12-20 00:30(장외)에 모의투자에서 실측했습니다. 계좌에 보유 종목이 없었습니다. `공식`의 출처는 공식 예제 저장소의 `examples_llm/domestic_stock/inquire_balance/`입니다(커밋 `d8c7f79`, 2025-09-17).
+`GET /uapi/domestic-stock/v1/trading/inquire-balance`. Measured on the paper server on 2026-12-20 at 00:30 (outside market hours). The account held no positions. The source for `Official` is `examples_llm/domestic_stock/inquire_balance/` in the official example repository (commit `d8c7f79`, 2025-09-17).
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| `tr_id` | 모의투자 `VTTC8434R`, 실전 `TTTC8434R`. 모의투자에 실전 값을 보내면 HTTP 500, `EGW02006` | 모의투자는 실측, 실전은 공식 | 2026-12-20 |
-| 쿼리 항목 | `CANO`, `ACNT_PRDT_CD`, `AFHR_FLPR_YN`, `OFL_YN`, `INQR_DVSN`, `UNPR_DVSN`, `FUND_STTL_ICLD_YN`, `FNCG_AMT_AUTO_RDPT_YN`, `PRCS_DVSN`, `CTX_AREA_FK100`, `CTX_AREA_NK100`. `N`, 빈 값, `02`, `01`, `N`, `N`, `00`, 빈 값, 빈 값으로 보내 성공 | 실측(모의투자) | 2026-12-20 |
-| 쿼리 값의 뜻 | `AFHR_FLPR_YN`: `N` 기본, `Y` 시간외 단일가, `X` NXT. `INQR_DVSN`: `01` 대출일별, `02` 종목별. `PRCS_DVSN`: `00` 전일 매매 포함, `01` 미포함 | 공식 | 2026-12-20 |
-| 성공 응답 | HTTP 200, `rt_cd` `0`, `msg_cd` `20310000`, `msg1` "모의투자 조회가 완료되었습니다."(뒤에 공백이 붙음). 현재가 조회의 `MCA00000`과 다름 | 실측(모의투자) | 2026-12-20 |
-| 응답의 최상위 항목 | `ctx_area_fk100`, `ctx_area_nk100`, `output1`, `output2`, `rt_cd`, `msg_cd`, `msg1` | 실측(모의투자) | 2026-12-20 |
-| `output1` | 보유 종목의 배열. 보유 종목이 없으면 빈 배열 | 실측(모의투자) | 2026-12-20 |
-| `output1`의 항목 | `pdno`, `prdt_name`, `trad_dvsn_name`, `bfdy_buy_qty`, `bfdy_sll_qty`, `thdt_buyqty`, `thdt_sll_qty`, `hldg_qty`, `ord_psbl_qty`, `pchs_avg_pric`, `pchs_amt`, `prpr`, `evlu_amt`, `evlu_pfls_amt`, `evlu_pfls_rt`, `evlu_erng_rt`, `loan_dt`, `loan_amt`, `stln_slng_chgs`, `expd_dt`, `fltt_rt`, `bfdy_cprs_icdc`, `item_mgna_rt_name`, `grta_rt_name`, `sbst_pric`, `stck_loan_unpr` | 공식 | 2026-12-20 |
-| `output1`의 값 | 모두 문자열. `pdno` 6자, `prdt_name`은 앞뒤 공백 없음("삼성전자"), `trad_dvsn_name` "현금". 수량과 금액(`hldg_qty`, `ord_psbl_qty`, `pchs_amt`, `prpr`, `evlu_amt`)은 정수 표기. `pchs_avg_pric`은 소수 4자리(`178500.0000`). `evlu_pfls_amt`는 손실이면 `-`가 붙은 정수(`-100`). `evlu_pfls_rt`는 소수 2자리 백분율(`-0.06`), `evlu_erng_rt`와 `fltt_rt`는 소수 8자리 | 실측(모의투자) | 2026-12-21 |
-| `output2` | 항목이 하나인 배열. 객체가 아님 | 실측(모의투자) | 2026-12-20 |
-| `output2`의 항목 | 24개. 모두 문자열. `asst_icdc_erng_rt`만 소수(8자리)이고 `fncg_gld_auto_rdpt_yn`은 빈 문자열, 나머지는 정수 표기 | 실측(모의투자) | 2026-12-20 |
-| 연속 조회 위치 | 보유 종목이 없을 때 `ctx_area_fk100`과 `ctx_area_nk100`은 공백 100자 | 실측(모의투자) | 2026-12-20 |
-| 응답의 `tr_cont` 헤더 | 다음 쪽이 없을 때, 보유 종목이 없으면 `E`, 1개 있으면 `D` | 실측(모의투자) | 2026-12-21 |
-| 연속 조회 | 응답의 `tr_cont`가 `M`이나 `F`이면 다음 쪽이 있음. 요청 헤더 `tr_cont`를 `N`으로, 응답의 두 위치 값을 쿼리에 넣어 다시 요청 | 공식 | 2026-12-20 |
-| 한 쪽의 크기 | 모의투자 20건, 실전 50건 | 공식 | 2026-12-20 |
-| 수량 0인 보유 종목 | 당일 전량 매도한 종목이 수량 0으로 보일 수 있고 며칠 뒤 사라짐 | 공식 | 2026-12-20 |
-| 없는 계좌(`CANO` `00000000`) | HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2000`, "ERROR : INPUT INVALID_CHECK_ACNO" | 실측(모의투자) | 2026-12-20 |
-| `CANO` 항목 없음 | HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2001`, "ERROR : INPUT_FIELD_NAME CANO" | 실측(모의투자) | 2026-12-20 |
-| 틀린 상품 코드(`99`) | 정상 응답과 같음. 모의투자는 상품 코드를 검사하지 않는 것으로 보임 | 실측(모의투자), 해석은 추정 | 2026-12-20 |
-| 응답 시간 | 0.05~0.09초 (장외, 4회) | 실측(모의투자) | 2026-12-20 |
+| `tr_id` | Paper `VTTC8434R`, live `TTTC8434R`. Sending the live value to the paper server gets HTTP 500, `EGW02006` | Paper is Measured, live is Official | 2026-12-20 |
+| Query fields | `CANO`, `ACNT_PRDT_CD`, `AFHR_FLPR_YN`, `OFL_YN`, `INQR_DVSN`, `UNPR_DVSN`, `FUND_STTL_ICLD_YN`, `FNCG_AMT_AUTO_RDPT_YN`, `PRCS_DVSN`, `CTX_AREA_FK100`, `CTX_AREA_NK100`. Succeeded when sent as `N`, empty, `02`, `01`, `N`, `N`, `00`, empty, empty | Measured (paper) | 2026-12-20 |
+| Meaning of the query values | `AFHR_FLPR_YN`: `N` default, `Y` after-hours single-price session, `X` NXT. `INQR_DVSN`: `01` by loan date, `02` by symbol. `PRCS_DVSN`: `00` includes the previous day's trades, `01` excludes them | Official | 2026-12-20 |
+| Success response | HTTP 200, `rt_cd` `0`, `msg_cd` `20310000`, `msg1` "모의투자 조회가 완료되었습니다." (paper trading query completed), followed by a trailing space. Differs from `MCA00000` in the quote query | Measured (paper) | 2026-12-20 |
+| Top-level fields of the response | `ctx_area_fk100`, `ctx_area_nk100`, `output1`, `output2`, `rt_cd`, `msg_cd`, `msg1` | Measured (paper) | 2026-12-20 |
+| `output1` | An array of positions. An empty array when there are no positions | Measured (paper) | 2026-12-20 |
+| Fields of `output1` | `pdno`, `prdt_name`, `trad_dvsn_name`, `bfdy_buy_qty`, `bfdy_sll_qty`, `thdt_buyqty`, `thdt_sll_qty`, `hldg_qty`, `ord_psbl_qty`, `pchs_avg_pric`, `pchs_amt`, `prpr`, `evlu_amt`, `evlu_pfls_amt`, `evlu_pfls_rt`, `evlu_erng_rt`, `loan_dt`, `loan_amt`, `stln_slng_chgs`, `expd_dt`, `fltt_rt`, `bfdy_cprs_icdc`, `item_mgna_rt_name`, `grta_rt_name`, `sbst_pric`, `stck_loan_unpr` | Official | 2026-12-20 |
+| Values of `output1` | All strings. `pdno` is 6 characters, `prdt_name` has no leading or trailing whitespace ("삼성전자", Samsung Electronics), `trad_dvsn_name` is "현금" (cash). Quantities and amounts (`hldg_qty`, `ord_psbl_qty`, `pchs_amt`, `prpr`, `evlu_amt`) are written as integers. `pchs_avg_pric` has 4 decimal places (`178500.0000`). `evlu_pfls_amt` is an integer with a leading `-` for a loss (`-100`). `evlu_pfls_rt` is a percentage with 2 decimal places (`-0.06`); `evlu_erng_rt` and `fltt_rt` have 8 decimal places | Measured (paper) | 2026-12-21 |
+| `output2` | An array with one element. Not an object | Measured (paper) | 2026-12-20 |
+| Fields of `output2` | 24. All strings. Only `asst_icdc_erng_rt` is a decimal (8 places), `fncg_gld_auto_rdpt_yn` is an empty string, and the rest are written as integers | Measured (paper) | 2026-12-20 |
+| Continuation position | With no positions, `ctx_area_fk100` and `ctx_area_nk100` are 100 spaces each | Measured (paper) | 2026-12-20 |
+| `tr_cont` header of the response | When there is no next page: `E` with no positions, `D` with 1 position | Measured (paper) | 2026-12-21 |
+| Continuation | There is a next page when `tr_cont` in the response is `M` or `F`. Request again with the request header `tr_cont` set to `N` and the two position values from the response in the query | Official | 2026-12-20 |
+| Page size | Paper 20 rows, live 50 rows | Official | 2026-12-20 |
+| Positions with quantity 0 | A symbol sold in full that day can appear with quantity 0, and disappears a few days later | Official | 2026-12-20 |
+| An account that does not exist (`CANO` `00000000`) | HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2000`, "ERROR : INPUT INVALID_CHECK_ACNO" | Measured (paper) | 2026-12-20 |
+| No `CANO` field | HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2001`, "ERROR : INPUT_FIELD_NAME CANO" | Measured (paper) | 2026-12-20 |
+| Wrong product code (`99`) | Same as a normal response. The paper server appears not to check the product code | Measured (paper); the interpretation is an inference | 2026-12-20 |
+| Response time | 0.05–0.09 s (outside market hours, 4 calls) | Measured (paper) | 2026-12-20 |
 
-## 호출 제한
+## Rate limits
 
-| 사실 | 값 | 확인 수준 | 확인일 | 출처 |
+| Fact | Value | Confidence | Verified on | Source |
 |---|---|---|---|---|
-| 공식 예제의 호출 간격 | 실전 0.05초, 모의투자 0.5초 (초당 20건, 2건에 해당) | 공식 | 2026-12-17 | `kis_auth.py` |
-| 실전 호출 한도 | 초당 20건 | 2차 | 2026-12-17 | [인프런 질문](https://www.inflearn.com/en/community/questions/1830612) |
-| 모의투자 호출 한도 | 초당 5건이라는 글이 있으나 공식 예제의 간격(초당 2건)과 다름 | 2차 | 2026-12-17 | [인프런 질문](https://www.inflearn.com/en/community/questions/1830612) |
-| 한도 초과 시 응답 | HTTP 500, `rt_cd` `1`, `msg_cd` `EGW00201` | 실측(모의투자) | 2026-12-17 | 아래 실측 기록 |
-| 모의투자 동시 호출 | 동시에 8건을 보내면 2건만 성공 | 실측(모의투자) | 2026-12-17 | 아래 실측 기록 |
-| 한도를 세는 방식 | 시계의 초 경계에 맞춘 고정 구간이 아님. 초 경계를 사이에 둔 두 묶음도 합쳐서 제한됨 | 실측(모의투자) | 2026-12-17 | 아래 실측 기록 |
-| 한도를 세는 시점 | 보낸 시각이 아니라 서버가 처리한 시각으로 보임. 서버가 일부 요청을 3~5초 늦게 처리하며, 그 요청이 뒤에 보낸 요청과 겹쳐 거부됨 | 실측(모의투자), 해석은 추정 | 2026-12-17 | 아래 실측 기록 |
-| 안전한 호출 간격 | 응답을 받은 뒤 1초를 두고 한 번에 하나씩 보내면 12건 모두 성공. 500ms 간격은 순차로 보내도 12건 중 1~2건이 거부됨 | 실측(모의투자) | 2026-12-17 | 아래 실측 기록 |
-| 장외의 안전한 호출 간격 | 응답을 기다리지 않고 전송 시각 기준 1초 간격으로 보내면 30건 모두 성공. 500ms 간격은 15건 중 3건이 `EGW00201`로 거부됨. 응답은 모두 0.15초 안 | 실측(모의투자) | 2026-12-17 | 아래 장외 실측 기록 |
-| 실전 환경의 한도와 세는 방식 | | 미확인 | | |
-| 한도가 기능별로 다른지 | | 미확인 | | |
-| 한도가 키 단위인지 계좌 단위인지 | | 미확인 | | |
+| Call interval in the official example | Live 0.05 s, paper 0.5 s (equivalent to 20 and 2 requests per second) | Official | 2026-12-17 | `kis_auth.py` |
+| Live rate limit | 20 requests per second | Secondary | 2026-12-17 | [Inflearn question](https://www.inflearn.com/en/community/questions/1830612) |
+| Paper rate limit | One post says 5 requests per second, but that differs from the interval in the official example (2 requests per second) | Secondary | 2026-12-17 | [Inflearn question](https://www.inflearn.com/en/community/questions/1830612) |
+| Response when the limit is exceeded | HTTP 500, `rt_cd` `1`, `msg_cd` `EGW00201` | Measured (paper) | 2026-12-17 | Measurements below |
+| Concurrent calls on the paper server | When 8 requests are sent at once, only 2 succeed | Measured (paper) | 2026-12-17 | Measurements below |
+| How the limit is counted | Not in fixed windows aligned to clock-second boundaries. Two bursts on either side of a second boundary are also counted together | Measured (paper) | 2026-12-17 | Measurements below |
+| When a request is counted | It appears to be the time the server processed it, not the time it was sent. The server processes some requests 3–5 seconds late, and those requests overlap with requests sent later and are rejected | Measured (paper); the interpretation is an inference | 2026-12-17 | Measurements below |
+| Safe call interval | Sending one request at a time and waiting 1 second after each response, all 12 succeed. At a 500 ms interval, 1–2 of 12 are rejected even when sent sequentially | Measured (paper) | 2026-12-17 | Measurements below |
+| Safe call interval outside market hours | Sending at a 1-second interval measured from send time, without waiting for responses, all 30 succeed. At a 500 ms interval, 3 of 15 are rejected with `EGW00201`. Every response arrived within 0.15 s | Measured (paper) | 2026-12-17 | Off-hours measurements below |
+| The limit and how it is counted in the live environment | | Unverified | | |
+| Whether the limit differs by feature | | Unverified | | |
+| Whether the limit is per key or per account | | Unverified | | |
 
-### 실측 기록 (2026-12-17, 모의투자, 장중 14:36~14:45)
+### Measurements (2026-12-17, paper, market hours 14:36–14:45)
 
-국내 주식 현재가 조회(`FHKST01010100`, 종목 `005930`)를 약 150건 호출했습니다. 묶음마다 12건 이하라 표본이 작습니다.
+The domestic stock quote query (`FHKST01010100`, symbol `005930`) was called about 150 times. Each batch had 12 requests or fewer, so the sample is small.
 
-| 보낸 방식 | 성공 |
+| How the requests were sent | Succeeded |
 |---|---|
-| 동시에 8건 | 2/8 |
-| 2건을 보내고 500ms 뒤 2건 (8회 반복) | 회마다 4건 중 2~3건 |
-| 동시 진행, 전송 간격 600ms | 9/12 |
-| 동시 진행, 전송 간격 500ms | 10/12 |
-| 동시 진행, 전송 간격 400ms | 5/12 |
-| 동시 진행, 전송 간격 250ms | 7/12 |
-| 순차, 응답 완료 후 0ms | 9/12 |
-| 순차, 응답 완료 후 500ms | 10/12 |
-| 순차, 전송 시각 기준 500ms | 11/12 |
-| 순차, 응답 완료 후 1000ms | 12/12 |
+| 8 at once | 2/8 |
+| 2 requests, then 2 more 500 ms later (repeated 8 times) | 2–3 of 4 each time |
+| Concurrent, send interval 600 ms | 9/12 |
+| Concurrent, send interval 500 ms | 10/12 |
+| Concurrent, send interval 400 ms | 5/12 |
+| Concurrent, send interval 250 ms | 7/12 |
+| Sequential, 0 ms after the response completes | 9/12 |
+| Sequential, 500 ms after the response completes | 10/12 |
+| Sequential, 500 ms measured from send time | 11/12 |
+| Sequential, 1000 ms after the response completes | 12/12 |
 
-- 응답 시간은 두 무리로 나뉩니다. 10~300ms이거나 3~5초입니다. 전체의 절반 가까이가 느린 쪽이었습니다.
-- 서버는 요청 없이 열려 있는 연결을 약 5초 뒤에 끊습니다. 미리 열어 둔 연결로 4.8초 뒤에 보낸 요청부터 응답 없이 연결이 닫혔습니다.
+- Response times fall into two groups: 10–300 ms or 3–5 seconds. Close to half of all responses were in the slow group.
+- The server closes a connection that is open with no requests after about 5 seconds. Starting with a request sent 4.8 seconds later on a connection opened in advance, the connection was closed with no response.
 
-### 장외 실측 기록 (2026-12-17, 모의투자, 22:55~22:57)
+### Off-hours measurements (2026-12-17, paper, 22:55–22:57)
 
-같은 조회를 응답을 기다리지 않고 일정한 간격으로 보냈습니다.
+The same query was sent at a fixed interval without waiting for responses.
 
-| 보낸 방식 | 성공 |
+| How the requests were sent | Succeeded |
 |---|---|
-| 동시 진행, 전송 간격 1000ms (2회) | 15/15, 15/15 |
-| 동시 진행, 전송 간격 500ms | 12/15 |
+| Concurrent, send interval 1000 ms (2 runs) | 15/15, 15/15 |
+| Concurrent, send interval 500 ms | 12/15 |
 
-- 장중과 달리 3~5초 걸리는 응답이 하나도 없었습니다. 장중의 "전송 간격 1초, 응답을 기다리지 않음"은 아직 재지 않았습니다.
+- Unlike during market hours, no response took 3–5 seconds. "Send interval 1 second, without waiting for responses" has not yet been measured during market hours.
 
-### hoga의 기본값
+### hoga defaults
 
-모의투자의 기본 호출 간격은 1초입니다. 500ms는 장중에도 장외에도 일부가 거부됩니다. 실전의 기본 호출 간격은 실측 전까지 공식 예제의 값인 50ms입니다.
+The default call interval for paper trading is 1 second. At 500 ms some requests are rejected both during and outside market hours. Until it is measured, the default call interval for live is 50 ms, the value in the official example.
 
-## 거래소와 주문
+## Venues and orders
 
-| 사실 | 값 | 확인 수준 | 확인일 | 출처 |
+| Fact | Value | Confidence | Verified on | Source |
 |---|---|---|---|---|
-| 주문의 거래소 구분 필드 | `EXCG_ID_DVSN_CD`, 값은 `KRX`, `NXT`, `SOR` | 2차 | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/kis-api-order-tr-id-tttc0012u-new-old-2026) |
-| 정정·취소의 거래소 구분 | 같은 필드가 필요하며 원주문의 거래소를 넣음 | 2차 | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/kis-api-order-tr-id-tttc0012u-new-old-2026) |
-| 주문 TR 번호 | 신·구 번호가 다르며 구 번호를 쓰는 예제가 많다고 함 | 2차 | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/kis-api-order-tr-id-tttc0012u-new-old-2026) |
-| 클라이언트가 붙이는 주문 식별자나 중복 방지 키 | | 미확인 | | |
-| 시세 조회의 거래소 구분 방법 | 쿼리의 `FID_COND_MRKT_DIV_CODE`. `J`(KRX), `NX`(NXT), `UN`(통합) | 실측(모의투자) | 2026-12-18 | 아래 "현재가 조회" |
-| 모의투자에서 NXT와 SOR 지원 여부 | 시세 조회는 NXT와 통합을 지원함. 주문은 NXT를 거부하고(`41050000`), `SOR`은 접수하지만 KRX 주문이 됨 | 실측(모의투자) | 2026-12-21 | 아래 "현재가 조회", "주문" |
+| Venue field of an order | `EXCG_ID_DVSN_CD`, with the values `KRX`, `NXT`, `SOR` | Secondary | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/kis-api-order-tr-id-tttc0012u-new-old-2026) |
+| Venue for amend and cancel | The same field is required and takes the venue of the original order | Secondary | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/kis-api-order-tr-id-tttc0012u-new-old-2026) |
+| Order TR numbers | The new and old numbers differ, and many examples are said to use the old ones | Secondary | 2026-12-17 | [AlgoLab](https://algolab.co.kr/blog/kis-api-order-tr-id-tttc0012u-new-old-2026) |
+| A client-assigned order identifier or deduplication key | | Unverified | | |
+| How market data queries select the venue | `FID_COND_MRKT_DIV_CODE` in the query. `J` (KRX), `NX` (NXT), `UN` (consolidated) | Measured (paper) | 2026-12-18 | "Quote" below |
+| Whether the paper server supports NXT and SOR | Market data queries support NXT and consolidated. Orders reject NXT (`41050000`); `SOR` is accepted but becomes a KRX order | Measured (paper) | 2026-12-21 | "Quote" and "Placing orders" below |
 
-### 주문
+### Placing orders
 
-2026-12-21 장중(09:11~09:18)에 모의투자에서 삼성전자(005930)로 확인했습니다. 요청 형식의 출처는 공식 저장소 [`examples_llm/domestic_stock/order_cash/`](https://github.com/koreainvestment/open-trading-api/tree/main/examples_llm/domestic_stock/order_cash)(커밋 `f098dc7`)입니다.
+Verified on the paper server with Samsung Electronics (005930) on 2026-12-21 during market hours (09:11–09:18). The source for the request format is [`examples_llm/domestic_stock/order_cash/`](https://github.com/koreainvestment/open-trading-api/tree/main/examples_llm/domestic_stock/order_cash) in the official repository (commit `f098dc7`).
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 요청 | `POST /uapi/domestic-stock/v1/trading/order-cash`. 본문은 JSON이고 항목 이름은 대문자 | 실측(모의투자) | 2026-12-21 |
-| `tr_id` | 모의투자 매수 `VTTC0012U`, 매도 `VTTC0011U`. 실전은 `TTTC0012U`, `TTTC0011U` | 모의투자는 실측, 실전은 공식 | 2026-12-21 |
-| 본문 항목 | `CANO`, `ACNT_PRDT_CD`, `PDNO`, `ORD_DVSN`, `ORD_QTY`, `ORD_UNPR`, `EXCG_ID_DVSN_CD`, `SLL_TYPE`, `CNDT_PRIC`. 수량과 가격도 문자열. 접수된 주문은 모두 `SLL_TYPE`과 `CNDT_PRIC`을 빈 문자열로 보낸 것임. 두 항목을 뺀 요청은 거부되는 주문(수량 0)으로만 보내 봤고 같은 거부를 받음 | 실측(모의투자) | 2026-12-21 |
-| `ORD_DVSN` | `00` 지정가(조회에서는 "보통가"), `01` 시장가. 시장가는 `ORD_UNPR`을 `0`으로 보냄. 모르는 값(`99`)은 `40970000` "모의투자에서 제공하지 않는 주문유형입니다." | 실측(모의투자) | 2026-12-21 |
-| 접수 응답 | HTTP 200, `rt_cd` `0`, `msg_cd`는 매수 `40600000`("모의투자 매수주문이 완료 되었습니다."), 매도 `40590000`. `output`은 객체이고 항목은 `KRX_FWDG_ORD_ORGNO`(5자), `ODNO`(10자, 앞을 0으로 채움), `ORD_TMD`(6자, 시분초), `SOR_ODNO`(빈 문자열) | 실측(모의투자) | 2026-12-21 |
-| 접수 응답의 뜻 | 접수일 뿐 체결이 아님. 시장가 주문도 같은 응답이며 체결 여부는 당일 주문 조회로 앎 | 실측(모의투자) | 2026-12-21 |
-| 거부 응답 | HTTP 200, `rt_cd` `1`, `output` 없음. `msg_cd`는 숫자 8자. 일부 입력 검사는 HTTP 500과 `IGW…` 코드 | 실측(모의투자) | 2026-12-21 |
-| 거부된 주문 | 접수되지 않음. 거부 14건을 보낸 앞뒤로 당일 주문 조회의 행이 접수된 3건만큼만 늘었고 거부 수량(`rjct_qty`)은 모두 0 | 실측(모의투자) | 2026-12-21 |
-| 거부 코드 | 수량 0: `41020000`. 호가 단위 위반: `40030000`. 상·하한가 밖: `40270000`. 없는 종목: `40070000`("매매불가 종목"). 주문 가능 금액 부족: `40250000`. 보유하지 않은 종목 매도: `40240000`. 음수나 소수 수량: HTTP 500 `IGW00013`. 토큰과 다른 계좌: HTTP 500 `IGW00002` "인증 시점의 계좌번호와 요청 계좌번호가 일치하지 않습니다." | 실측(모의투자) | 2026-12-21 |
-| 거래소 값 | `NXT`는 `41050000` "모의투자에서 대체거래소 서비스를 제공하지 않습니다."로 거부. `SOR`, 모르는 값(`XXX`), 항목 없음은 모두 접수되고 조회에서 `KRX`로 나옴. 모의투자는 `NXT`만 가려내고 나머지는 KRX로 처리하는 것으로 보임 | 실측(모의투자), 해석은 추정 | 2026-12-21 |
-| 응답 시간 | 0.4~5초, 한 번은 10초. 3~5초가 자주 나옴 | 실측(모의투자) | 2026-12-21 |
+| Request | `POST /uapi/domestic-stock/v1/trading/order-cash`. The body is JSON and its field names are uppercase | Measured (paper) | 2026-12-21 |
+| `tr_id` | Paper buy `VTTC0012U`, sell `VTTC0011U`. Live is `TTTC0012U`, `TTTC0011U` | Paper is Measured, live is Official | 2026-12-21 |
+| Body fields | `CANO`, `ACNT_PRDT_CD`, `PDNO`, `ORD_DVSN`, `ORD_QTY`, `ORD_UNPR`, `EXCG_ID_DVSN_CD`, `SLL_TYPE`, `CNDT_PRIC`. Quantity and price are strings too. Every accepted order was sent with `SLL_TYPE` and `CNDT_PRIC` as empty strings. A request without those two fields was tried only with an order that gets rejected (quantity 0), and it got the same rejection | Measured (paper) | 2026-12-21 |
+| `ORD_DVSN` | `00` limit ("보통가", ordinary price, in queries), `01` market. A market order sends `ORD_UNPR` as `0`. An unknown value (`99`) gets `40970000` "모의투자에서 제공하지 않는 주문유형입니다." (order type not offered in paper trading) | Measured (paper) | 2026-12-21 |
+| Accepted response | HTTP 200, `rt_cd` `0`; `msg_cd` is `40600000` for a buy ("모의투자 매수주문이 완료 되었습니다.", paper trading buy order completed) and `40590000` for a sell. `output` is an object with the fields `KRX_FWDG_ORD_ORGNO` (5 characters), `ODNO` (10 characters, zero-padded on the left), `ORD_TMD` (6 characters, hours, minutes and seconds), `SOR_ODNO` (empty string) | Measured (paper) | 2026-12-21 |
+| Meaning of the accepted response | Accepted only, not a fill. A market order gets the same response, and whether it filled is learned from today's orders | Measured (paper) | 2026-12-21 |
+| Rejected response | HTTP 200, `rt_cd` `1`, no `output`. `msg_cd` is 8 digits. Some input checks answer with HTTP 500 and an `IGW…` code | Measured (paper) | 2026-12-21 |
+| Rejected orders | Not accepted. Before and after sending 14 rejected orders, the rows in today's orders grew only by the 3 accepted orders, and the rejected quantity (`rjct_qty`) was 0 in all of them | Measured (paper) | 2026-12-21 |
+| Rejection codes | Quantity 0: `41020000`. Tick size violation: `40030000`. Outside the upper or lower price limit: `40270000`. Symbol that does not exist: `40070000` ("매매불가 종목", symbol cannot be traded). Not enough funds available for the order: `40250000`. Selling a symbol that is not held: `40240000`. Negative or fractional quantity: HTTP 500 `IGW00013`. An account different from the token's: HTTP 500 `IGW00002` "인증 시점의 계좌번호와 요청 계좌번호가 일치하지 않습니다." (the account number at authentication does not match the account number in the request) | Measured (paper) | 2026-12-21 |
+| Venue values | `NXT` is rejected with `41050000` "모의투자에서 대체거래소 서비스를 제공하지 않습니다." (paper trading does not offer the ATS service). `SOR`, an unknown value (`XXX`) and a missing field are all accepted and appear as `KRX` in queries. The paper server appears to single out `NXT` and treat everything else as KRX | Measured (paper); the interpretation is an inference | 2026-12-21 |
+| Response time | 0.4–5 seconds, and 10 seconds once. 3–5 seconds is common | Measured (paper) | 2026-12-21 |
 
-### 정정과 취소
+### Amending and cancelling
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 요청 | `POST /uapi/domestic-stock/v1/trading/order-rvsecncl`, `tr_id` 모의투자 `VTTC0013U`(실전 `TTTC0013U`) | 모의투자는 실측, 실전은 공식 | 2026-12-21 |
-| 본문 항목 | `CANO`, `ACNT_PRDT_CD`, `KRX_FWDG_ORD_ORGNO`, `ORGN_ODNO`, `ORD_DVSN`, `RVSE_CNCL_DVSN_CD`(`01` 정정, `02` 취소), `ORD_QTY`, `ORD_UNPR`, `QTY_ALL_ORD_YN`(`Y` 남은 수량 전부, `N` 일부), `EXCG_ID_DVSN_CD` | 실측(모의투자) | 2026-12-21 |
-| 접수 응답 | 주문과 같은 모양. `msg_cd`는 정정 `40620000`, 취소 `40630000` | 실측(모의투자) | 2026-12-21 |
-| 정정의 결과 | 새 주문번호가 생김. 원주문은 남은 수량이 줄고, 새 주문의 `orgn_odno`가 원주문을 가리킴. 그 뒤의 정정과 취소는 새 번호로 해야 하며 원주문 번호로 하면 `40330000` | 실측(모의투자) | 2026-12-21 |
-| 취소의 결과 | 취소도 새 주문번호를 받고 조회에 별도의 행(`cncl_yn` `Y`, 가격 0)으로 남음. 원주문은 남은 수량이 줄고 `cncl_cfrm_qty`가 늚 | 실측(모의투자) | 2026-12-21 |
-| 전부(`Y`) | 정정도 취소도 `ORD_QTY`를 `0`으로 보내면 남은 수량 전부에 적용됨(2주 주문의 정정으로 확인). `Y`와 함께 남은 수량보다 적은 수량을 보내도 남은 수량 전부가 정정됨 | 실측(모의투자) | 2026-12-21 |
-| 일부(`N`) | `ORD_QTY`만큼만 적용됨. 3주 주문에서 1주를 정정하면 새 주문 1주가 생기고 원주문에 2주가 남음 | 실측(모의투자) | 2026-12-21 |
-| 거부 코드 | 남은 수량이 없음(이미 취소됨, 이미 정정됨, 일부인데 수량 0): `40330000` "정정/취소할 수량이 없습니다." 같은 가격으로 정정: `40410000`. 남은 수량보다 많이 정정: `40420000`. 호가 단위 위반: `40030000` | 실측(모의투자) | 2026-12-21 |
-| 취소의 거래소 값 | KRX 주문을 `NXT`로 취소해도 접수됨. 모의투자는 이 값을 검사하지 않는 것으로 보임 | 실측(모의투자), 해석은 추정 | 2026-12-21 |
-| 정정·취소 가능 주문 조회(`inquire-psbl-rvsecncl`) | 모의투자에 없음. `VTTC0084R`로 요청하면 `OPSQ0002` "없는 서비스 코드 입니다" | 실측(모의투자) | 2026-12-21 |
+| Request | `POST /uapi/domestic-stock/v1/trading/order-rvsecncl`, `tr_id` paper `VTTC0013U` (live `TTTC0013U`) | Paper is Measured, live is Official | 2026-12-21 |
+| Body fields | `CANO`, `ACNT_PRDT_CD`, `KRX_FWDG_ORD_ORGNO`, `ORGN_ODNO`, `ORD_DVSN`, `RVSE_CNCL_DVSN_CD` (`01` amend, `02` cancel), `ORD_QTY`, `ORD_UNPR`, `QTY_ALL_ORD_YN` (`Y` all of the remaining quantity, `N` part of it), `EXCG_ID_DVSN_CD` | Measured (paper) | 2026-12-21 |
+| Accepted response | Same shape as for placing an order. `msg_cd` is `40620000` for an amend and `40630000` for a cancel | Measured (paper) | 2026-12-21 |
+| Result of an amend | A new order number is created. The remaining quantity of the original order decreases, and `orgn_odno` of the new order points to the original order. Later amends and cancels must use the new number; using the original order's number gets `40330000` | Measured (paper) | 2026-12-21 |
+| Result of a cancel | A cancel also gets a new order number and stays in queries as a separate row (`cncl_yn` `Y`, price 0). The remaining quantity of the original order decreases and its `cncl_cfrm_qty` increases | Measured (paper) | 2026-12-21 |
+| All (`Y`) | For both amend and cancel, sending `ORD_QTY` as `0` applies to all of the remaining quantity (verified by amending a 2-share order). With `Y`, sending a quantity smaller than the remaining quantity still amends all of the remaining quantity | Measured (paper) | 2026-12-21 |
+| Part (`N`) | Applies only to `ORD_QTY`. Amending 1 share of a 3-share order creates a new order for 1 share and leaves 2 shares on the original order | Measured (paper) | 2026-12-21 |
+| Rejection codes | No remaining quantity (already cancelled, already amended, or part with quantity 0): `40330000` "정정/취소할 수량이 없습니다." (no quantity to amend or cancel). Amend to the same price: `40410000`. Amend more than the remaining quantity: `40420000`. Tick size violation: `40030000` | Measured (paper) | 2026-12-21 |
+| Venue value of a cancel | Cancelling a KRX order with `NXT` is still accepted. The paper server appears not to check this value | Measured (paper); the interpretation is an inference | 2026-12-21 |
+| Query for orders that can be amended or cancelled (`inquire-psbl-rvsecncl`) | Does not exist on the paper server. A request with `VTTC0084R` gets `OPSQ0002` "없는 서비스 코드 입니다" (no such service code) | Measured (paper) | 2026-12-21 |
 
-### 당일 주문 조회
+### Today's orders
 
-요청 형식의 출처는 공식 저장소 `examples_llm/domestic_stock/inquire_daily_ccld/`(커밋 `f098dc7`)입니다.
+The source for the request format is `examples_llm/domestic_stock/inquire_daily_ccld/` in the official repository (commit `f098dc7`).
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 요청 | `GET /uapi/domestic-stock/v1/trading/inquire-daily-ccld`, `tr_id` 모의투자 `VTTC0081R`(실전 `TTTC0081R`). 3개월보다 오래된 기간은 다른 `tr_id`(`VTSC9215R`, `CTSC9215R`) | 모의투자의 `VTTC0081R`은 실측, 나머지는 공식 | 2026-12-21 |
-| 쿼리 항목 | `CANO`, `ACNT_PRDT_CD`, `INQR_STRT_DT`, `INQR_END_DT`(`YYYYMMDD`), `SLL_BUY_DVSN_CD`(`00` 전체, `01` 매도, `02` 매수), `PDNO`, `CCLD_DVSN`(`00` 전체, `01` 체결, `02` 미체결), `INQR_DVSN`(`00` 역순, `01` 정순), `INQR_DVSN_3`(`00` 전체), `ORD_GNO_BRNO`, `ODNO`, `INQR_DVSN_1`, `CTX_AREA_FK100`, `CTX_AREA_NK100` | 실측(모의투자) | 2026-12-21 |
-| 응답 | `output1`은 주문의 배열, `output2`는 합계의 객체(배열이 아님. 잔고 조회와 다름). 주문이 없으면 `rt_cd` `0`, `msg_cd` `70070000` "조회할 내역(자료)이 없습니다.", `output1`은 빈 배열 | 실측(모의투자) | 2026-12-21 |
-| `output1`의 항목 | 36개, 모두 문자열. `ord_dt`, `ord_gno_brno`(5자, 주문 응답의 `KRX_FWDG_ORD_ORGNO`와 같은 값), `odno`(10자), `orgn_odno`(원주문이 없으면 `0000000000`), `ord_dvsn_name`("보통가", "시장가"), `ord_dvsn_cd`, `sll_buy_dvsn_cd`(`01` 매도, `02` 매수), `sll_buy_dvsn_cd_name`, `pdno`, `prdt_name`, `ord_qty`, `ord_unpr`(시장가와 취소는 `0`), `ord_tmd`(6자), `tot_ccld_qty`, `avg_prvs`, `tot_ccld_amt`, `cncl_yn`, `cncl_cfrm_qty`, `rmn_qty`, `rjct_qty`, `excg_id_dvsn_cd`, `infm_tmd` 등 | 실측(모의투자) | 2026-12-21 |
-| 체결된 주문 | 시장가 매수 1주: `tot_ccld_qty` `1`, `avg_prvs`와 `tot_ccld_amt`가 체결 가격, `rmn_qty` `0`. 주문 2초 뒤 조회에서 체결돼 있었음 | 실측(모의투자) | 2026-12-21 |
-| `ODNO`로 거르기 | 그 주문 하나만 나옴. 앞의 0을 떼고 보내도 같음 | 실측(모의투자) | 2026-12-21 |
-| 미체결만(`02`) | 남은 수량이 있는 주문만 나옴. 모두 취소된 뒤에는 빈 배열 | 실측(모의투자) | 2026-12-21 |
-| 한 쪽의 크기 | 15건 | 실측(모의투자) | 2026-12-21 |
-| 연속 조회 | 주문이 18건일 때 첫 쪽이 15건, `tr_cont` `F`, `msg_cd` `20312000`. `ctx_area_nk100`은 15자와 공백으로 100자, `ctx_area_fk100`은 공백 100자. 요청 헤더 `tr_cont: N`과 두 위치 값을 넣어 다시 요청하면 나머지 3건과 `tr_cont` `D`가 옴. 위치 값의 공백을 잘라 보내도, 헤더 `tr_cont` 없이 위치 값만 보내도 같은 결과 | 실측(모의투자) | 2026-12-21 |
-| 조회 시간 초과 | 조회 20여 회 중 한 번은 10초 안에 응답이 오지 않았음 | 실측(모의투자) | 2026-12-21 |
+| Request | `GET /uapi/domestic-stock/v1/trading/inquire-daily-ccld`, `tr_id` paper `VTTC0081R` (live `TTTC0081R`). Periods older than 3 months use a different `tr_id` (`VTSC9215R`, `CTSC9215R`) | Paper `VTTC0081R` is Measured, the rest is Official | 2026-12-21 |
+| Query fields | `CANO`, `ACNT_PRDT_CD`, `INQR_STRT_DT`, `INQR_END_DT` (`YYYYMMDD`), `SLL_BUY_DVSN_CD` (`00` all, `01` sell, `02` buy), `PDNO`, `CCLD_DVSN` (`00` all, `01` filled, `02` unfilled), `INQR_DVSN` (`00` newest first, `01` oldest first), `INQR_DVSN_3` (`00` all), `ORD_GNO_BRNO`, `ODNO`, `INQR_DVSN_1`, `CTX_AREA_FK100`, `CTX_AREA_NK100` | Measured (paper) | 2026-12-21 |
+| Response | `output1` is an array of orders and `output2` is an object of totals (not an array, unlike the balance query). With no orders: `rt_cd` `0`, `msg_cd` `70070000` "조회할 내역(자료)이 없습니다." (no records to show), and `output1` is an empty array | Measured (paper) | 2026-12-21 |
+| Fields of `output1` | 36, all strings. `ord_dt`, `ord_gno_brno` (5 characters, the same value as `KRX_FWDG_ORD_ORGNO` in the order response), `odno` (10 characters), `orgn_odno` (`0000000000` when there is no original order), `ord_dvsn_name` ("보통가", "시장가" (market price)), `ord_dvsn_cd`, `sll_buy_dvsn_cd` (`01` sell, `02` buy), `sll_buy_dvsn_cd_name`, `pdno`, `prdt_name`, `ord_qty`, `ord_unpr` (`0` for market orders and cancels), `ord_tmd` (6 characters), `tot_ccld_qty`, `avg_prvs`, `tot_ccld_amt`, `cncl_yn`, `cncl_cfrm_qty`, `rmn_qty`, `rjct_qty`, `excg_id_dvsn_cd`, `infm_tmd` and others | Measured (paper) | 2026-12-21 |
+| A filled order | Market buy of 1 share: `tot_ccld_qty` `1`, `avg_prvs` and `tot_ccld_amt` are the fill price, `rmn_qty` `0`. It was already filled in a query 2 seconds after the order | Measured (paper) | 2026-12-21 |
+| Filtering by `ODNO` | Only that one order is returned. The same when the leading zeros are stripped | Measured (paper) | 2026-12-21 |
+| Unfilled only (`02`) | Only orders with a remaining quantity are returned. An empty array after all of them are cancelled | Measured (paper) | 2026-12-21 |
+| Page size | 15 rows | Measured (paper) | 2026-12-21 |
+| Continuation | With 18 orders, the first page has 15 rows, `tr_cont` `F`, `msg_cd` `20312000`. `ctx_area_nk100` is 15 characters padded with spaces to 100, and `ctx_area_fk100` is 100 spaces. Requesting again with the request header `tr_cont: N` and the two position values returns the remaining 3 rows and `tr_cont` `D`. The result is the same when the spaces are trimmed from the position values, and when only the position values are sent without the `tr_cont` header | Measured (paper) | 2026-12-21 |
+| Query timeout | In one of some 20 queries, no response arrived within 10 seconds | Measured (paper) | 2026-12-21 |
 
-## 현재가 조회
+## Quote
 
-`GET /uapi/domestic-stock/v1/quotations/inquire-price`, `tr_id` `FHKST01010100`. 2026-12-18 00:45(장외)에 모의투자에서 실측했습니다.
+`GET /uapi/domestic-stock/v1/quotations/inquire-price`, `tr_id` `FHKST01010100`. Measured on the paper server on 2026-12-18 at 00:45 (outside market hours).
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 응답의 항목 수 | `output`에 80개. 모든 값이 문자열 | 실측(모의투자) | 2026-12-18 |
-| 시장 구분 `FID_COND_MRKT_DIV_CODE` | `J`(KRX), `NX`(NXT), `UN`(통합) 모두 모의투자에서 HTTP 200, `rt_cd` `0`으로 응답. `NX`와 `UN`은 항목이 78개 | 실측(모의투자) | 2026-12-18 |
-| 거래소별 값의 차이 | 같은 시각의 삼성전자 누적 거래량이 `J` 1755만, `NX` 1008만, `UN` 2764만 주. 통합은 두 거래소의 합 | 실측(모의투자) | 2026-12-18 |
-| 전일 대비 `prdy_vrss` | 부호가 붙어 옴. 오른 종목은 `6800`, 내린 종목은 `-110` | 실측(모의투자) | 2026-12-18 |
-| 전일 대비 부호 `prdy_vrss_sign` | 오른 종목 `2`, 내린 종목 `5`. 나머지 값의 뜻은 미확인 | 실측(모의투자) | 2026-12-18 |
-| 소수가 오는 항목 | 등락률 `prdy_ctrt`(`3.91`), 가중 평균가 `wghn_avrg_stck_prc`(`178311.97`), `per`, `pbr`, `eps` 등 | 실측(모의투자) | 2026-12-18 |
-| 영문자가 섞인 종목 코드 | `0000J0`(ETF)이 정상 조회됨 | 실측(모의투자) | 2026-12-18 |
-| 없는 종목 | HTTP 200, `rt_cd` `0`. `000000`, `999999`, `ZZ` 모두 같음. `stck_shrn_iscd`(종목 코드), `prdy_vrss_sign` 등 8개 항목이 없고(72개), 가격과 거래량 항목은 모두 `0` | 실측(모의투자) | 2026-12-18 |
-| 고른 거래소에서 거래되지 않는 종목 | 없는 종목과 같은 모양. ETF `0000J0`은 `J`와 `UN`에서 조회되고 `NX`에서는 종목 코드가 없는 응답이 옴 | 실측(모의투자) | 2026-12-18 |
-| 틀린 시장 구분 | `ZZ`, 빈 값, 소문자 `j` 모두 HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2001` | 실측(모의투자) | 2026-12-18 |
-| 상한가 `stck_mxpr`, 하한가 `stck_llam`, 기준가 `stck_sdpr` | 기준가 174000일 때 226000과 121800. 기준가의 ±30%를 호가 단위로 맞춘 값과 일치 | 실측(모의투자) | 2026-12-18 |
-| 현재가, 기준가, 전일 대비의 관계 | `stck_prpr` − `stck_sdpr` = `prdy_vrss` (180800 − 174000 = 6800) | 실측(모의투자) | 2026-12-18 |
-| 응답의 시각 | 시세의 기준 시각을 알려 주는 항목이 없음 | 실측(모의투자) | 2026-12-18 |
-| 장중과 장외의 차이, 거래 정지 종목의 모습 | | 미확인 | |
+| Number of fields in the response | 80 in `output`. Every value is a string | Measured (paper) | 2026-12-18 |
+| Market code `FID_COND_MRKT_DIV_CODE` | `J` (KRX), `NX` (NXT) and `UN` (consolidated) all get HTTP 200 with `rt_cd` `0` on the paper server. `NX` and `UN` have 78 fields | Measured (paper) | 2026-12-18 |
+| Differences between venues | At the same moment, the cumulative volume of Samsung Electronics was 17.55 million shares for `J`, 10.08 million for `NX` and 27.64 million for `UN`. Consolidated is the sum of the two venues | Measured (paper) | 2026-12-18 |
+| Change from the previous close `prdy_vrss` | Arrives signed. `6800` for a symbol that rose, `-110` for one that fell | Measured (paper) | 2026-12-18 |
+| Sign of the change from the previous close `prdy_vrss_sign` | `2` for a symbol that rose, `5` for one that fell. The meaning of the other values is unverified | Measured (paper) | 2026-12-18 |
+| Fields that carry decimals | Change rate `prdy_ctrt` (`3.91`), weighted average price `wghn_avrg_stck_prc` (`178311.97`), `per`, `pbr`, `eps` and others | Measured (paper) | 2026-12-18 |
+| Symbol codes that contain letters | `0000J0` (an ETF) is returned normally | Measured (paper) | 2026-12-18 |
+| A symbol that does not exist | HTTP 200, `rt_cd` `0`. The same for `000000`, `999999` and `ZZ`. 8 fields including `stck_shrn_iscd` (symbol code) and `prdy_vrss_sign` are missing (72 fields), and the price and volume fields are all `0` | Measured (paper) | 2026-12-18 |
+| A symbol that does not trade on the selected venue | Same shape as a symbol that does not exist. The ETF `0000J0` is returned for `J` and `UN`, and `NX` returns a response with no symbol code | Measured (paper) | 2026-12-18 |
+| Wrong market code | `ZZ`, an empty value and lowercase `j` all get HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2001` | Measured (paper) | 2026-12-18 |
+| Upper price limit `stck_mxpr`, lower price limit `stck_llam`, base price `stck_sdpr` | 226000 and 121800 when the base price is 174000. They match ±30% of the base price rounded to the tick size | Measured (paper) | 2026-12-18 |
+| Relation between the last price, the base price and the change from the previous close | `stck_prpr` − `stck_sdpr` = `prdy_vrss` (180800 − 174000 = 6800) | Measured (paper) | 2026-12-18 |
+| Time in the response | No field gives the time the quote refers to | Measured (paper) | 2026-12-18 |
+| Differences between market hours and outside market hours; how a halted symbol looks | | Unverified | |
 
-## 호가창 조회
+## Order book
 
-`GET /uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn`, `tr_id` `FHKST01010200`(모의투자와 실전이 같음). 2026-12-21 12:00(장중)에 모의투자에서 실측했습니다.
+`GET /uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn`, `tr_id` `FHKST01010200` (the same for paper and live). Measured on the paper server on 2026-12-21 at 12:00 (during market hours).
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 쿼리 | `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_ISCD` | 공식 예제, 실측(모의투자) | 2026-12-21 |
-| 응답의 모양 | `output1`(호가, 71개 항목)과 `output2`(예상 체결, 13개 항목). 둘 다 객체이고 모든 값이 문자열 | 실측(모의투자) | 2026-12-21 |
-| 호가의 단계 | 매도 `askp1`~`askp10`, 매수 `bidp1`~`bidp10`. 잔량은 `askp_rsqn1`~`10`, `bidp_rsqn1`~`10`. 1단계가 최우선 호가(매도는 가장 낮은 가격, 매수는 가장 높은 가격) | 실측(모의투자) | 2026-12-21 |
-| 이름이 비슷한 항목 | 잔량 증감 `askp_rsqn_icdc1`~`10`, `bidp_rsqn_icdc1`~`10`. 음수가 옴(`-2000`) | 실측(모의투자) | 2026-12-21 |
-| 총잔량 | `total_askp_rsqn`, `total_bidp_rsqn`. 한국거래소 응답에서 매도 총잔량이 10단계 잔량의 합과 같았음(197229) | 실측(모의투자) | 2026-12-21 |
-| 호가 시각 `aspr_acpt_hour` | `HHMMSS`만 있고 날짜가 없음(`120103`) | 실측(모의투자) | 2026-12-21 |
-| 시장 구분 | `J`, `NX`, `UN` 모두 HTTP 200, `rt_cd` `0`. 항목 수가 같음. 같은 시각 삼성전자의 매도 총잔량이 `NX` 21만, `UN` 44만 주 | 실측(모의투자) | 2026-12-21 |
-| 없는 종목 | HTTP 200, `rt_cd` `0`. `output1`이 빈 객체 `{}`이고 `output2`에서 `stck_shrn_iscd` 등 3개 항목이 빠짐 | 실측(모의투자) | 2026-12-21 |
-| 장이 열리지 않은 때의 응답, 호가가 없는 단계의 값, 동시호가 시간의 모습 | | 미확인 | |
+| Query | `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_ISCD` | Official example, Measured (paper) | 2026-12-21 |
+| Shape of the response | `output1` (levels, 71 fields) and `output2` (expected trade, 13 fields). Both are objects and every value is a string | Measured (paper) | 2026-12-21 |
+| Levels | Asks `askp1` to `askp10`, bids `bidp1` to `bidp10`. Quantities are `askp_rsqn1` to `10` and `bidp_rsqn1` to `10`. Level 1 is the best level (the lowest price for asks, the highest price for bids) | Measured (paper) | 2026-12-21 |
+| Fields with similar names | Quantity change `askp_rsqn_icdc1` to `10`, `bidp_rsqn_icdc1` to `10`. Negative values occur (`-2000`) | Measured (paper) | 2026-12-21 |
+| Total quantity | `total_askp_rsqn`, `total_bidp_rsqn`. In a KRX response the total ask quantity equalled the sum of the quantities of the 10 levels (197229) | Measured (paper) | 2026-12-21 |
+| Order book time `aspr_acpt_hour` | Only `HHMMSS`, with no date (`120103`) | Measured (paper) | 2026-12-21 |
+| Market code | `J`, `NX` and `UN` all get HTTP 200, `rt_cd` `0`. The number of fields is the same. At the same moment the total ask quantity of Samsung Electronics was 210,000 shares for `NX` and 440,000 for `UN` | Measured (paper) | 2026-12-21 |
+| A symbol that does not exist | HTTP 200, `rt_cd` `0`. `output1` is an empty object `{}` and 3 fields including `stck_shrn_iscd` are missing from `output2` | Measured (paper) | 2026-12-21 |
+| The response when the market is not open; the value of a level with no orders; how the call auction period looks | | Unverified | |
 
-## 봉 조회
+## Candles
 
-2026-12-21 11:58~12:30(장중)에 모의투자에서 삼성전자(`005930`)로 실측했습니다.
+Measured on the paper server with Samsung Electronics (`005930`) on 2026-12-21 at 11:58–12:30 (during market hours).
 
-### 일, 주, 월, 년 봉
+### Daily, weekly, monthly and yearly candles
 
-`GET /uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice`, `tr_id` `FHKST03010100`(모의투자와 실전이 같음).
+`GET /uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice`, `tr_id` `FHKST03010100` (the same for paper and live).
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 쿼리 | `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_ISCD`, `FID_INPUT_DATE_1`(시작), `FID_INPUT_DATE_2`(끝), `FID_PERIOD_DIV_CODE`(`D`, `W`, `M`, `Y`), `FID_ORG_ADJ_PRC`(`0` 수정주가, `1` 원주가) | 공식 예제, 실측(모의투자) | 2026-12-21 |
-| 응답의 모양 | `output1`(종목의 현재 요약, 객체 30개 항목)과 `output2`(봉의 배열, 줄마다 13개 항목). 모든 값이 문자열 | 실측(모의투자) | 2026-12-21 |
-| 한 번에 오는 개수 | 최대 100개. 끝 날짜에서 과거로 100개이며 시작 쪽이 잘림 | 실측(모의투자) | 2026-12-21 |
-| 순서 | 최근 봉부터 | 실측(모의투자) | 2026-12-21 |
-| 연속 조회 | 응답 헤더 `tr_cont`가 비어 있음. 100개에서 잘려도 다음 쪽을 알려 주지 않음. 끝 날짜를 가장 이른 봉의 전날로 옮겨 다시 물으면 겹치지 않고 이어짐(일, 주, 월 봉에서 확인) | 실측(모의투자) | 2026-12-21 |
-| 봉의 날짜 `stck_bsop_date` | 일봉은 그날. 주봉은 그 주의 첫 거래일(월요일이 휴장인 주는 화요일. `20260303`, `20260526`, `20261006`). 월봉과 년봉은 그 기간의 마지막 거래일(`20261130`, `20251230`)이고, 끝나지 않은 기간은 가장 최근 거래일 | 실측(모의투자) | 2026-12-21 |
-| 기간에 드는 봉 | 봉의 날짜가 시작과 끝 사이인 봉. 달의 중간만 물으면(`20260310`~`20260320`) 월봉이 없음 | 실측(모의투자) | 2026-12-21 |
-| 오늘의 봉 | 장중에도 옴. 종가 `stck_clpr`가 현재가이고 거래량이 요청할 때마다 늘어남 | 실측(모의투자) | 2026-12-21 |
-| 가장 오래된 봉이 빠지는 현상 | 끝이 오늘(`20261221`)이면 월봉과 년봉의 가장 오래된 봉 하나가 빠짐. `M` `20261101`~`20261221`은 12월의 봉만 오고 11월(`20261130`)이 없음. 끝을 `20261220`으로 하거나, 끝을 `20261129`로 다시 물으면 옴. `Y` `20200101`~`20261221`은 2020년의 봉이 없고 `20200101`~`20251231`에는 있음. 일봉과 주봉에서는 보지 못함 | 실측(모의투자) | 2026-12-21 |
-| 거래가 없는 기간 | 휴장일만 든 기간(`20261219`~`20261220`)과 시작이 끝보다 늦은 기간은 `rt_cd` `0`에 빈 배열 | 실측(모의투자) | 2026-12-21 |
-| 아직 오지 않은 기간 | `20270101`~`20270131`을 물으면 가장 최근 거래일(`20261221`)의 봉 하나가 옴. 기간 밖의 봉이 옴 | 실측(모의투자) | 2026-12-21 |
-| 먼 과거 | `19900101`~`19900131`에 23개가 옴 | 실측(모의투자) | 2026-12-21 |
-| 없는 종목 | HTTP 200, `rt_cd` `0`. `output1`에서 `stck_shrn_iscd`, `hts_kor_isnm`, `prdy_vrss_sign`이 빠지고 값이 모두 `0`. `output2`는 빈 배열 | 실측(모의투자) | 2026-12-21 |
-| 수정주가와 원주가 | 2026년 12월의 삼성전자는 두 값이 같음(그 사이에 권리 변동이 없음). 년봉의 수정주가에는 실제 호가 단위에 맞지 않는 값이 있음(`5579`, `181150`) | 실측(모의투자) | 2026-12-21 |
-| 시장 구분 | `NX`로 일봉이 옴. 한국거래소와 시가, 거래량이 다름. `UN`은 재지 않음 | 실측(모의투자) | 2026-12-21 |
-| 실전 서버의 응답 | | 미확인 | |
+| Query | `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_ISCD`, `FID_INPUT_DATE_1` (start), `FID_INPUT_DATE_2` (end), `FID_PERIOD_DIV_CODE` (`D`, `W`, `M`, `Y`), `FID_ORG_ADJ_PRC` (`0` adjusted price, `1` unadjusted price) | Official example, Measured (paper) | 2026-12-21 |
+| Shape of the response | `output1` (current summary of the symbol, an object with 30 fields) and `output2` (an array of candles, 13 fields per row). Every value is a string | Measured (paper) | 2026-12-21 |
+| Number returned per request | At most 100. They are the 100 going back from the end date, and the start side is cut off | Measured (paper) | 2026-12-21 |
+| Order | Most recent candle first | Measured (paper) | 2026-12-21 |
+| Continuation | The response header `tr_cont` is empty. Even when the result is cut off at 100, nothing indicates a next page. Asking again with the end date moved to the day before the earliest candle continues without overlap (verified for daily, weekly and monthly candles) | Measured (paper) | 2026-12-21 |
+| Candle date `stck_bsop_date` | A daily candle has that day. A weekly candle has the first trading day of the week (Tuesday in a week whose Monday is a market holiday: `20260303`, `20260526`, `20261006`). Monthly and yearly candles have the last trading day of the period (`20261130`, `20251230`), and a period that has not ended has the most recent trading day | Measured (paper) | 2026-12-21 |
+| Candles that fall in the range | Candles whose date is between the start and the end. Asking for only the middle of a month (`20260310` to `20260320`) returns no monthly candle | Measured (paper) | 2026-12-21 |
+| Today's candle | Returned during market hours too. The close `stck_clpr` is the last price and the volume grows with every request | Measured (paper) | 2026-12-21 |
+| The oldest candle going missing | When the end is today (`20261221`), the single oldest monthly or yearly candle is missing. `M` `20261101` to `20261221` returns only the December candle, without November (`20261130`). It is returned when the end is `20261220`, or when asking again with the end at `20261129`. `Y` `20200101` to `20261221` has no candle for 2020, and `20200101` to `20251231` has it. Not seen with daily or weekly candles | Measured (paper) | 2026-12-21 |
+| A period with no trading | A period that contains only market holidays (`20261219` to `20261220`) and a period whose start is later than its end get `rt_cd` `0` and an empty array | Measured (paper) | 2026-12-21 |
+| A period that has not come yet | Asking for `20270101` to `20270131` returns one candle for the most recent trading day (`20261221`). A candle outside the range is returned | Measured (paper) | 2026-12-21 |
+| The distant past | `19900101` to `19900131` returns 23 candles | Measured (paper) | 2026-12-21 |
+| A symbol that does not exist | HTTP 200, `rt_cd` `0`. `stck_shrn_iscd`, `hts_kor_isnm` and `prdy_vrss_sign` are missing from `output1` and every value is `0`. `output2` is an empty array | Measured (paper) | 2026-12-21 |
+| Adjusted and unadjusted prices | For Samsung Electronics in December 2026 the two values are the same (no corporate action in between). The adjusted prices of yearly candles include values that do not fit the actual tick size (`5579`, `181150`) | Measured (paper) | 2026-12-21 |
+| Market code | `NX` returns daily candles. The open and the volume differ from KRX. `UN` was not measured | Measured (paper) | 2026-12-21 |
+| Response of the live server | | Unverified | |
 
-### 분봉
+### Minute candles
 
-`GET /uapi/domestic-stock/v1/quotations/inquire-time-dailychartprice`, `tr_id` `FHKST03010230`. 날짜와 시각을 받아 그 시각부터 과거로 1분봉을 줍니다.
+`GET /uapi/domestic-stock/v1/quotations/inquire-time-dailychartprice`, `tr_id` `FHKST03010230`. It takes a date and a time and returns 1-minute candles going back from that time.
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 쿼리 | `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_ISCD`, `FID_INPUT_DATE_1`(날짜), `FID_INPUT_HOUR_1`(시각 `HHMMSS`), `FID_PW_DATA_INCU_YN`(과거 데이터 포함 여부), `FID_FAKE_TICK_INCU_YN`(빈 값) | 공식 예제, 실측(모의투자) | 2026-12-21 |
-| 모의투자 지원 | 공식 예제의 설명은 실전 계좌만 말하지만 모의투자에서 HTTP 200, `rt_cd` `0`으로 응답 | 실측(모의투자) | 2026-12-21 |
-| 응답의 모양 | `output1`(객체 8개 항목. 종목 코드가 없고 종목 이름 `hts_kor_isnm`이 있음)과 `output2`(봉의 배열, 줄마다 `stck_bsop_date`, `stck_cntg_hour`, `stck_prpr`, `stck_oprc`, `stck_hgpr`, `stck_lwpr`, `cntg_vol`, `acml_tr_pbmn`) | 실측(모의투자) | 2026-12-21 |
-| 한 번에 오는 개수와 순서 | 최대 120개, 최근 봉부터. `tr_cont`는 비어 있음 | 실측(모의투자) | 2026-12-21 |
-| 봉의 시각 `stck_cntg_hour` | 봉이 시작하는 분. 초는 늘 `00`. 11:59:38에 물은 가장 최근 봉이 `115900` | 실측(모의투자) | 2026-12-21 |
-| 이어 받기 | 가장 이른 봉의 1분 전을 시각으로 다시 물으면 겹치지 않고 이어짐. `FID_PW_DATA_INCU_YN`이 `N`이면 그날의 봉만 오고(09:30 기준 31개), `Y`이면 전 거래일로 넘어가 120개를 채움 | 실측(모의투자) | 2026-12-21 |
-| 하루의 봉 | 2026-12-18 `J`: 09:00~15:19, 15:30, 16:00~19:59로 621개(요청 6번). `NX`: 08:00~19:59로 690개. `J`에 16시 이후의 봉이 오는 이유는 미확인 | 실측(모의투자) | 2026-12-21 |
-| 거래대금 `acml_tr_pbmn` | 봉의 값이 아니라 그날의 누적 | 실측(모의투자) | 2026-12-21 |
-| 시각이 미래이거나 장 이후 | 그날의 가장 최근 봉부터 옴(오늘 `153000`을 물으면 `115900`부터, 12-18의 `235959`를 물으면 `195900`부터) | 실측(모의투자) | 2026-12-21 |
-| 시각이 장 시작 전 | `080000`을 `J`로 물으면 빈 배열 | 실측(모의투자) | 2026-12-21 |
-| 휴장일 | 2026-12-19(토)를 물으면 직전 거래일(12-18)의 봉 120개가 옴. 요청한 날의 봉이 아님 | 실측(모의투자) | 2026-12-21 |
-| 아직 오지 않은 날 | 2026-12-22를 물으면 오늘(12-21)의 봉이 옴 | 실측(모의투자) | 2026-12-21 |
-| 과거 | 석 달 전(2026-09-21)의 봉이 옴. 공식 예제의 설명은 최대 1년 | 실측(모의투자), 공식 예제 | 2026-12-21 |
-| 없는 종목 | HTTP 200, `rt_cd` `0`. `output1`에서 `hts_kor_isnm`과 `prdy_vrss_sign`이 빠지고 `output2`는 빈 배열 | 실측(모의투자) | 2026-12-21 |
-| 시장 구분 | `NX`와 `UN`으로 120개가 옴 | 실측(모의투자) | 2026-12-21 |
-| 당일 전용 분봉 `inquire-time-itemchartprice`(`FHKST03010200`) | 한 번에 30개. 장중 11:59에 미래 시각 `150000`을 물으면 `150000`부터 `143100`까지 거래량 0인 봉이 섞여 옴. hoga는 이 API를 쓰지 않음 | 실측(모의투자) | 2026-12-21 |
-| 체결이 없던 1분의 봉, 실전 서버의 응답 | | 미확인 | |
+| Query | `FID_COND_MRKT_DIV_CODE`, `FID_INPUT_ISCD`, `FID_INPUT_DATE_1` (date), `FID_INPUT_HOUR_1` (time, `HHMMSS`), `FID_PW_DATA_INCU_YN` (whether to include past data), `FID_FAKE_TICK_INCU_YN` (empty) | Official example, Measured (paper) | 2026-12-21 |
+| Paper trading support | The description in the official example mentions only live accounts, but the paper server answers with HTTP 200, `rt_cd` `0` | Measured (paper) | 2026-12-21 |
+| Shape of the response | `output1` (an object with 8 fields; it has no symbol code and has the symbol name `hts_kor_isnm`) and `output2` (an array of candles; each row has `stck_bsop_date`, `stck_cntg_hour`, `stck_prpr`, `stck_oprc`, `stck_hgpr`, `stck_lwpr`, `cntg_vol`, `acml_tr_pbmn`) | Measured (paper) | 2026-12-21 |
+| Number returned per request and order | At most 120, most recent candle first. `tr_cont` is empty | Measured (paper) | 2026-12-21 |
+| Candle time `stck_cntg_hour` | The minute the candle starts. The seconds are always `00`. The most recent candle in a request made at 11:59:38 was `115900` | Measured (paper) | 2026-12-21 |
+| Continuing | Asking again with the time set to 1 minute before the earliest candle continues without overlap. With `FID_PW_DATA_INCU_YN` `N`, only that day's candles are returned (31 as of 09:30); with `Y`, it carries over into the previous trading day and fills 120 | Measured (paper) | 2026-12-21 |
+| Candles in one day | 2026-12-18 `J`: 09:00–15:19, 15:30, 16:00–19:59, 621 candles (6 requests). `NX`: 08:00–19:59, 690 candles. Why `J` returns candles after 16:00 is unverified | Measured (paper) | 2026-12-21 |
+| Turnover `acml_tr_pbmn` | Not the candle's value but the day's cumulative total | Measured (paper) | 2026-12-21 |
+| A time in the future or after the close | Returns from the most recent candle of that day (asking for `153000` today starts at `115900`; asking for `235959` on 12-18 starts at `195900`) | Measured (paper) | 2026-12-21 |
+| A time before the open | Asking for `080000` with `J` returns an empty array | Measured (paper) | 2026-12-21 |
+| Market holiday | Asking for 2026-12-19 (Saturday) returns 120 candles of the previous trading day (12-18). They are not candles of the requested day | Measured (paper) | 2026-12-21 |
+| A day that has not come yet | Asking for 2026-12-22 returns today's (12-21) candles | Measured (paper) | 2026-12-21 |
+| The past | Candles from three months ago (2026-09-21) are returned. The description in the official example says at most 1 year | Measured (paper), Official example | 2026-12-21 |
+| A symbol that does not exist | HTTP 200, `rt_cd` `0`. `hts_kor_isnm` and `prdy_vrss_sign` are missing from `output1` and `output2` is an empty array | Measured (paper) | 2026-12-21 |
+| Market code | `NX` and `UN` return 120 candles | Measured (paper) | 2026-12-21 |
+| Same-day-only minute candles `inquire-time-itemchartprice` (`FHKST03010200`) | 30 per request. Asking for the future time `150000` at 11:59 during market hours returns candles from `150000` to `143100` with volume-0 candles mixed in. hoga does not use this API | Measured (paper) | 2026-12-21 |
+| The candle for a minute with no trades; response of the live server | | Unverified | |
 
-## 실시간
+## Realtime
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 연결당 구독 한도 | 공식 예제는 40건을 넘으면 오류를 냄 | 공식 | 2026-12-17 |
-| 연결 유지 | 서버가 `PINGPONG` 메시지를 보내고 클라이언트가 그대로 되돌려 보냄 | 공식 | 2026-12-17 |
-| 암호화된 메시지 | 체결 통보 등은 AES-CBC로 암호화되어 오며, 키와 IV는 구독 응답에 들어 있음 | 공식 | 2026-12-17 |
-| 한 키로 열 수 있는 연결 수 | | 미확인 | |
-| 구독 한도가 서버에서 강제되는 값인지 예제의 자체 제한인지 | | 미확인 | |
+| Subscription limit per connection | The official example raises an error above 40 subscriptions | Official | 2026-12-17 |
+| Keepalive | The server sends a `PINGPONG` message and the client sends it back unchanged | Official | 2026-12-17 |
+| Encrypted messages | Order updates and some other messages arrive encrypted with AES-CBC; the key and IV are in the subscription response | Official | 2026-12-17 |
+| Number of connections one key can open | | Unverified | |
+| Whether the subscription limit is enforced by the server or is the example's own limit | | Unverified | |
 
-## 명세
+## Specs
 
-| 사실 | 값 | 확인 수준 | 확인일 |
+| Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| 기계가 읽을 수 있는 명세 | 공식 저장소의 `MCP/Kis Trading MCP/configs/`에 분류별 JSON(`domestic_stock.json` 등)이 있음. 내용과 완전성은 아직 읽지 않음 | 공식 | 2026-12-17 |
-| 위 파일의 재배포와 코드 생성 허용 조건 | 저장소에 라이선스 표시가 없음 | 미확인 | |
+| Machine-readable spec | `MCP/Kis Trading MCP/configs/` in the official repository has one JSON file per category (`domestic_stock.json` and others). Their contents and completeness have not been read yet | Official | 2026-12-17 |
+| Terms for redistributing the files above and generating code from them | The repository shows no license | Unverified | |
 
-## hoga에 주는 영향
+## Impact on hoga
 
-- **토큰 캐시(ADR-0008)**: 토큰을 발급할 때마다 사용자에게 알림톡이 가므로, 캐시 없이 재실행을 반복하면 알림이 쏟아집니다. 파일 저장소 설정을 시작 안내서의 첫 단계로 두어야 하는 이유가 하나 더 생겼습니다.
-- **토큰 무효화(ADR-0008의 열린 질문)**: 유효한 토큰이 있을 때의 재발급은 같은 토큰을 돌려주는 것을 실측했습니다. 그 구간에서는 프로세스 간 충돌이 없습니다. 6시간이 지난 뒤에는 새 토큰이 나오지만 기존 토큰도 계속 쓸 수 있음을 실측했습니다. 같은 키를 쓰는 프로세스가 각자 토큰을 발급받아도 서로의 토큰을 무효로 만들지 않습니다.
-- **토큰 만료 계산(ADR-0008)**: `expires_in`을 믿으면 재사용한 토큰의 만료를 실제보다 늦게 계산합니다. `access_token_token_expired`만 씁니다.
-- **rate limiter(ADR-0009)**: 서버가 처리 시각으로 세고 처리 지연이 크므로, 전송 간격만 지키는 제한기로는 거부를 없앨 수 없습니다. 한도까지 몰아서 보내는 방식은 쓸 수 없고, 고르게 띄워 보내야 하며, 그래도 생기는 `EGW00201`은 조회에 한해 재시도해야 합니다.
-- **연결 재사용**: 유휴 연결이 약 5초 뒤에 끊기므로 연결 풀의 유휴 유지 시간을 그보다 짧게 잡아야 합니다. 그러지 않으면 끊긴 연결로 요청을 보내게 되고, 주문이라면 결과 불명이 됩니다(ADR-0007).
-- **시간 제한**: 모의투자 응답이 3~5초 걸리는 일이 흔하므로 기본 시간 제한을 그보다 넉넉하게 잡아야 합니다.
-- **실시간 연결의 암호화(ADR-0012)**: 공식 주소의 두 포트는 평문만 받습니다. 접속 키와 체결 통보가 암호화되지 않은 채 오간다는 뜻입니다. hoga는 사용자가 빌더에서 평문 연결을 명시적으로 허용했을 때만 이 연결을 씁니다. `wss://`를 제공하는 다른 주소가 있는지는 실시간 명세를 쓰기 전에 확인합니다.
-- **봉 조회(kis-candle)**: 봉 조회에는 연속 조회 헤더가 없고, 응답이 가득 차지 않아도 봉이 더 있을 수 있으며(가장 오래된 월봉·년봉이 빠짐), 요청하지 않은 날의 봉이 오류 표시 없이 옵니다. hoga는 끝 날짜를 옮겨 가며 빈 응답이 올 때까지 묻고, 요청한 기간 밖의 봉을 버리며, 순서와 중복을 검사합니다.
-- **구독 한도(README 목표 2)**: 연결당 40건으로 보고 연결 관리를 설계합니다.
+- **Token cache (ADR-0008)**: Every token issuance sends the user a KakaoTalk notification, so repeated restarts without a cache flood the user with notifications. This is one more reason to make configuring the file store the first step of the getting-started guide.
+- **Token invalidation (open question in ADR-0008)**: Reissuance while a valid token exists was measured to return the same token. Within that window there is no conflict between processes. After 6 hours a new token is issued, but the old token was measured to keep working. Processes that share a key and each issue their own token do not invalidate one another's tokens.
+- **Token expiry calculation (ADR-0008)**: Trusting `expires_in` computes the expiry of a reused token later than it really is. Only `access_token_token_expired` is used.
+- **Rate limiter (ADR-0009)**: The server counts by processing time and processing delays are large, so a limiter that only keeps the send interval cannot eliminate rejections. Bursting up to the limit is not usable; requests must be spaced evenly, and the `EGW00201` responses that still occur must be retried, for queries only.
+- **Connection reuse**: Idle connections are closed after about 5 seconds, so the connection pool's idle timeout must be shorter than that. Otherwise requests are sent on closed connections, and for an order that means an unknown outcome (ADR-0007).
+- **Timeouts**: Paper server responses often take 3–5 seconds, so the default timeout must be comfortably longer than that.
+- **Encryption of the realtime connection (ADR-0012)**: The two ports of the official address accept plaintext only. That means the connection key and order updates travel unencrypted. hoga uses this connection only when the user has explicitly allowed plaintext connections in the builder. Whether another address offers `wss://` is checked before the realtime spec is written.
+- **Candles (kis-candle)**: Candle queries have no continuation header, more candles can exist even when the response is not full (the oldest monthly or yearly candle goes missing), and candles for days that were not requested arrive with no error indication. hoga moves the end date back and keeps asking until an empty response arrives, discards candles outside the requested range, and checks order and duplicates.
+- **Subscription limit (README goal 2)**: Connection management is designed on the assumption of 40 per connection.

@@ -1,49 +1,49 @@
-# ADR-0002: 기반 타입은 먼저 만들고, 공통 trait은 두 구현에서 추출한다
+# ADR-0002: Build foundation types first, and extract common traits from two implementations
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-hoga의 가치는 증권사가 달라도 같은 타입과 같은 스트림을 쓰는 데 있습니다. 그런데 증권사 하나만 보고 공통 인터페이스를 그리면 그 증권사의 사정(요청 단위, 코드 체계, 페이지 처리 방식, 실시간 구독 모델)이 인터페이스에 스며듭니다. 두 번째 증권사를 붙일 때 인터페이스를 깨거나, 맞지 않는 모양에 억지로 끼워 넣게 됩니다.
+hoga's value is that the same types and the same streams work whatever the broker. But a common interface drawn from a single broker absorbs that broker's particulars: its request units, code schemes, pagination and realtime subscription model. When the second broker is added, the interface either breaks or the new broker is forced into a shape that does not fit.
 
-다만 모든 공통 타입이 이 위험을 지는 것은 아닙니다. 오류 모델, 비밀값, 십진 타입, 종목과 거래소, 토큰 저장소, rate limiter는 다른 ADR에서 증권사와 무관하게 이미 결정했습니다. 이것까지 미루면 두 번째 증권사를 붙일 때 타입 경로가 모두 바뀌고, 그동안 `hoga-kis`가 증권사 중립 타입의 임시 보관소가 됩니다.
+Not every common type carries this risk, though. The error model, secrets, decimal types, symbol and venue, the token store and the rate limiter have already been decided in other ADRs, independently of any broker. Deferring those as well would change every type path when the second broker is added, and in the meantime `hoga-kis` would become a temporary home for broker-neutral types.
 
-## 결정
+## Decision
 
-공통 타입을 두 종류로 나누어 다르게 다룹니다.
+Common types are divided into two groups and handled differently.
 
-**기반 타입은 지금 `hoga-core`에 만듭니다.** 증권사를 하나 더 구현해도 모양이 바뀌지 않는 것들입니다.
+**Foundation types are built in `hoga-core` now.** These are the types whose shape does not change when another broker is implemented.
 
-- 오류 모델 (`Error`, `ErrorKind`, `BrokerError`; ADR-0010)
-- 비밀값과 계좌 식별자 (ADR-0011)
-- 십진 타입 (`Price`, `Quantity`, `Amount`, `PriceChange`; ADR-0005)
-- 종목과 거래소 (`Symbol`, `Venue`, `Routing`; ADR-0004)
-- 토큰 저장소 (`TokenStore`와 기본 구현; ADR-0008)
-- rate limiter (ADR-0009)
-- 모드와 환경 (ADR-0006), 조회의 재시도 정책 (ADR-0007)
+- The error model (`Error`, `ErrorKind`, `BrokerError`; ADR-0010)
+- Secrets and the account identifier (ADR-0011)
+- Decimal types (`Price`, `Quantity`, `Amount`, `PriceChange`; ADR-0005)
+- Symbol and venue (`Symbol`, `Venue`, `Routing`; ADR-0004)
+- The token store (`TokenStore` and its default implementations; ADR-0008)
+- The rate limiter (ADR-0009)
+- Modes and environments (ADR-0006), and the retry policy for queries (ADR-0007)
 
-**trait의 시그니처와 응답 타입은 두 증권사를 구현한 뒤 추출합니다.** 증권사 하나만 보고는 모양을 확정할 수 없는 것들입니다.
+**Trait signatures and response types are extracted after two brokers are implemented.** These are the things whose shape cannot be settled from a single broker.
 
-- 기능별 trait (`MarketData`, `Account`, `Trading`, `Realtime`; ADR-0003)
-- 응답 타입 (`Quote`, `Order`, `Balance`, 봉, 체결 등)과 주문 요청 타입
+- The capability traits (`MarketData`, `Account`, `Trading`, `Realtime`; ADR-0003)
+- Response types (`Quote`, `Order`, `Balance`, candles, trades and so on) and order request types
 
-1. v0.1은 `hoga-core`와 `hoga-kis`를 배포합니다. 응답 타입과 메서드는 `hoga-kis` 안에 둡니다.
-2. v0.2에서 `hoga-kiwoom`을 구현한 뒤, 두 구현에서 실제로 겹치는 응답 타입과 메서드를 `hoga-core`로 올려 trait으로 만듭니다.
-3. `hoga-kis`의 공개 타입은 처음부터 증권사 중립으로 설계합니다. 공개 API에 한국투자증권의 TR 코드, 필드 이름, 문자열 코드를 노출하지 않습니다. 증권사 고유 기능은 별도 모듈(`raw`)에 둡니다.
-4. `hoga-core`에는 증권사 이름, 주소, 오류 코드가 들어가지 않습니다. 증권사 크레이트는 서로를 모르고 `hoga-core`에만 의존합니다.
+1. v0.1 releases `hoga-core` and `hoga-kis`. Response types and methods live inside `hoga-kis`.
+2. In v0.2, after `hoga-kiwoom` is implemented, the response types and methods that the two implementations actually share move up into `hoga-core` and become traits.
+3. The public types of `hoga-kis` are designed to be broker-neutral from the start. The public API does not expose the TR codes, field names or string codes of Korea Investment & Securities (KIS). Broker-specific features go in a separate module (`raw`).
+4. `hoga-core` contains no broker names, endpoints or error codes. Broker crates do not know about each other and depend only on `hoga-core`.
 
-크레이트 구성과 사용자가 의존하는 방법은 ADR-0016에서 정합니다.
+The crate layout and how users depend on the crates are decided in ADR-0016.
 
-## 검토한 대안
+## Alternatives considered
 
-- **trait을 먼저 설계**: 첫 배포부터 공통 인터페이스를 보여 줄 수 있지만, 검증되지 않은 추상화를 SemVer로 약속하게 됩니다.
-- **기반 타입까지 모두 `hoga-kis`에 두고 v0.2에서 옮김**: v0.1의 크레이트가 하나라 단순하지만, 이미 결정된 타입까지 미루는 것이라 얻는 것이 없고 v0.2에서 모든 타입 경로가 바뀝니다.
-- **세 증권사를 구현한 뒤 추출**: 추상화는 더 정확해지지만 공통 인터페이스 없이 지내는 기간이 너무 깁니다. 세 번째와 네 번째 증권사는 추출한 인터페이스를 검증하는 데 씁니다.
+- **Design the traits first**: the common interface is on show from the first release, but an unproven abstraction gets promised under SemVer.
+- **Put everything, foundation types included, in `hoga-kis` and move it in v0.2**: v0.1 has a single crate, which is simple. But this defers types that are already decided, so it gains nothing, and every type path changes in v0.2.
+- **Extract after three brokers are implemented**: the abstraction would be more accurate, but the period without a common interface is too long. The third and fourth brokers are used to validate the extracted interface.
 
-## 결과
+## Consequences
 
-- v0.1에서 v0.2로 갈 때 바뀌는 것은 응답 타입의 경로와 메서드를 부르는 방법(고유 메서드에서 trait 메서드로)입니다. 기반 타입의 경로는 그대로입니다. 1.0 이전이므로 감수하고, 변경 안내를 제공합니다.
-- v0.1 사용자는 공통 trait 없이 한국투자증권 전용 API를 씁니다.
-- `hoga-core`의 기반 타입은 v0.1부터 SemVer의 대상입니다. 두 번째 증권사에서 맞지 않는 부분이 드러나면 해당 ADR과 함께 고칩니다.
-- trait의 정확한 시그니처는 v0.2 전까지 확정하지 않습니다. 그 전에 정한 것은 방향입니다.
+- Going from v0.1 to v0.2, what changes is the path of the response types and how methods are called (from inherent methods to trait methods). The paths of the foundation types stay the same. This is before 1.0, so we accept it and provide a migration guide.
+- v0.1 users use a KIS-only API with no common traits.
+- The foundation types in `hoga-core` are subject to SemVer from v0.1. If the second broker reveals a part that does not fit, it is fixed together with the relevant ADR.
+- The exact trait signatures are not settled before v0.2. What is decided before then is the direction.

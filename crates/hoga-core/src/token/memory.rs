@@ -1,4 +1,4 @@
-//! 메모리 저장소 (CORE-TOKEN-8).
+//! The in-memory token store (CORE-TOKEN-8).
 
 use std::collections::HashMap;
 use std::future::ready;
@@ -7,26 +7,26 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use super::{BoxFuture, StoredToken, TokenKey, TokenStore};
 use crate::error::Result;
 
-/// 토큰을 메모리에만 두는 저장소. 디스크에 아무것도 쓰지 않는다.
+/// A token store that keeps tokens in memory only. Nothing is written to disk.
 ///
-/// 프로세스가 끝나면 토큰이 사라진다. 증권사는 토큰 발급 횟수를 제한하므로(예: 1분에
-/// 한 번), 프로그램을 짧은 간격으로 다시 실행하면 발급이 거부될 수 있다. 그런 경우에는
-/// [`FileTokenStore`](super::FileTokenStore)를 쓴다.
+/// The tokens are gone when the process exits. Brokers limit how often a token can be issued
+/// (for example, once a minute), so issuance may be rejected if the program is restarted at
+/// short intervals. In that case use [`FileTokenStore`](super::FileTokenStore).
 #[derive(Debug, Default)]
 pub struct MemoryTokenStore {
     tokens: Mutex<HashMap<TokenKey, StoredToken>>,
 }
 
 impl MemoryTokenStore {
-    /// 빈 저장소를 만든다.
+    /// Creates an empty store.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     fn tokens(&self) -> MutexGuard<'_, HashMap<TokenKey, StoredToken>> {
-        // 잠금을 쥔 채 패닉할 수 있는 코드가 없고, 표의 내용은 항목 단위로만 바뀌므로
-        // 오염된 잠금도 그대로 쓴다.
+        // No code can panic while holding the lock, and the map only ever changes one entry
+        // at a time, so a poisoned lock is used as is.
         self.tokens.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

@@ -1,6 +1,7 @@
-//! 토큰 발급 요청의 테스트. 이름의 `kis_auth_N`은 명세의 `KIS-AUTH-N`을 가리킨다.
+//! Tests for token issuance requests. `kis_auth_N` in a name refers to `KIS-AUTH-N` in the
+//! spec.
 //!
-//! 요청은 루프백의 가짜 서버로 보낸다.
+//! Requests go to a fake server on loopback.
 
 use hoga_core::{MemoryTokenStore, RateLimiter, RetryPolicy, TokenStore};
 use jiff::Timestamp;
@@ -16,13 +17,13 @@ const APP_KEY: &str = "PSabcdefghijklmnopqrstuvwxyz01234567";
 const APP_SECRET: &str = "app-secret-that-must-never-be-logged";
 const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature";
 
-/// 실측한 발급 응답의 모양이다.
+/// The shape of a measured issuance response.
 const ISSUED: &str = r#"{"access_token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature","access_token_token_expired":"2026-12-18 14:35:11","token_type":"Bearer","expires_in":86400}"#;
 
 const BAD_SECRET: &str =
     r#"{"error_description":"유효하지 않은 AppSecret입니다.","error_code":"EGW00105"}"#;
 
-/// 2026-12-17 14:35:06 KST에 멈춰 있는 시계. 위 응답을 실측한 시각이다.
+/// A clock stopped at 2026-12-17 14:35:06 KST, when the response above was measured.
 struct FixedClock;
 
 impl Clock for FixedClock {
@@ -53,7 +54,7 @@ fn issuer(server: &FakeServer) -> HttpIssuer {
 
 fn assert_no_secrets(text: &str) {
     for secret in [APP_KEY, APP_SECRET, TOKEN, "eyJ0"] {
-        assert!(!text.contains(secret), "{secret}이(가) 드러났다: {text}");
+        assert!(!text.contains(secret), "{secret} was exposed: {text}");
     }
 }
 
@@ -66,7 +67,7 @@ async fn kis_auth_10_the_issue_request_has_the_documented_shape() {
 
     let requests = server.requests();
     let [request] = requests.as_slice() else {
-        panic!("요청이 하나가 아니다: {}", requests.len());
+        panic!("expected exactly one request, got {}", requests.len());
     };
     assert_eq!(request.method, "POST");
     assert_eq!(request.target, "/oauth2/tokenP");
@@ -131,7 +132,7 @@ async fn kis_auth_14_a_timeout_is_not_followed_by_a_second_request() {
     server.script([Reply::Stall]);
     let mut config = config(&server);
     config.request_timeout = Duration::from_millis(80);
-    // 조회의 재시도 설정은 발급 요청에 적용되지 않는다.
+    // The retry settings for queries do not apply to issuance requests.
     config.retry = RetryPolicy::default();
 
     let error = issuer_with(&config).issue().await.unwrap_err();
@@ -139,7 +140,7 @@ async fn kis_auth_14_a_timeout_is_not_followed_by_a_second_request() {
 
     assert_eq!(error.kind(), ErrorKind::Transport);
     assert!(error.is_timeout());
-    assert!(error.to_string().contains("시간 제한"), "{error}");
+    assert!(error.to_string().contains("timed out"), "{error}");
     assert_eq!(server.requests().len(), 1);
 }
 
@@ -194,7 +195,7 @@ fn issue_errors_are_classified_by_the_common_table() {
             "접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)",
             ErrorKind::RateLimited,
         ),
-        ("EGW99999", "처음 보는 오류", ErrorKind::Other),
+        ("EGW99999", "an error never seen before", ErrorKind::Other),
     ];
 
     for (code, description, kind) in cases {
@@ -209,7 +210,7 @@ fn issue_errors_are_classified_by_the_common_table() {
         assert_eq!(broker.http_status(), Some(403));
     }
     let limited = rejection(403, br#"{"error_code":"EGW00133","error_description":"x"}"#);
-    assert!(limited.to_string().contains("1분에 한 번"), "{limited}");
+    assert!(limited.to_string().contains("once per minute"), "{limited}");
 }
 
 #[test]
@@ -240,7 +241,7 @@ async fn an_issue_response_that_is_too_large_is_a_decode_error() {
     let error = issuer(&server).issue().await.unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Decode);
-    assert!(error.to_string().contains("너무 큽니다"), "{error}");
+    assert!(error.to_string().contains("too large"), "{error}");
 }
 
 #[tokio::test]
@@ -270,7 +271,7 @@ async fn kis_auth_5_errors_and_logs_of_issuing_show_no_secrets() {
 
     assert_no_secrets(&shown);
     let text = log.text();
-    assert!(text.contains("토큰을 발급받았습니다"), "{text}");
+    assert!(text.contains("token issued"), "{text}");
     assert!(text.contains("EGW00105"), "{text}");
     assert_no_secrets(&text);
 }
@@ -314,7 +315,7 @@ async fn kis_auth_25_a_request_carries_the_token_that_was_issued_for_it() {
         .iter()
         .map(|request| request.target.as_str())
         .collect();
-    // 발급은 한 번뿐이고, 그 토큰으로 두 조회가 나갔다.
+    // There was only one issuance, and both queries went out with that token.
     assert_eq!(targets, ["/oauth2/tokenP", "/uapi/quote", "/uapi/quote"]);
     for request in requests.iter().skip(1) {
         assert_eq!(

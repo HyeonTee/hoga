@@ -1,6 +1,7 @@
-//! 호출 제한기의 테스트. 이름의 `core_rate_N`은 명세의 `CORE-RATE-N`을 가리킨다.
+//! Tests for the rate limiter. `core_rate_N` in a name points at `CORE-RATE-N` in the spec.
 //!
-//! 시간은 tokio의 멈춘 시계로 잰다. 실제로 기다리지 않으며 시각을 정확히 비교할 수 있다.
+//! Time is measured with tokio's paused clock. Nothing actually waits, and times can be
+//! compared exactly.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,8 +26,8 @@ fn isolated() -> RateLimiter {
     RateLimiter::isolated(limit())
 }
 
-/// 시험마다 다른 이름을 만든다. 등록부가 프로세스 전역이라 이름이 겹치면 시험이 서로
-/// 영향을 준다.
+/// Creates a different name for each test. The registry is process-wide, so tests with the
+/// same name would affect each other.
 fn key(label: &str) -> SharedKey {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let unique = NEXT.fetch_add(1, Ordering::SeqCst);
@@ -46,23 +47,24 @@ fn is_idle(limiter: &RateLimiter) -> bool {
     }
 }
 
-/// 다른 작업들이 더 나아갈 수 없을 때까지 돌린다. 시계는 흐르지 않는다.
+/// Runs the other tasks until they can make no more progress. The clock does not advance.
 async fn settle() {
     for _ in 0..20 {
         tokio::task::yield_now().await;
     }
 }
 
-/// 작업이 끝나기를 기다린다. 끝나지 않으면 멈춰 있지 않고 실패한다. 줄에서 깨워 주지
-/// 않는 결함은 영원히 기다리는 것으로 나타나기 때문이다.
+/// Waits for a task to finish. If it does not finish, this fails instead of hanging, because
+/// a bug where a queued request is never woken shows up as waiting forever.
 async fn finish(task: tokio::task::JoinHandle<()>) {
     tokio::time::timeout(INTERVAL * 1000, task)
         .await
-        .expect("차례를 받지 못하고 기다리고 있다")
+        .expect("the task is still waiting and never got a turn")
         .unwrap();
 }
 
-/// `acquire`를 부르는 작업을 띄운다. 차례를 받으면 `label`과 그 시각을 `turns`에 적는다.
+/// Spawns a task that calls `acquire`. When it gets a turn, it records `label` and the time
+/// in `turns`.
 fn spawn_acquire(
     limiter: &RateLimiter,
     priority: Priority,
@@ -78,7 +80,7 @@ fn spawn_acquire(
     })
 }
 
-// ---- 간격 ----
+// ---- Spacing ----
 
 #[tokio::test(start_paused = true)]
 async fn core_rate_1_first_turn_is_immediate() {
@@ -200,14 +202,14 @@ async fn core_rate_8_what_happens_after_a_turn_does_not_move_the_next_one() {
     let origin = Instant::now();
 
     limiter.acquire(Priority::Normal).await.unwrap();
-    // 요청이 간격의 절반 동안 걸렸다고 하자.
+    // Suppose the request took half the interval.
     tokio::time::sleep(INTERVAL / 2).await;
     limiter.acquire(Priority::Normal).await.unwrap();
 
     assert_eq!(origin.elapsed(), INTERVAL);
 }
 
-// ---- 순서 ----
+// ---- Ordering ----
 
 #[tokio::test(start_paused = true)]
 async fn core_rate_10_urgent_goes_before_waiting_normal() {
@@ -227,7 +229,7 @@ async fn core_rate_10_urgent_goes_before_waiting_normal() {
         ));
         settle().await;
     }
-    // 조회가 이미 잠든 뒤에 온 주문도 앞선다.
+    // An order that arrives after a query has already gone to sleep still goes first.
     tokio::time::sleep(INTERVAL / 2).await;
     tasks.push(spawn_acquire(
         &limiter,
@@ -295,9 +297,9 @@ async fn core_rate_12_dropped_head_gives_its_place_to_the_next() {
     assert!(dropped.await.unwrap_err().is_cancelled());
     finish(kept).await;
 
-    // 버려진 요청이 없었던 것과 같은 시각이다.
+    // The time is the same as if the dropped request had never existed.
     assert_eq!(*turns.lock().unwrap(), [("kept", INTERVAL)]);
-    // 버려진 요청은 차례를 쓰지 않았다.
+    // The dropped request did not use up a turn.
     limiter.acquire(Priority::Normal).await.unwrap();
     assert_eq!(origin.elapsed(), INTERVAL * 2);
 }
@@ -347,8 +349,9 @@ async fn core_rate_12_queue_is_empty_after_every_waiter_is_dropped() {
     assert!(turns.lock().unwrap().is_empty());
 }
 
-/// 맨 앞의 요청이 깨어나기 전에 간격이 지난 순간을 만든다. 실제 시계를 쓰고 스레드를
-/// 재워서, 그동안 런타임이 기다리던 작업을 돌리지 못하게 한다.
+/// Sets up the moment at which the interval has passed but the head of the queue has not yet
+/// woken. It uses the real clock and puts the thread to sleep, so that the runtime cannot run
+/// the waiting task in the meantime.
 async fn queue_whose_head_is_due(
     limiter: &RateLimiter,
     turns: &Turns,
@@ -369,7 +372,8 @@ async fn core_rate_11_a_newcomer_does_not_overtake_a_waiter_whose_turn_is_due() 
 
     let waited = limiter.acquire(Priority::Normal).await.unwrap();
 
-    // 새로 온 요청은 줄 뒤에 섰고, 먼저 기다리던 요청 다음에 차례를 받았다.
+    // The new request joined the back of the queue and got its turn after the request that
+    // was already waiting.
     assert!(waited >= Duration::from_millis(20), "{waited:?}");
     assert_eq!(turns.lock().unwrap().len(), 1);
     finish(queued).await;
@@ -404,7 +408,7 @@ async fn core_rate_13_reject_mode_fails_at_once_and_takes_no_turn() {
     assert_eq!(origin.elapsed(), Duration::ZERO);
     assert!(is_idle(&waiting));
 
-    // 거부된 요청은 다른 요청의 차례를 늦추지 않았다.
+    // The rejected request did not delay the turn of any other request.
     waiting.acquire(Priority::Normal).await.unwrap();
     assert_eq!(origin.elapsed(), INTERVAL);
 }
@@ -437,7 +441,7 @@ async fn core_rate_13_reject_mode_succeeds_once_the_interval_has_passed() {
     assert_eq!(waited, Duration::ZERO);
 }
 
-// ---- 공유 ----
+// ---- Sharing ----
 
 #[tokio::test(start_paused = true)]
 async fn core_rate_20_same_key_shares_one_state() {
@@ -499,7 +503,7 @@ async fn core_rate_23_state_is_released_with_the_last_handle() {
     let clone = first.clone();
     first.acquire(Priority::Normal).await.unwrap();
     drop(first);
-    assert!(registered(&key), "복제본이 살아 있는 동안은 남아 있다");
+    assert!(registered(&key), "the entry stays while a clone is alive");
     drop(clone);
     let origin = Instant::now();
 
@@ -536,7 +540,7 @@ async fn core_rate_25_differing_limits_settle_on_the_longer_interval() {
         assert_eq!(limiter.limit().unwrap().interval(), INTERVAL * 3);
     }
 
-    // 살아 있는 동안에는 다시 짧아지지 않는다.
+    // The interval does not get shorter again while the state is alive.
     drop(slower);
     let again = RateLimiter::shared(key, limit());
     assert_eq!(again.limit().unwrap().interval(), INTERVAL * 3);
@@ -589,7 +593,7 @@ fn core_rate_27_key_debug_output_has_no_app_key() {
     assert!(text.contains("example.invalid"), "{text}");
 }
 
-// ---- 동시성 ----
+// ---- Concurrency ----
 
 #[test]
 fn core_rate_30_limiter_and_its_future_are_send_and_sync() {
@@ -623,7 +627,7 @@ async fn core_rate_31_concurrent_callers_on_real_threads_keep_the_interval() {
         task.await.unwrap().unwrap();
     }
 
-    // 40번의 차례 사이에는 39번의 간격이 있다.
+    // There are 39 intervals between 40 turns.
     assert!(
         started.elapsed() >= interval * 39,
         "{:?}",

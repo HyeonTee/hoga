@@ -1,31 +1,31 @@
-# ADR-0001: 결정과 명세를 저장소 안에 기록한다
+# ADR-0001: Record decisions and specs in the repository
 
-- 상태: 채택
-- 날짜: 2026-12-17
+- Status: Accepted
+- Date: 2026-12-17
 
-## 맥락
+## Context
 
-hoga는 명세를 먼저 쓰고 구현합니다. 명세, 결정 기록, 증권사 API에 대한 사실을 어디에 둘지 정해야 합니다. 코드 저장소를 깔끔하게 유지하려고 문서를 별도 저장소나 로컬에 두는 방법도 검토했습니다.
+hoga is built spec first: the spec is written, then the implementation. We need to decide where specs, decision records and facts about broker APIs live. To keep the code repository tidy, we also considered keeping the documents in a separate repository or only locally.
 
-## 결정
+## Decision
 
-문서를 코드와 같은 저장소에 둡니다.
+The documents live in the same repository as the code.
 
-- 결정은 `docs/adr/`, 명세는 `docs/spec/`, 증권사 사실은 `docs/brokers/`, 용어는 `CONTEXT.md`에 둡니다.
-- 동작을 바꾸는 변경은 해당 명세를 같은 커밋(또는 같은 PR)에서 함께 고칩니다.
-- 명세가 없는 공개 동작은 구현하지 않습니다.
-- ADR은 구현과 일치해야 합니다. 결정이 바뀌면 ADR을 직접 고치고, 구현과 같은 커밋에 담습니다. ADR에는 현재 유효한 결정만 남깁니다.
-- 증권사 공식 명세 원본, 마스킹하지 않은 실제 응답, 개인 메모는 저장소에 올리지 않습니다.
+- Decisions go in `docs/adr/`, specs in `docs/spec/`, broker facts in `docs/brokers/`, and terminology in `CONTEXT.md`.
+- A change that alters behaviour updates the relevant spec in the same commit (or the same PR).
+- Public behaviour that has no spec is not implemented.
+- An ADR must match the implementation. When a decision changes, the ADR is edited directly, in the same commit as the implementation. An ADR holds only the decision currently in force.
+- The original files of a broker's official specification, unmasked real responses and personal notes are not committed to the repository.
 
-## 검토한 대안
+## Alternatives considered
 
-- **별도 문서 저장소**: 코드가 어느 시점의 명세를 따랐는지 추적할 수 없고, 명세와 코드가 따로 바뀌어 어긋납니다.
-- **로컬에만 보관**: 기여자가 결정의 이유를 볼 수 없어 같은 논의가 반복됩니다.
-- **위키나 이슈에 기록**: 코드 리뷰와 함께 검토되지 않고, 버전과 묶이지 않습니다.
-- **채택된 ADR을 고치지 않고 새 ADR로 대체**: 결정이 바뀐 과정을 문서로 추적할 수 있지만, 현재 유효한 결정을 알려면 여러 문서를 이어 읽어야 합니다. 바뀐 과정은 git 기록으로 추적합니다.
+- **A separate documentation repository**: there is no way to trace which version of the spec the code followed, and spec and code change separately and drift apart.
+- **Keeping them only locally**: contributors cannot see the reasons for decisions, so the same discussions repeat.
+- **Recording them in a wiki or in issues**: they are not reviewed together with the code and are not tied to a version.
+- **Never editing an accepted ADR and superseding it with a new one**: the documents trace how a decision changed, but finding the decision currently in force means reading several documents in sequence. The history of changes is traced through git instead.
 
-## 결과
+## Consequences
 
-- 명세와 코드의 차이를 리뷰 한 번에서 볼 수 있습니다.
-- 워크스페이스 루트의 `docs/`는 crates.io에 올라가는 크레이트 패키지에 포함되지 않으므로 배포물은 커지지 않습니다.
-- 문서를 갱신하는 비용이 모든 동작 변경에 붙습니다. 이 비용은 감수합니다.
+- The difference between spec and code is visible in a single review.
+- `docs/` at the workspace root is not included in the crate packages published to crates.io, so the published artifacts do not grow.
+- Every behaviour change carries the cost of updating the documents. We accept that cost.
