@@ -1,6 +1,7 @@
 //! 주문, 정정, 취소 (`docs/spec/kis-order.md`).
 
 use hoga_core::broker::ErrorExt;
+use hoga_core::jiff::Timestamp;
 use hoga_core::{
     AccountId, Error, ErrorKind, Market, OrdersAllowed, Price, Quantity, Result, Routing, Symbol,
     Venue,
@@ -283,7 +284,7 @@ impl<M: OrdersAllowed> Kis<M> {
     ///
     /// 주문은 한 번만 보내고 어떤 경우에도 다시 보내지 않는다. 오류가 나면
     /// [`Error::order_definitely_not_placed`]로 주문이 접수되지 않은 것이 확실한지 묻는다.
-    /// 거짓이면 접수됐을 수도 있으니, 다시 주문하기 전에 [`Kis::orders`]로 확인한다.
+    /// 거짓이면 접수됐을 수도 있으니, 다시 주문하기 전에 [`Kis::find_orders`]로 확인한다.
     ///
     /// ```no_run
     /// use hoga_kis::{AccountId, ErrorKind, Kis, Order, Price, Quantity, Symbol};
@@ -301,7 +302,12 @@ impl<M: OrdersAllowed> Kis<M> {
     /// match kis.place(&account, &order).await {
     ///     Ok(placed) => println!("접수: {}", placed.number()),
     ///     Err(error) if error.order_definitely_not_placed() => println!("접수되지 않음: {error}"),
-    ///     Err(error) => println!("접수됐을 수 있음. 주문 내역을 확인해야 함: {error}"),
+    ///     Err(error) => {
+    ///         // 접수됐을 수 있다. 다시 주문하기 전에 주문 내역에서 찾아본다.
+    ///         let since = error.order_sent_at().unwrap_or_else(hoga_kis::jiff::Timestamp::now);
+    ///         let candidates = kis.find_orders(&account, &order, since).await?;
+    ///         println!("결과를 모름. 같은 조건의 주문 {}건이 있음", candidates.len());
+    ///     }
     /// }
     /// # Ok(())
     /// # }
@@ -330,8 +336,10 @@ impl<M: OrdersAllowed> Kis<M> {
     pub async fn place(&self, account: &AccountId, order: &Order) -> Result<OrderRef> {
         let request = place_request(Site::of::<M::Environment>(), account, order)
             .map_err(ErrorExt::order_not_placed)?;
-        let accepted = self.mutate::<Accepted>(request).await?.value;
-        accepted.order_ref(account, order.routing)
+        let accepted = self.mutate::<Accepted>(request).await?;
+        accepted
+            .value
+            .order_ref(account, order.routing, accepted.sent_at)
     }
 
     /// 주문의 남은 수량 전부의 가격을 바꾼다.
@@ -354,7 +362,9 @@ impl<M: OrdersAllowed> Kis<M> {
     /// - [`ErrorKind::InvalidRequest`]: 가격이 0이다. 요청은 나가지 않는다.
     /// - [`ErrorKind::OrderRejected`]: 증권사가 거부했다. 남은 수량이 없거나(모두
     ///   체결됨, 취소됨, 이미 정정됨) 가격이 원주문과 같은 경우가 그렇다.
-    /// - [`ErrorKind::OrderOutcomeUnknown`]: 보냈으나 접수됐는지 모른다.
+    /// - [`ErrorKind::OrderOutcomeUnknown`]: 보냈으나 접수됐는지 모른다. 접수됐다면
+    ///   [`Kis::orders`]에 [`original`](OrderRecord::original)이 이 주문의 번호인 정정의
+    ///   줄이 있다.
     /// - 그 밖은 [`Kis::place`]와 같다.
     pub async fn amend(&self, order: &OrderRef, price: Price) -> Result<OrderRef> {
         let request = positive(price)
@@ -363,8 +373,10 @@ impl<M: OrdersAllowed> Kis<M> {
                 revise_request(site, order, Revision::Amend(price))
             })
             .map_err(ErrorExt::order_not_placed)?;
-        let accepted = self.mutate::<Accepted>(request).await?.value;
-        accepted.order_ref(&order.account, order.routing)
+        let accepted = self.mutate::<Accepted>(request).await?;
+        accepted
+            .value
+            .order_ref(&order.account, order.routing, accepted.sent_at)
     }
 
     /// 주문의 남은 수량 전부를 취소한다.
@@ -373,7 +385,9 @@ impl<M: OrdersAllowed> Kis<M> {
     ///
     /// - [`ErrorKind::OrderRejected`]: 증권사가 거부했다. 남은 수량이 없는 경우(모두
     ///   체결됨, 이미 취소됨, 정정되어 번호가 바뀜)가 그렇다.
-    /// - [`ErrorKind::OrderOutcomeUnknown`]: 보냈으나 접수됐는지 모른다.
+    /// - [`ErrorKind::OrderOutcomeUnknown`]: 보냈으나 접수됐는지 모른다. 접수됐다면
+    ///   [`Kis::orders`]에 [`original`](OrderRecord::original)이 이 주문의 번호인 취소의
+    ///   줄이 있다.
     /// - 그 밖은 [`Kis::place`]와 같다.
     pub async fn cancel(&self, order: &OrderRef) -> Result<()> {
         let request = revise_request(Site::of::<M::Environment>(), order, Revision::Cancel)
@@ -547,7 +561,12 @@ struct Accepted {
 
 impl Accepted {
     /// 접수된 주문을 가리키는 값 (KIS-ORDER-14, 15).
-    fn order_ref(&self, account: &AccountId, routing: Routing) -> Result<OrderRef> {
+    fn order_ref(
+        &self,
+        account: &AccountId,
+        routing: Routing,
+        sent_at: Option<Timestamp>,
+    ) -> Result<OrderRef> {
         let number = |name: &str| {
             self.output
                 .as_ref()
@@ -563,10 +582,16 @@ impl Accepted {
                 routing,
             }),
             // 접수는 됐다. 접수되지 않았다는 표시를 붙이지 않는다 (ADR-0007).
-            _ => Err(Error::new(
-                ErrorKind::OrderOutcomeUnknown,
-                "주문은 접수됐으나 응답에서 주문번호를 읽지 못했습니다. 주문 내역으로 확인하세요",
-            )),
+            _ => {
+                let error = Error::new(
+                    ErrorKind::OrderOutcomeUnknown,
+                    "주문은 접수됐으나 응답에서 주문번호를 읽지 못했습니다. 주문 내역으로 확인하세요",
+                );
+                Err(match sent_at {
+                    Some(at) => error.with_order_sent_at(at),
+                    None => error,
+                })
+            }
         }
     }
 }

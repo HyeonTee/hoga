@@ -3,6 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use jiff::Timestamp;
+
 /// hoga의 함수가 돌려주는 결과.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -29,6 +31,8 @@ struct Inner {
     /// 통신 실패의 세부. `Transport`일 때만 뜻이 있다.
     transport: Option<TransportFailure>,
     order_not_placed: bool,
+    /// 주문, 정정, 취소 요청을 보내기 시작한 시각.
+    order_sent_at: Option<Timestamp>,
     source: Option<Arc<dyn std::error::Error + Send + Sync + 'static>>,
 }
 
@@ -55,6 +59,7 @@ impl Error {
                 http_status: None,
                 transport: None,
                 order_not_placed: false,
+                order_sent_at: None,
                 source: None,
             }),
         }
@@ -85,6 +90,11 @@ impl Error {
         if self.inner.kind != ErrorKind::OrderOutcomeUnknown {
             self.inner.order_not_placed = true;
         }
+        self
+    }
+
+    pub(crate) fn set_order_sent_at(mut self, at: Timestamp) -> Self {
+        self.inner.order_sent_at = Some(at);
         self
     }
 
@@ -146,6 +156,17 @@ impl Error {
         self.inner.order_not_placed
     }
 
+    /// 주문, 정정, 취소 요청을 보내기 시작한 시각.
+    ///
+    /// 결과를 알 수 없는 주문([`ErrorKind::OrderOutcomeUnknown`])을 주문 내역과 대조할 때
+    /// 쓴다. 그 주문이 접수됐다면 이 시각보다 뒤에 접수됐다. 이 프로그램의 시계로 잰
+    /// 값이라 증권사의 시계와 조금 다를 수 있다. 요청을 보내지 않았거나 주문, 정정,
+    /// 취소가 아닌 요청의 오류에서는 `None`이다.
+    #[must_use]
+    pub fn order_sent_at(&self) -> Option<Timestamp> {
+        self.inner.order_sent_at
+    }
+
     /// 같은 요청을 나중에 다시 보내 볼 만한 오류인지.
     ///
     /// 분류만으로 정해진다. hoga가 자동으로 다시 보낸다는 뜻이 아니다. 주문의 결과를
@@ -179,6 +200,7 @@ impl fmt::Debug for Error {
             .field("http_status", &self.inner.http_status)
             .field("transport", &self.inner.transport)
             .field("order_not_placed", &self.inner.order_not_placed)
+            .field("order_sent_at", &self.inner.order_sent_at)
             .field("source", &self.inner.source)
             .finish()
     }

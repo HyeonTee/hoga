@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) use config::{BaseUrl, HttpConfig};
 use hoga_core::broker::ErrorExt;
+use hoga_core::jiff::Timestamp;
 use hoga_core::{BoxFuture, Error, ErrorKind, Priority, RateLimiter, Result, RetryPolicy};
 pub(crate) use request::{Kind, Mutation, Query, Request};
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -107,6 +108,8 @@ pub(crate) struct Response<T> {
     pub(crate) value: T,
     /// 응답의 `tr_cont` 헤더 (KIS-HTTP-36). 연속 조회에서 다음 쪽이 있는지 알려 준다.
     pub(crate) tr_cont: Option<String>,
+    /// 변경 요청을 보내기 시작한 시각 (KIS-HTTP-58). 조회에는 없다.
+    pub(crate) sent_at: Option<Timestamp>,
 }
 
 /// 성공으로 판정됐으나 아직 해석하지 않은 응답.
@@ -117,6 +120,7 @@ pub(crate) struct Raw {
     path: &'static str,
     body: Vec<u8>,
     tr_cont: Option<String>,
+    sent_at: Option<Timestamp>,
 }
 
 impl Raw {
@@ -147,6 +151,7 @@ impl Raw {
         Ok(Response {
             value,
             tr_cont: self.tr_cont,
+            sent_at: self.sent_at,
         })
     }
 }
@@ -312,6 +317,7 @@ impl Transport {
                         path,
                         body,
                         tr_cont,
+                        sent_at: None,
                     });
                 }
             }
@@ -331,8 +337,14 @@ impl Transport {
             .await
             .map_err(MutationFailure::into_error)?;
         // 접수는 됐지만 응답을 읽지 못했다 (KIS-HTTP-47).
-        raw.into_response()
-            .map_err(|error| outcome_unknown("응답을 해석하지 못했습니다", error))
+        let sent_at = raw.sent_at;
+        raw.into_response().map_err(|error| {
+            let error = outcome_unknown("응답을 해석하지 못했습니다", error);
+            match sent_at {
+                Some(at) => error.with_order_sent_at(at),
+                None => error,
+            }
+        })
     }
 
     async fn mutate_raw(
@@ -363,6 +375,7 @@ impl Transport {
 
         // 제한기의 차례를 받은 뒤로는 기다리는 지점 없이 작업을 띄운다 (KIS-HTTP-54).
         // 이 future가 버려져도 작업은 응답을 받을 때까지 남는다.
+        let sent_at = Timestamp::now();
         let (sender, receiver) = oneshot::channel();
         let inner = Arc::clone(&self.inner);
         runtime.spawn(
@@ -397,23 +410,26 @@ impl Transport {
         );
 
         let exchange = receiver.await.map_err(|_| {
-            MutationFailure::OutcomeUnknown(Error::new(
-                ErrorKind::OrderOutcomeUnknown,
-                "변경 요청을 보내던 작업이 중단되어 결과를 알 수 없습니다",
-            ))
+            MutationFailure::OutcomeUnknown(
+                Error::new(
+                    ErrorKind::OrderOutcomeUnknown,
+                    "변경 요청을 보내던 작업이 중단되어 결과를 알 수 없습니다",
+                )
+                .with_order_sent_at(sent_at),
+            )
         })?;
         match exchange {
             Exchange::Success { body, tr_cont } => Ok(Raw {
                 path,
                 body,
                 tr_cont,
+                sent_at: Some(sent_at),
             }),
             Exchange::Rejected(error) => Err(MutationFailure::NotPlaced(order_rejected(error))),
             Exchange::NotConnected(error) => Err(MutationFailure::NotPlaced(error)),
-            Exchange::Undetermined(error) => Err(MutationFailure::OutcomeUnknown(outcome_unknown(
-                "확정 응답을 받지 못했습니다",
-                error,
-            ))),
+            Exchange::Undetermined(error) => Err(MutationFailure::OutcomeUnknown(
+                outcome_unknown("확정 응답을 받지 못했습니다", error).with_order_sent_at(sent_at),
+            )),
         }
     }
 }

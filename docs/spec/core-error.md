@@ -23,6 +23,7 @@ impl Error {
     pub fn is_connect(&self) -> bool;
     pub fn is_retryable(&self) -> bool;
     pub fn order_definitely_not_placed(&self) -> bool;
+    pub fn order_sent_at(&self) -> Option<jiff::Timestamp>;
 }
 
 #[non_exhaustive]
@@ -44,6 +45,7 @@ impl std::error::Error for BrokerError {}
 // 증권사 구현만 쓰는 것 (hoga_core::broker)
 pub trait ErrorExt {
     fn order_not_placed(self) -> Self;
+    fn with_order_sent_at(self, at: jiff::Timestamp) -> Self;
     fn with_http_status(self, status: u16) -> Self;
     fn timed_out(self) -> Self;
     fn not_connected(self) -> Self;
@@ -59,6 +61,7 @@ pub trait ErrorExt {
 - **CORE-ERROR-5**: `BrokerError`는 어느 증권사의 오류인지를 담는다. 같은 코드도 증권사마다 뜻이 다르기 때문이다. `Display`는 `코드: 메시지`이고, `Error`의 `Display`는 그것을 덧붙인다.
 - **CORE-ERROR-6**: `Error`는 복제할 수 있고, 복제본은 원본의 모든 내용을 담는다. `Send`이고 `Sync`다.
 - **CORE-ERROR-7**: `is_timeout`과 `is_connect`는 증권사 구현이 `ErrorExt::timed_out`, `not_connected`로 표시한 통신 실패에서만 참이다.
+- **CORE-ERROR-8**: `order_sent_at`은 주문, 정정, 취소 요청을 보내기 시작한 시각이다. 증권사 구현이 `ErrorExt::with_order_sent_at`으로 붙인 오류에서만 값이 있다. 결과를 모르는 주문을 주문 내역과 대조하는 데 쓴다(ADR-0007). 오류가 주문의 내용을 담지 않는 것은 주문 타입이 아직 증권사 크레이트에 있고(ADR-0002), 그 내용은 주문을 낸 쪽이 이미 갖고 있기 때문이다.
 
 ## 열린 질문
 

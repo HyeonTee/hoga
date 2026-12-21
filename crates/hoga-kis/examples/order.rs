@@ -51,9 +51,16 @@ async fn main() -> hoga_kis::Result<()> {
             return Err(error);
         }
         Err(error) => {
-            // 접수됐을 수 있다. 다시 주문하지 말고 주문 내역을 본다.
-            println!("주문의 결과를 모릅니다. 주문 내역을 확인하세요: {error}");
-            show(&kis, &account).await?;
+            // 접수됐을 수 있다. 다시 주문하지 말고, 같은 조건의 주문이 내역에 있는지 본다.
+            println!("주문의 결과를 모릅니다: {error}");
+            let since = error
+                .order_sent_at()
+                .unwrap_or_else(hoga_kis::jiff::Timestamp::now);
+            let candidates = kis.find_orders(&account, &order, since).await?;
+            println!("같은 조건으로 접수된 주문 {}건", candidates.len());
+            for candidate in &candidates {
+                println!("  주문번호 {}", candidate.order.number());
+            }
             return Err(error);
         }
     };

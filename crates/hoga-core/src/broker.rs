@@ -3,6 +3,8 @@
 //! hoga를 쓰는 프로그램에는 필요 없다. 증권사 크레이트는 이 모듈을 다시 내보내지 않는다
 //! (ADR-0016).
 
+use jiff::Timestamp;
+
 use crate::error::{Error, TransportFailure};
 pub use crate::shared::{Registered, SharedKey, SharedRegistry};
 
@@ -20,6 +22,13 @@ pub trait ErrorExt: sealed::Sealed + Sized {
     #[must_use]
     fn order_not_placed(self) -> Self;
 
+    /// 주문, 정정, 취소 요청을 보내기 시작한 시각을 남긴다.
+    ///
+    /// 보내기 시작한 뒤의 오류에만 붙인다. 결과를 모르는 오류에는 반드시 붙인다. 호출한
+    /// 쪽이 이 시각으로 주문 내역에서 그 주문을 찾는다(ADR-0007).
+    #[must_use]
+    fn with_order_sent_at(self, at: Timestamp) -> Self;
+
     /// 응답의 HTTP 상태 코드를 남긴다.
     #[must_use]
     fn with_http_status(self, status: u16) -> Self;
@@ -36,6 +45,10 @@ pub trait ErrorExt: sealed::Sealed + Sized {
 impl ErrorExt for Error {
     fn order_not_placed(self) -> Self {
         self.set_order_not_placed()
+    }
+
+    fn with_order_sent_at(self, at: Timestamp) -> Self {
+        self.set_order_sent_at(at)
     }
 
     fn with_http_status(self, status: u16) -> Self {
@@ -69,6 +82,18 @@ mod tests {
 
         assert!(rejected.order_definitely_not_placed());
         assert!(!unknown.order_definitely_not_placed());
+    }
+
+    #[test]
+    fn core_error_8_the_time_an_order_was_sent_is_kept_when_marked() {
+        let at: Timestamp = "2026-12-21T00:11:51Z".parse().unwrap();
+        let unknown = Error::new(ErrorKind::OrderOutcomeUnknown, "x").with_order_sent_at(at);
+        let unsent = Error::new(ErrorKind::Transport, "x").order_not_placed();
+
+        assert_eq!(unknown.order_sent_at(), Some(at));
+        assert_eq!(unknown.clone().order_sent_at(), Some(at));
+        assert!(!unknown.order_definitely_not_placed());
+        assert_eq!(unsent.order_sent_at(), None);
     }
 
     #[test]

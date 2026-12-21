@@ -611,3 +611,150 @@ async fn kis_order_59_the_future_is_send_and_nothing_about_the_orders_is_logged(
         assert!(!shown.contains(hidden), "{hidden}: {shown}");
     }
 }
+
+// ---- 결과를 모르는 주문의 대조 ----
+
+fn limit_buy() -> Order {
+    Order::buy(Symbol::kr("005930").unwrap(), Quantity::from(3_u32))
+        .limit(Price::from(124_700_u32))
+        .unwrap()
+}
+
+/// `resting`의 주문 시각(한국 시각 09:11:53)의 2초 전.
+fn sent() -> Timestamp {
+    timestamp("2026-12-21T00:11:51Z")
+}
+
+async fn found(rows: &[Value], order: &Order, since: Timestamp) -> Vec<String> {
+    let server = FakeServer::start().await;
+    let kis = client(&server, [last(rows)]).await;
+    let records = kis.find_orders(&account(), order, since).await.unwrap();
+    records
+        .iter()
+        .map(|record| record.order.number().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn kis_order_60_an_unknown_outcome_says_when_the_order_was_sent() {
+    let accepted_without_numbers = Reply::json(200, r#"{"rt_cd":"0","output":{}}"#);
+    let refused = Reply::json(
+        200,
+        r#"{"rt_cd":"1","msg_cd":"40250000","msg1":"모의투자 주문가능금액이 부족합니다."}"#,
+    );
+    let server = FakeServer::start().await;
+    let kis = client(&server, [Reply::Close, accepted_without_numbers, refused]).await;
+    let placed = OrderRef::new(account(), "00950", "0000000001", Routing::default()).unwrap();
+    let before = Timestamp::now();
+
+    let cut = kis.place(&account(), &limit_buy()).await.unwrap_err();
+    let unreadable = kis
+        .amend(&placed, Price::from(124_800_u32))
+        .await
+        .unwrap_err();
+    let refused = kis.cancel(&placed).await.unwrap_err();
+    let unsent = kis
+        .place(&AccountId::new(NUMBER).unwrap(), &limit_buy())
+        .await
+        .unwrap_err();
+
+    let after = Timestamp::now();
+    for unknown in [&cut, &unreadable] {
+        assert_eq!(unknown.kind(), ErrorKind::OrderOutcomeUnknown);
+        let at = unknown.order_sent_at().unwrap();
+        assert!(before <= at && at <= after, "{at}");
+    }
+    assert!(unreadable.order_sent_at() >= cut.order_sent_at());
+    // 접수되지 않은 것이 확실한 오류에는 대조할 것이 없다.
+    assert_eq!(refused.order_sent_at(), None);
+    assert_eq!(unsent.order_sent_at(), None);
+}
+
+#[tokio::test]
+async fn kis_order_61_candidates_are_new_orders_with_the_same_terms() {
+    let rows = [
+        resting("0000000009"),
+        with(resting("0000000008"), &[("pdno", json!("000660"))]),
+        with(resting("0000000007"), &[("sll_buy_dvsn_cd", json!("01"))]),
+        with(resting("0000000006"), &[("ord_qty", json!("4"))]),
+        with(resting("0000000005"), &[("ord_unpr", json!("124800"))]),
+        with(resting("0000000004"), &[("ord_unpr", json!("0"))]),
+        with(resting("0000000003"), &[("orgn_odno", json!("0000000001"))]),
+        with(
+            resting("0000000002"),
+            &[("orgn_odno", json!("0000000001")), ("cncl_yn", json!("Y"))],
+        ),
+        // 체결됐어도 같은 주문이다.
+        with(
+            resting("0000000001"),
+            &[("tot_ccld_qty", json!("3")), ("rmn_qty", json!("0"))],
+        ),
+    ];
+
+    let limit = found(&rows, &limit_buy(), sent()).await;
+    let market = Order::buy(Symbol::kr("005930").unwrap(), Quantity::from(3_u32))
+        .market()
+        .unwrap();
+    let market = found(&rows, &market, sent()).await;
+
+    assert_eq!(limit, ["0000000009", "0000000001"]);
+    assert_eq!(market, ["0000000004"]);
+}
+
+#[tokio::test]
+async fn kis_order_62_orders_from_well_before_the_send_are_left_out() {
+    // 주문 시각은 한국 시각 09:11:53이다.
+    let rows = [resting("0000000001")];
+    let ordered = timestamp("2026-12-21T00:11:53Z");
+    let seconds = |seconds: i64| Timestamp::from_second(ordered.as_second() + seconds).unwrap();
+
+    // 보낸 시각이 주문 시각보다 늦어도 60초까지는 시계의 차이로 본다.
+    assert_eq!(found(&rows, &limit_buy(), seconds(-5)).await.len(), 1);
+    assert_eq!(found(&rows, &limit_buy(), seconds(0)).await.len(), 1);
+    assert_eq!(found(&rows, &limit_buy(), seconds(60)).await.len(), 1);
+    assert_eq!(found(&rows, &limit_buy(), seconds(61)).await.len(), 0);
+    assert_eq!(found(&rows, &limit_buy(), seconds(3600)).await.len(), 0);
+}
+
+#[tokio::test]
+async fn kis_order_63_the_routing_is_not_compared() {
+    // 모의투자는 자동주문전송으로 보낸 주문을 한국거래소 주문으로 기록한다.
+    let rows = [resting("0000000001")];
+
+    let candidates = found(&rows, &limit_buy().smart(), sent()).await;
+
+    assert_eq!(candidates, ["0000000001"]);
+}
+
+#[tokio::test]
+async fn kis_order_64_the_answer_is_a_list_of_candidates_from_one_query() {
+    fn check<M: Mode>(kis: &Kis<M>, account: &AccountId, order: &Order) {
+        drop(kis.find_orders(account, order, Timestamp::now()));
+    }
+    let _ = check::<LiveReadOnly>;
+
+    let twins = [resting("0000000002"), resting("0000000001")];
+    let server = FakeServer::start().await;
+    let kis = client(&server, [last(&twins), last(&[])]).await;
+
+    let two = kis
+        .find_orders(&account(), &limit_buy(), sent())
+        .await
+        .unwrap();
+    let none = kis
+        .find_orders(&account(), &limit_buy(), sent())
+        .await
+        .unwrap();
+
+    assert_eq!(two.len(), 2);
+    assert!(none.is_empty());
+    let requests = queries(&server);
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].target.starts_with(&format!("{PATH}?")));
+    // 계좌가 틀리면 조회와 같은 오류다.
+    let error = kis
+        .find_orders(&AccountId::new(NUMBER).unwrap(), &limit_buy(), sent())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidRequest);
+}

@@ -928,6 +928,37 @@ async fn kis_http_47_an_accepted_mutation_that_cannot_be_decoded_has_an_unknown_
 }
 
 #[tokio::test]
+async fn kis_http_58_an_unknown_outcome_carries_the_time_the_mutation_was_sent() {
+    let server = FakeServer::start().await;
+    server.script([
+        Reply::Close,
+        Reply::json(200, r#"{"rt_cd":"0","output":{"ODNO":"0000117057"}}"#),
+        Reply::json(500, LIMITED),
+    ]);
+    let transport = transport(&server);
+    let before = hoga_core::jiff::Timestamp::now();
+
+    let cut = transport.mutate::<Out>(order()).await.unwrap_err();
+    let undecoded = transport.mutate::<Out>(order()).await.unwrap_err();
+    let limited = transport.mutate::<Out>(order()).await.unwrap_err();
+    let unsent = Setup::new(&closed_address().await)
+        .build()
+        .mutate::<Out>(order())
+        .await
+        .unwrap_err();
+
+    let after = hoga_core::jiff::Timestamp::now();
+    for unknown in [cut, undecoded] {
+        assert_eq!(unknown.kind(), ErrorKind::OrderOutcomeUnknown);
+        let at = unknown.order_sent_at().unwrap();
+        assert!(before <= at && at <= after, "{at}");
+    }
+    assert_eq!(limited.order_sent_at(), None);
+    assert!(unsent.order_definitely_not_placed());
+    assert_eq!(unsent.order_sent_at(), None);
+}
+
+#[tokio::test]
 async fn kis_http_48_a_mutation_dropped_while_waiting_for_its_turn_is_never_sent() {
     let server = FakeServer::start().await;
     let limiter = Arc::new(GatedLimiter::new());

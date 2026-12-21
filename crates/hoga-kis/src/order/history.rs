@@ -8,7 +8,7 @@ use hoga_core::jiff::{Timestamp, tz};
 use hoga_core::{AccountId, Amount, Error, ErrorKind, Mode, Price, Quantity, Result, Symbol};
 use serde::Deserialize;
 
-use super::{OrderRef, Side, is_number, routing_of};
+use super::{Order, OrderRef, OrderType, Side, is_number, routing_of};
 use crate::client::Kis;
 use crate::environment::Site;
 use crate::http::{Query, Request};
@@ -19,6 +19,10 @@ const PATH: &str = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld";
 
 /// 받는 쪽의 수의 상한 (KIS-ORDER-52).
 const MAX_PAGES: usize = 100;
+
+/// 대조할 때 보낸 시각보다 얼마나 이른 주문까지 후보로 볼지 (KIS-ORDER-62). 이 프로그램의
+/// 시계와 증권사의 시계가 어긋나는 만큼을 덮는다.
+const CLOCK_MARGIN_SECONDS: i64 = 60;
 
 /// 한국 시각. 서머타임이 없어 UTC와의 차이가 늘 9시간이다.
 const KST: Offset = tz::offset(9);
@@ -130,6 +134,67 @@ impl<M: Mode> Kis<M> {
             ErrorKind::Decode,
             format!("주문 내역 응답이 {MAX_PAGES}쪽을 넘어도 끝나지 않습니다"),
         ))
+    }
+
+    /// 오늘 낸 주문 가운데 그 주문과 조건이 같은 것을 찾는다.
+    ///
+    /// 결과를 알 수 없는 주문([`ErrorKind::OrderOutcomeUnknown`])이 접수됐는지 확인하는
+    /// 데 쓴다. `since`에는 [`Error::order_sent_at`]을 넘긴다. 종목, 방향, 수량, 주문
+    /// 유형과 가격이 같고 `since` 무렵부터 접수된 새 주문을 돌려준다.
+    ///
+    /// 돌려주는 것은 후보다. 주문에는 보낸 쪽이 붙이는 식별자가 없어서, 같은 조건의
+    /// 주문을 여럿 냈다면 어느 것이 그 주문인지 hoga는 가릴 수 없다.
+    ///
+    /// - 비어 있으면 그 주문은 접수되지 않았거나 아직 내역에 나타나지 않았다. 조금 뒤에
+    ///   다시 확인한다.
+    /// - 하나면 그 주문일 가능성이 높다.
+    /// - 여럿이면 호출한 쪽이 가려야 한다.
+    ///
+    /// ```no_run
+    /// use hoga_kis::{AccountId, ErrorKind, Kis, Order, Paper};
+    ///
+    /// # async fn example(kis: &Kis<Paper>, account: &AccountId, order: &Order) -> hoga_kis::Result<()> {
+    /// match kis.place(account, order).await {
+    ///     Err(error) if error.kind() == ErrorKind::OrderOutcomeUnknown => {
+    ///         let since = error.order_sent_at().unwrap_or_else(hoga_kis::jiff::Timestamp::now);
+    ///         for candidate in kis.find_orders(account, order, since).await? {
+    ///             println!("접수된 것으로 보임: {}", candidate.order.number());
+    ///         }
+    ///     }
+    ///     other => drop(other?),
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Kis::orders`]와 같다.
+    pub async fn find_orders(
+        &self,
+        account: &AccountId,
+        order: &Order,
+        since: Timestamp,
+    ) -> Result<Vec<OrderRecord>> {
+        let mut records = self.orders(account).await?;
+        records.retain(|record| record.could_be(order, since));
+        Ok(records)
+    }
+}
+
+impl OrderRecord {
+    /// 이 줄이 `since` 무렵에 보낸 그 주문일 수 있는지 (KIS-ORDER-61, 62).
+    fn could_be(&self, order: &Order, since: Timestamp) -> bool {
+        let price = match order.order_type {
+            OrderType::Limit(price) => Some(price),
+            OrderType::Market => None,
+        };
+        self.kind == OrderKind::New
+            && self.symbol == order.symbol
+            && self.side == order.side
+            && self.quantity == order.quantity
+            && self.price == price
+            && self.ordered_at.as_second() >= since.as_second().saturating_sub(CLOCK_MARGIN_SECONDS)
     }
 }
 
