@@ -2,9 +2,7 @@
 
 use std::str::FromStr;
 
-use hoga_core::jiff::civil::DateTime;
-use hoga_core::jiff::tz::Offset;
-use hoga_core::jiff::{Timestamp, tz};
+use hoga_core::jiff::Timestamp;
 use hoga_core::{AccountId, Amount, Error, ErrorKind, Mode, Price, Quantity, Result, Symbol};
 use serde::Deserialize;
 
@@ -12,6 +10,7 @@ use super::{Order, OrderRef, OrderType, Side, is_number, routing_of};
 use crate::client::Kis;
 use crate::environment::Site;
 use crate::http::{Query, Request};
+use crate::kst::{self, KST};
 use crate::portfolio::split;
 use crate::wire::{Object, Text};
 
@@ -23,9 +22,6 @@ const MAX_PAGES: usize = 100;
 /// 대조할 때 보낸 시각보다 얼마나 이른 주문까지 후보로 볼지 (KIS-ORDER-62). 이 프로그램의
 /// 시계와 증권사의 시계가 어긋나는 만큼을 덮는다.
 const CLOCK_MARGIN_SECONDS: i64 = 60;
-
-/// 한국 시각. 서머타임이 없어 UTC와의 차이가 늘 9시간이다.
-const KST: Offset = tz::offset(9);
 
 /// 주문 내역의 한 줄이 무엇인지.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -402,31 +398,16 @@ fn nonzero(price: Price) -> Option<Price> {
 
 /// `YYYYMMDD`와 `HHMMSS`를 한국 시각으로 읽는다.
 fn ordered_at(date: &str, time: &str) -> Result<Timestamp> {
-    let digits = |text: &str, length: usize| {
-        text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit())
-    };
-    let name = if digits(date, 8) { "ord_tmd" } else { "ord_dt" };
-    if !digits(date, 8) || !digits(time, 6) {
-        return Err(unreadable(name));
+    if !kst::digits(date, 8) {
+        return Err(unreadable("ord_dt"));
     }
-    let part =
-        |text: &str, from: usize, to: usize| -> Option<i8> { text.get(from..to)?.parse().ok() };
-    let read = || -> Option<Timestamp> {
-        let year: i16 = date.get(0..4)?.parse().ok()?;
-        let datetime = DateTime::new(
-            year,
-            part(date, 4, 6)?,
-            part(date, 6, 8)?,
-            part(time, 0, 2)?,
-            part(time, 2, 4)?,
-            part(time, 4, 6)?,
-            0,
-        )
-        .ok()?;
-        KST.to_timestamp(datetime).ok()
-    };
+    if !kst::digits(time, 6) {
+        return Err(unreadable("ord_tmd"));
+    }
     // 자릿수는 맞는데 달력에 없는 값이면 어느 쪽이 틀렸는지 가리지 않는다.
-    read().ok_or_else(|| unreadable("ord_dt, ord_tmd"))
+    kst::date(date)
+        .and_then(|date| kst::timestamp(date, time))
+        .ok_or_else(|| unreadable("ord_dt, ord_tmd"))
 }
 
 /// 문자열 항목 하나. 오류에는 항목의 이름만 넣는다 (KIS-ORDER-56).

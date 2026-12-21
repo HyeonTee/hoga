@@ -113,31 +113,35 @@ impl<M: Mode> Kis<M> {
 }
 
 fn request(symbol: Symbol, source: QuoteSource) -> Result<Request<Query>> {
-    // 다른 크레이트의 `#[non_exhaustive]` enum이라 `_` 가지가 필요하다. 모르는 값은 다른
-    // 값으로 바꾸지 않고 거부한다 (ADR-0004).
+    Ok(Request::get(PATH, TR_ID)
+        .param("FID_COND_MRKT_DIV_CODE", division(symbol, source)?)
+        .param("FID_INPUT_ISCD", symbol.code()))
+}
+
+/// 시세 조회의 시장 구분 코드(`FID_COND_MRKT_DIV_CODE`). 현재가, 봉, 호가창 조회가 함께 쓴다.
+///
+/// 한국 시장이 아닌 종목과 이 버전이 모르는 범위는 다른 값으로 바꾸지 않고 거부한다
+/// (ADR-0004).
+pub(crate) fn division(symbol: Symbol, source: QuoteSource) -> Result<&'static str> {
+    // 다른 크레이트의 `#[non_exhaustive]` enum이라 `_` 가지가 필요하다.
     match symbol.market() {
         Market::Kr => {}
         _ => {
             return Err(Error::new(
                 ErrorKind::Unsupported,
-                "한국투자증권의 현재가 조회는 한국 시장의 종목만 지원합니다",
+                "한국투자증권의 시세 조회는 한국 시장의 종목만 지원합니다",
             ));
         }
     }
-    let division = match source {
-        QuoteSource::Venue(Venue::Krx) => "J",
-        QuoteSource::Venue(Venue::Nxt) => "NX",
-        QuoteSource::Consolidated => "UN",
-        _ => {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "한국투자증권의 현재가 조회가 지원하지 않는 거래소입니다",
-            ));
-        }
-    };
-    Ok(Request::get(PATH, TR_ID)
-        .param("FID_COND_MRKT_DIV_CODE", division)
-        .param("FID_INPUT_ISCD", symbol.code()))
+    match source {
+        QuoteSource::Venue(Venue::Krx) => Ok("J"),
+        QuoteSource::Venue(Venue::Nxt) => Ok("NX"),
+        QuoteSource::Consolidated => Ok("UN"),
+        _ => Err(Error::new(
+            ErrorKind::Unsupported,
+            "한국투자증권의 시세 조회가 지원하지 않는 거래소입니다",
+        )),
+    }
 }
 
 /// 응답의 본문. 판정에 쓰는 항목(`rt_cd` 등)은 HTTP 계층이 이미 보았다.
