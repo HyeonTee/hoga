@@ -254,7 +254,7 @@ The source for the request format is `examples_llm/domestic_stock/inquire_daily_
 
 ## Order book
 
-`GET /uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn`, `tr_id` `FHKST01010200` (the same for paper and live). Measured on the paper server with Samsung Electronics (`005930`) on 2026-12-21 at 12:00 (during market hours) and at 15:24–16:06 (closing call auction, close and after hours).
+`GET /uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn`, `tr_id` `FHKST01010200` (the same for paper and live). Measured on the paper server with Samsung Electronics (`005930`) on 2026-12-21 at 12:00 (during market hours) at 15:24–16:06 (closing call auction, close and after hours) and at 20:17 (every venue closed).
 
 | Fact | Value | Confidence | Verified on |
 |---|---|---|---|
@@ -275,7 +275,11 @@ The source for the request format is `examples_llm/domestic_stock/inquire_daily_
 | `ovtm_total_askp_rsqn`, `ovtm_total_bidp_rsqn` | `0` during the closing call auction. Non-zero for `J` from 15:33 (`61522` and `31018`, later `27684` and `0`) | Measured (paper) | 2026-12-21 |
 | Expected trade in `output2` | `antc_cnpr` held an expected price during the `J` closing call auction (`185200`, then `185000`) and `antc_vol` grew. After the close `J` kept `antc_cnpr` at the closing price `185600`. `antc_mkop_cls_code` was `121` for `J` during the call auction, and `112` or `311` otherwise; `311` appeared exactly in the responses with 3 levels outside the `J` call auction | Measured (paper) | 2026-12-21 |
 | Requests just after the close | Between 15:31 and 15:35 several requests failed with a connection timeout; requests a minute later succeeded | Measured (paper) | 2026-12-21 |
-| The response when every venue is closed (night, market holiday); which day `aspr_acpt_hour` belongs to then; a side with no orders at a price limit | | Unverified | |
+| Every venue closed (20:17 on a trading day) | `J`, `NX` and `UN` still return 10 levels on each side with non-zero prices and quantities: the last book, not zeros. Two requests 30 seconds apart were identical. `output2` has `stck_shrn_iscd` | Measured (paper) | 2026-12-21 |
+| `aspr_acpt_hour` when closed | `200000` for all three market codes at 20:17, so it is not the time of the request. For the ETF `0000J0` it was `160000` with `J` and `153002` with `UN`. The value still has no date | Measured (paper) | 2026-12-21 |
+| Crossed consolidated book when closed | `UN` had best bid `186200` equal to best ask `186200` (the best bid came from the `J` book, the best ask from the `NX` book) | Measured (paper) | 2026-12-21 |
+| An ETF not traded on NXT (`0000J0`) when closed | `J`: 10 levels, `new_mkop_cls_code` `31`. `NX`: `output1` is `{}` and `output2` has 10 fields without `stck_shrn_iscd`. `UN`: levels 1 to 3 only, the rest price `0` and quantity `0`, `antc_mkop_cls_code` `311` | Measured (paper) | 2026-12-21 |
+| The response on a market holiday or before the open on the next day; a side with no orders at a price limit | | Unverified | |
 
 ## Candles
 
