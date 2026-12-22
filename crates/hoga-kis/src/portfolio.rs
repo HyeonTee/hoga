@@ -22,6 +22,15 @@ const MAX_PAGES: usize = 100;
 /// When the positions fit in one page (20 on the paper server, 50 on the live server), the values
 /// come from a single response and so from the same moment. Past that, each page is a separate
 /// request, so fills that happen in between can be mixed in.
+///
+/// A portfolio holds the account number, so it cannot be serialized (KIS-SERDE-4, ADR-0011).
+/// Its [`Balance`] and each [`Position`] can.
+///
+/// ```compile_fail
+/// fn serializable<T: serde::Serialize>() {}
+///
+/// serializable::<hoga_kis::Portfolio>();
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Portfolio {
@@ -38,7 +47,7 @@ pub struct Portfolio {
 ///
 /// The values are exactly what Korea Investment & Securities (KIS) sent. hoga does not check how
 /// the fields relate to one another.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct Balance {
     /// Deposit.
@@ -56,7 +65,7 @@ pub struct Balance {
 }
 
 /// One position.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct Position {
     /// The symbol.

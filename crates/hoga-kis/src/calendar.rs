@@ -24,7 +24,7 @@ const MAX_REQUESTS: usize = 32;
 /// One day of the market calendar.
 ///
 /// The values are exactly what Korea Investment & Securities (KIS) sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct MarketDay {
     /// The date.

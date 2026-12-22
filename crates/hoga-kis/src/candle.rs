@@ -29,7 +29,8 @@ const MINUTE_PAGE: usize = 120;
 const END_OF_DAY: &str = "235959";
 
 /// The period one candle covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CandlePeriod {
     /// One day.
@@ -61,7 +62,7 @@ impl CandlePeriod {
 /// candle, this month's monthly candle) holds the values up to the time of the query.
 ///
 /// hoga does not check that `low <= open, close <= high`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct Candle {
     /// The candle's date. For a daily candle it is that day. For a weekly candle it is the first
@@ -86,7 +87,7 @@ pub struct Candle {
 ///
 /// There is no turnover. For minute candles, Korea Investment & Securities (KIS) gives only the
 /// day's cumulative turnover.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct MinuteCandle {
     /// When the candle starts. A candle that starts at `09:00:00` holds the trades up to

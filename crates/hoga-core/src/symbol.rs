@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use serde::{Serialize, Serializer};
+
 use crate::error::{Error, ErrorKind, Result};
 
 /// The maximum length of a symbol code. Korean stocks use 6 characters and ETNs use 7.
@@ -34,15 +36,15 @@ pub enum Market {
 /// # Ok::<(), hoga_core::Error>(())
 /// ```
 ///
-/// Serialization is not provided yet (CORE-TYPE-6). It will be added once the representation
-/// of the market is decided.
+/// A symbol serializes as one string, the market code and the symbol code joined by a colon,
+/// so that the same code in another market stays distinguishable (CORE-TYPE-8).
 ///
-/// ```compile_fail
+/// ```
 /// use hoga_core::Symbol;
 ///
-/// fn serializable<T: serde::Serialize>() {}
-///
-/// serializable::<Symbol>();
+/// let json = serde_json::to_string(&Symbol::kr("005930")?).unwrap_or_default();
+/// assert_eq!(json, r#""KR:005930""#);
+/// # Ok::<(), hoga_core::Error>(())
 /// ```
 // The field order is the sort order. The code is padded with zeros, so comparing the byte
 // arrays gives the same result as comparing the strings.
@@ -104,6 +106,15 @@ impl Symbol {
     }
 }
 
+impl Serialize for Symbol {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let market = match self.market {
+            Market::Kr => "KR",
+        };
+        serializer.collect_str(&format_args!("{market}:{}", self.code()))
+    }
+}
+
 impl fmt::Display for Symbol {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.code())
@@ -134,7 +145,8 @@ impl fmt::Debug for Symbol {
 ///     }
 /// }
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Venue {
     /// KRX.
@@ -161,6 +173,16 @@ pub enum QuoteSource {
     Venue(Venue),
     /// Consolidated data from several venues. Volume and turnover are totals.
     Consolidated,
+}
+
+impl Serialize for QuoteSource {
+    /// Serializes as one string: the venue's name, or `consolidated`.
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Venue(venue) => venue.serialize(serializer),
+            Self::Consolidated => serializer.serialize_str("consolidated"),
+        }
+    }
 }
 
 impl Default for QuoteSource {
@@ -224,6 +246,26 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn core_type_8_a_symbol_serializes_as_market_and_code() {
+        let samsung = Symbol::kr("005930").unwrap();
+        let etn = Symbol::kr("Q500001").unwrap();
+
+        assert_eq!(serde_json::to_string(&samsung).unwrap(), r#""KR:005930""#);
+        assert_eq!(serde_json::to_string(&etn).unwrap(), r#""KR:Q500001""#);
+    }
+
+    #[test]
+    fn core_type_9_venues_and_quote_sources_serialize_as_one_word() {
+        let json = |source: QuoteSource| serde_json::to_string(&source).unwrap();
+
+        assert_eq!(serde_json::to_string(&Venue::Krx).unwrap(), r#""krx""#);
+        assert_eq!(serde_json::to_string(&Venue::Nxt).unwrap(), r#""nxt""#);
+        assert_eq!(json(QuoteSource::Venue(Venue::Krx)), r#""krx""#);
+        assert_eq!(json(QuoteSource::Venue(Venue::Nxt)), r#""nxt""#);
+        assert_eq!(json(QuoteSource::Consolidated), r#""consolidated""#);
+    }
 
     #[test]
     fn core_type_50_routing_is_a_venue_or_the_brokers_choice() {

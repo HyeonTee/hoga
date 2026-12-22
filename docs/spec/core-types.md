@@ -8,7 +8,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | CORE-TYPE-1~7, 10~13, 20~34, 40~45, 50~52 |
+| Implemented | CORE-TYPE-1~5, 7~13, 20~34, 40~45, 50~52 |
 | Not implemented | A function that aligns a price to the tick size (ADR-0005) |
 
 ## Scope
@@ -112,8 +112,9 @@ impl Sub for Price { type Output = PriceChange; }
 - **CORE-TYPE-3**: `Symbol` holds no venue. The same code in the same market is the same symbol wherever it was created (`Eq`, `Hash`). Ordering is by market, then by the string order of the symbol code.
 - **CORE-TYPE-4**: The `Display` of `Symbol` prints only the symbol code. `Debug` prints the market and the code.
 - **CORE-TYPE-5**: `Symbol` is `Copy`. Creating or copying one does not use the heap.
-- **CORE-TYPE-6**: `Symbol` is not serialized as a string. A serialization format will be provided once it is decided how the market is written.
 - **CORE-TYPE-7**: `Market`, `Venue` and `QuoteSource` are enums to which variants can be added (`#[non_exhaustive]`).
+- **CORE-TYPE-8**: `Symbol` serializes as one string: the market code, a colon and the symbol code (`KR:005930`). The market code of `Market::Kr` is `KR`. Deserialization is not provided.
+- **CORE-TYPE-9**: `Venue` serializes as `krx` or `nxt`. `QuoteSource` serializes as one string: the venue's form, or `consolidated`. Deserialization is not provided.
 
 ### Venues
 
@@ -182,10 +183,9 @@ When converting a broker's response to these types fails, the broker crate turns
 
 Requirements verified by code review: CORE-TYPE-12. The absence of something cannot be shown by a test.
 
-What must not compile (CORE-TYPE-6, 7, 25, 32, 43) is checked with `compile_fail` examples in the public documentation.
+What must not compile (CORE-TYPE-7, 25, 32, 43) is checked with `compile_fail` examples in the public documentation.
 
 ## Open questions
 
-- The serialization format of `Symbol`.
 - How markets of overseas stocks are distinguished (an open question of ADR-0004).
 - Whether the upper bound of 100 trillion is enough for overseas products. It will be revisited when a currency with large prices is handled (for example index products denominated in Indonesian rupiah).

@@ -21,7 +21,7 @@ const TR_ID: &str = "FHKST01010100";
 /// timestamp for the quote, so neither does this type.
 ///
 /// hoga does not check that `price - base_price` equals `change`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct Quote {
     /// The symbol that was queried.

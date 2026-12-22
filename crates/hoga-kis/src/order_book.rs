@@ -25,7 +25,7 @@ const LEVEL_NUMBERS: [&str; DEPTH] = ["1", "2", "3", "4", "5", "6", "7", "8", "9
 ///
 /// The values are exactly what KIS sent. hoga does not check that ask and bid prices do not
 /// cross. During a call auction, a bid price can be higher than or equal to an ask price.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct OrderBook {
     /// The symbol that was queried.
@@ -45,7 +45,7 @@ pub struct OrderBook {
 }
 
 /// One level of an order book: the quantity of the orders resting at one price.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct Level {
     /// Price.

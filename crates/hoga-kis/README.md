@@ -104,6 +104,8 @@ let trader: Kis<LiveTrading> = Kis::builder()
 - **Secrets stay out of logs.** App keys, app secrets, tokens and account numbers do not appear in `Debug` output, errors or `tracing`.
 - **Money is decimal.** Prices, quantities and amounts are never floating point.
 
+The values the client returns implement `serde::Serialize`, so market data can be recorded as JSON or in any other `serde` format. Values that hold an account number do not.
+
 ## Requirements
 
 - tokio. No other runtime is supported.

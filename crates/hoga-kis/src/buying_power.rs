@@ -22,7 +22,7 @@ const PATH: &str = "/uapi/domestic-stock/v1/trading/inquire-psbl-order";
 /// use only the money the account has. `margin_amount` and `margin_quantity` are larger because
 /// they also use margin buying (미수): the part not covered by cash must be paid by the
 /// settlement date, or KIS sells the shares. Use them only if that is what you mean to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct BuyingPower {
     /// The symbol that was asked about.

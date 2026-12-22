@@ -589,7 +589,8 @@ impl<T> fmt::Debug for Subscription<T> {
 }
 
 /// One item of a [`Subscription`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Update<T> {
     /// A record.
@@ -599,7 +600,8 @@ pub enum Update<T> {
 }
 
 /// Why records may be missing from a [`Subscription`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Gap {
     /// The connection was lost and has been restored. What the broker sent in between is lost;
@@ -621,7 +623,7 @@ pub enum Gap {
 /// One trade, as it happened.
 ///
 /// The values are exactly what KIS sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct Trade {
     /// The symbol.
@@ -676,7 +678,8 @@ pub struct OrderUpdate {
 }
 
 /// What an [`OrderUpdate`] reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum OrderEvent {
     /// The order, amend or cancel was accepted. This is not a fill.

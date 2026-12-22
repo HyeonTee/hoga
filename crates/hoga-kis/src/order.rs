@@ -24,7 +24,8 @@ const REVISE_PATH: &str = "/uapi/domestic-stock/v1/trading/order-rvsecncl";
 /// The side of an order.
 ///
 /// Buy and sell are the only sides, and no more will be added (KIS-ORDER-6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Side {
     /// Buy.
     Buy,

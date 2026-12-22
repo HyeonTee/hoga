@@ -25,7 +25,8 @@ const MAX_PAGES: usize = 100;
 const CLOCK_MARGIN_SECONDS: i64 = 60;
 
 /// What one row of the order history is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum OrderKind {
     /// A newly placed order.
