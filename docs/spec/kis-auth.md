@@ -201,6 +201,6 @@ KIS-AUTH-48 is checked with a `compile_fail` example in the public documentation
 
 ## Open questions
 
-- Whether the existing token stays valid until its original expiry time after a new token is issued. It was measured to be usable up to ten and a half hours after reissuance (5 hours before the original expiry), which is the premise of KIS-AUTH-30. Whether it works right up to expiry, and whether rejection starts exactly at the stated expiry time, has not been verified. Even if it does not match, KIS-AUTH-50~52 handle it.
-- The default refresh margin of 10 minutes was chosen without evidence. It will be adjusted according to the answer to the first question.
+- Whether the existing token stays valid until its original expiry time after a new token is issued. It was measured to be usable up to ten and a half hours after reissuance (5 hours before the original expiry), which is the premise of KIS-AUTH-30. Whether such a displaced token works right up to its expiry has not been verified. Even if it does not, KIS-AUTH-50~52 handle it.
+- The default refresh margin of 10 minutes. A token that was not displaced is accepted until its stated expiry time and rejected within 5 seconds after it (Measured 2026-12-22), so the stated expiry can be trusted and any margin longer than a request's duration plus the clock difference is enough. Ten minutes leaves room for about nine issuance attempts under KIS-AUTH-15 and is kept. It would need revisiting only if a displaced token turns out to be rejected early.
 - Whether the behaviour above is the same in the live environment. To be verified with a live key.
