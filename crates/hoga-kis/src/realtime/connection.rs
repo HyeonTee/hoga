@@ -20,9 +20,10 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::approval::Approver;
 use super::queue::Queue;
-use super::wire::{self, Action, Control, Data};
-use super::{Gap, Trade};
+use super::wire::{self, Action, Cipher, Control, Frame, Records};
+use super::{Gap, OrderUpdate, Trade};
 use crate::http::duration_millis;
+use crate::kst;
 use crate::order_book::OrderBook;
 
 /// The most subscriptions one connection carries (KIS-RT-16).
@@ -60,6 +61,7 @@ const NOT_SUBSCRIBED: &str = "OPSP0003";
 const LIMIT_REACHED: &str = "OPSP0008";
 const KEY_REJECTED: &str = "OPSP0011";
 const KEY_IN_USE: &str = "OPSP8996";
+const WRONG_ID: &str = "OPSP0017";
 
 type Socket = WebSocketStream<TcpStream>;
 
@@ -81,22 +83,66 @@ pub(crate) struct Status {
     pub(crate) fatal: OnceLock<Error>,
 }
 
+/// What a subscription message asks for: its `tr_key`.
+#[derive(Clone)]
+pub(crate) enum Key {
+    /// Market data of one symbol.
+    Symbol(Symbol),
+    /// The order updates of one HTS ID. The ID is a login name, so it is kept as a secret
+    /// (ADR-0011).
+    Owner(Secret),
+}
+
+impl Key {
+    fn text(&self) -> &str {
+        match self {
+            Self::Symbol(symbol) => symbol.code(),
+            Self::Owner(id) => id.expose(),
+        }
+    }
+
+    const fn route(&self) -> Route {
+        match self {
+            Self::Symbol(symbol) => Route::Symbol(*symbol),
+            Self::Owner(_) => Route::All,
+        }
+    }
+}
+
+/// Which records of a `tr_id` a subscription receives.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Route {
+    /// Those of one symbol.
+    Symbol(Symbol),
+    /// All of them: order updates are not divided by symbol.
+    All,
+}
+
 /// Where the records of a subscription go.
 pub(crate) enum Sink {
-    Trades(Arc<Queue<Trade>>),
-    OrderBooks(Arc<Queue<OrderBook>>),
+    Trades(Arc<Queue<Trade>>, QuoteSource),
+    OrderBooks(Arc<Queue<OrderBook>>, QuoteSource),
+    OrderUpdates(Arc<Queue<OrderUpdate>>),
 }
 
 impl Sink {
     /// Hands over one record. Returns false if the record could not be read.
-    async fn deliver(&self, record: &[&str], symbol: Symbol, source: QuoteSource) -> bool {
+    async fn deliver(&self, record: &[&str], symbol: Option<Symbol>) -> bool {
         match self {
-            Self::Trades(queue) => match wire::trade(record, symbol, source) {
-                Some(trade) => queue.push(trade).await,
-                None => return false,
-            },
-            Self::OrderBooks(queue) => match wire::order_book(record, symbol, source) {
-                Some(book) => queue.push(book).await,
+            Self::Trades(queue, source) => {
+                match symbol.and_then(|symbol| wire::trade(record, symbol, *source)) {
+                    Some(trade) => queue.push(trade).await,
+                    None => return false,
+                }
+            }
+            Self::OrderBooks(queue, source) => {
+                match symbol.and_then(|symbol| wire::order_book(record, symbol, *source)) {
+                    Some(book) => queue.push(book).await,
+                    None => return false,
+                }
+            }
+            Self::OrderUpdates(queue) => match wire::order_update(record, kst::today()) {
+                Some(update) => queue.push(update).await,
                 None => return false,
             },
         }
@@ -105,22 +151,25 @@ impl Sink {
 
     fn gap(&self, gap: Gap) {
         match self {
-            Self::Trades(queue) => queue.gap(gap),
-            Self::OrderBooks(queue) => queue.gap(gap),
+            Self::Trades(queue, _) => queue.gap(gap),
+            Self::OrderBooks(queue, _) => queue.gap(gap),
+            Self::OrderUpdates(queue) => queue.gap(gap),
         }
     }
 
     fn fail(&self, error: Error) {
         match self {
-            Self::Trades(queue) => queue.fail(error),
-            Self::OrderBooks(queue) => queue.fail(error),
+            Self::Trades(queue, _) => queue.fail(error),
+            Self::OrderBooks(queue, _) => queue.fail(error),
+            Self::OrderUpdates(queue) => queue.fail(error),
         }
     }
 
     fn end(&self) {
         match self {
-            Self::Trades(queue) => queue.end(),
-            Self::OrderBooks(queue) => queue.end(),
+            Self::Trades(queue, _) => queue.end(),
+            Self::OrderBooks(queue, _) => queue.end(),
+            Self::OrderUpdates(queue) => queue.end(),
         }
     }
 }
@@ -130,8 +179,7 @@ pub(crate) enum Command {
     Subscribe {
         id: u64,
         tr_id: &'static str,
-        source: QuoteSource,
-        symbols: Vec<Symbol>,
+        keys: Vec<Key>,
         sink: Sink,
         reply: oneshot::Sender<Result<()>>,
     },
@@ -142,14 +190,17 @@ pub(crate) enum Command {
 struct Entry {
     id: u64,
     tr_id: &'static str,
-    source: QuoteSource,
-    symbols: Vec<Symbol>,
+    keys: Vec<Key>,
     sink: Sink,
+    /// The key the records of this subscription are encrypted with, if they are. It comes with
+    /// the answer to the subscription and changes on every connection (KIS-RT-62).
+    cipher: Option<Cipher>,
 }
 
 /// How waiting for the answer to a subscription message ended.
 enum Answer {
-    Accepted,
+    /// Accepted, with the key of the records if the answer carried one.
+    Accepted(Option<Cipher>),
     /// Refused with this code. The connection is still usable.
     Refused(String),
     /// The connection key is not accepted (KIS-RT-44).
@@ -188,8 +239,8 @@ pub(crate) struct Task {
     status: Arc<Status>,
     /// The alive subscriptions, in the order they were made.
     entries: Vec<Entry>,
-    /// Which subscription the records of a `tr_id` and symbol go to.
-    routes: HashMap<(&'static str, Symbol), u64>,
+    /// Which subscription the records of a `tr_id` go to.
+    routes: HashMap<(&'static str, Route), u64>,
 }
 
 /// Opens the WebSocket connection (KIS-RT-5).
@@ -288,8 +339,8 @@ impl Task {
                 command = self.commands.recv() => match command {
                     None => return Stop::Finished,
                     Some(Command::Unsubscribe { id }) => self.unsubscribe(Some(socket), id).await,
-                    Some(Command::Subscribe { id, tr_id, source, symbols, sink, reply }) => {
-                        let entry = Entry { id, tr_id, source, symbols, sink };
+                    Some(Command::Subscribe { id, tr_id, keys, sink, reply }) => {
+                        let entry = Entry { id, tr_id, keys, sink, cipher: None };
                         if let Err(stop) = self.subscribe(socket, entry, reply).await {
                             return stop;
                         }
@@ -331,21 +382,21 @@ impl Task {
             return Ok(());
         }
         // Route first: records may arrive right after the answer.
-        for symbol in &entry.symbols {
-            self.routes.insert((entry.tr_id, *symbol), entry.id);
+        for key in &entry.keys {
+            self.routes.insert((entry.tr_id, key.route()), entry.id);
         }
         self.count();
-        let (tr_id, id, symbols) = (entry.tr_id, entry.id, entry.symbols.clone());
+        let (tr_id, id, keys) = (entry.tr_id, entry.id, entry.keys.clone());
         self.entries.push(entry);
 
         let mut accepted = 0_usize;
         let mut outcome = Ok(());
-        for symbol in &symbols {
-            match self
-                .request(socket, Action::Subscribe, tr_id, *symbol)
-                .await
-            {
-                Answer::Accepted => accepted = accepted.saturating_add(1),
+        for key in &keys {
+            match self.request(socket, Action::Subscribe, tr_id, key).await {
+                Answer::Accepted(cipher) => {
+                    accepted = accepted.saturating_add(1);
+                    self.keep(id, cipher);
+                }
                 Answer::Refused(code) => {
                     outcome = Err((refused(&code), None));
                     break;
@@ -375,8 +426,8 @@ impl Task {
                 // Take back what this call had subscribed (KIS-RT-15).
                 self.forget(id);
                 if stop.is_none() {
-                    for symbol in symbols.iter().take(accepted) {
-                        self.send(socket, Action::Unsubscribe, tr_id, *symbol).await;
+                    for key in keys.iter().take(accepted) {
+                        self.send(socket, Action::Unsubscribe, tr_id, key).await;
                     }
                 }
                 let _ = reply.send(Err(error));
@@ -388,16 +439,16 @@ impl Task {
     /// Checks a subscription against the limit and against what is already subscribed.
     fn admit(&self, entry: &Entry) -> Result<()> {
         if entry
-            .symbols
+            .keys
             .iter()
-            .any(|symbol| self.routes.contains_key(&(entry.tr_id, *symbol)))
+            .any(|key| self.routes.contains_key(&(entry.tr_id, key.route())))
         {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
-                "a subscription of this connection already covers one of the symbols",
+                "a subscription of this connection already covers this",
             ));
         }
-        if self.routes.len().saturating_add(entry.symbols.len()) > MAX_SUBSCRIPTIONS {
+        if self.routes.len().saturating_add(entry.keys.len()) > MAX_SUBSCRIPTIONS {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
                 format!(
@@ -414,8 +465,8 @@ impl Task {
             return;
         };
         if let Some(socket) = socket {
-            for symbol in &entry.symbols {
-                self.send(socket, Action::Unsubscribe, entry.tr_id, *symbol)
+            for key in &entry.keys {
+                self.send(socket, Action::Unsubscribe, entry.tr_id, key)
                     .await;
             }
         }
@@ -425,11 +476,20 @@ impl Task {
     fn forget(&mut self, id: u64) -> Option<Entry> {
         let index = self.entries.iter().position(|entry| entry.id == id)?;
         let entry = self.entries.remove(index);
-        for symbol in &entry.symbols {
-            self.routes.remove(&(entry.tr_id, *symbol));
+        for key in &entry.keys {
+            self.routes.remove(&(entry.tr_id, key.route()));
         }
         self.count();
         Some(entry)
+    }
+
+    /// Keeps the key that came with the answer to a subscription.
+    fn keep(&mut self, id: u64, cipher: Option<Cipher>) {
+        if let (Some(cipher), Some(entry)) =
+            (cipher, self.entries.iter_mut().find(|entry| entry.id == id))
+        {
+            entry.cipher = Some(cipher);
+        }
     }
 
     fn count(&self) {
@@ -440,8 +500,8 @@ impl Task {
 
     /// Sends a subscription message without waiting for its answer. A failure shows up as a
     /// lost connection on the next read.
-    async fn send(&self, socket: &mut Socket, action: Action, tr_id: &str, symbol: Symbol) -> bool {
-        let Some(text) = wire::request(self.key.expose(), action, tr_id, symbol.code()) else {
+    async fn send(&self, socket: &mut Socket, action: Action, tr_id: &str, key: &Key) -> bool {
+        let Some(text) = wire::request(self.key.expose(), action, tr_id, key.text()) else {
             return false;
         };
         socket.send(Message::text(text)).await.is_ok()
@@ -453,9 +513,9 @@ impl Task {
         socket: &mut Socket,
         action: Action,
         tr_id: &'static str,
-        symbol: Symbol,
+        key: &Key,
     ) -> Answer {
-        if !self.send(socket, action, tr_id, symbol).await {
+        if !self.send(socket, action, tr_id, key).await {
             return Answer::Lost;
         }
         let deadline = Instant::now() + self.timing.answer;
@@ -471,13 +531,17 @@ impl Task {
             match control.code() {
                 Some(KEY_IN_USE) => return Answer::KeyInUse,
                 Some(KEY_REJECTED) => return Answer::KeyRejected,
+                // This answer names neither the `tr_id` nor the key it refuses.
+                Some(WRONG_ID) if matches!(key, Key::Owner(_)) => {
+                    return Answer::Refused(WRONG_ID.to_owned());
+                }
                 _ => {}
             }
-            if control.tr_id() != Some(tr_id) || control.tr_key() != Some(symbol.code()) {
+            if control.tr_id() != Some(tr_id) || control.tr_key() != Some(key.text()) {
                 continue;
             }
             match control.code() {
-                Some(SUBSCRIBED) => return Answer::Accepted,
+                Some(SUBSCRIBED) => return Answer::Accepted(control.cipher()),
                 // The answer to an earlier unsubscription of the same symbol.
                 Some(UNSUBSCRIBED | NOT_SUBSCRIBED) => {}
                 Some(code) => return Answer::Refused(code.to_owned()),
@@ -530,10 +594,10 @@ impl Task {
         Ok(Incoming::Control(control))
     }
 
-    /// Hands the records of a data message to their subscriptions (KIS-RT-20 to 27).
+    /// Hands the records of a data message to their subscriptions (KIS-RT-20 to 27, 62).
     async fn records(&self, text: &str) {
-        let data = match Data::parse(text) {
-            Ok(data) => data,
+        let frame = match Frame::parse(text) {
+            Ok(frame) => frame,
             Err(tr_id) => {
                 tracing::warn!(tr_id, "a realtime message does not have the expected shape");
                 if let Some(tr_id) = tr_id {
@@ -542,41 +606,58 @@ impl Task {
                 return;
             }
         };
-        if data.encrypted {
-            tracing::warn!(
-                tr_id = data.tr_id,
-                "an encrypted realtime message was not read"
-            );
-            self.unreadable(data.tr_id, data.len());
+        let tr_id = frame.tr_id;
+        // Order updates are not divided by symbol: one subscription takes them all.
+        let whole = self.entry(tr_id, Route::All);
+        let decrypted;
+        let body = if frame.encrypted {
+            let plain = whole
+                .and_then(|entry| entry.cipher.as_ref())
+                .and_then(|cipher| cipher.decrypt(frame.body));
+            let Some(plain) = plain else {
+                tracing::warn!(tr_id, "an encrypted realtime message could not be read");
+                self.unreadable(tr_id, frame.count);
+                return;
+            };
+            decrypted = plain;
+            decrypted.as_str()
+        } else {
+            frame.body
+        };
+        let Some(records) = Records::split(body, frame.count) else {
+            tracing::warn!(tr_id, "a realtime message does not divide into its records");
+            self.unreadable(tr_id, 1);
             return;
-        }
-        for (position, record) in data.records().enumerate() {
-            let Some(symbol) = wire::code(record).and_then(|code| Symbol::kr(code).ok()) else {
-                tracing::warn!(
-                    tr_id = data.tr_id,
-                    position,
-                    "a realtime record has no symbol"
-                );
-                self.unreadable(data.tr_id, 1);
-                continue;
+        };
+        for (position, record) in records.iter().enumerate() {
+            let (entry, symbol) = match whole {
+                Some(entry) => (entry, None),
+                None => {
+                    let Some(symbol) = wire::code(record).and_then(|code| Symbol::kr(code).ok())
+                    else {
+                        tracing::warn!(tr_id, position, "a realtime record has no symbol");
+                        self.unreadable(tr_id, 1);
+                        continue;
+                    };
+                    // A record nobody subscribes to any more is discarded (KIS-RT-24).
+                    let Some(entry) = self.entry(tr_id, Route::Symbol(symbol)) else {
+                        continue;
+                    };
+                    (entry, Some(symbol))
+                }
             };
-            let routes: &HashMap<(&str, Symbol), u64> = &self.routes;
-            // A record nobody subscribes to any more is discarded (KIS-RT-24, KIS-RT-56).
-            let Some(entry) = routes
-                .get(&(data.tr_id, symbol))
-                .and_then(|id| self.entries.iter().find(|entry| entry.id == *id))
-            else {
-                continue;
-            };
-            if !entry.sink.deliver(record, symbol, entry.source).await {
-                tracing::warn!(
-                    tr_id = data.tr_id,
-                    position,
-                    "a realtime record could not be read"
-                );
+            if !entry.sink.deliver(record, symbol).await {
+                tracing::warn!(tr_id, position, "a realtime record could not be read");
                 entry.sink.gap(Gap::Unreadable { count: 1 });
             }
         }
+    }
+
+    /// The subscription that receives the records of a `tr_id` on a route.
+    fn entry(&self, tr_id: &str, route: Route) -> Option<&Entry> {
+        let routes: &HashMap<(&str, Route), u64> = &self.routes;
+        let id = routes.get(&(tr_id, route))?;
+        self.entries.iter().find(|entry| entry.id == *id)
     }
 
     /// Tells every subscription of a `tr_id` that records could not be read (KIS-RT-26).
@@ -650,11 +731,11 @@ impl Task {
     async fn resubscribe(&mut self, socket: &mut Socket) -> Result<(), Option<Stop>> {
         let mut index = 0_usize;
         while let Some(entry) = self.entries.get(index) {
-            let (id, tr_id, symbols) = (entry.id, entry.tr_id, entry.symbols.clone());
+            let (id, tr_id, keys) = (entry.id, entry.tr_id, entry.keys.clone());
             let mut refusal = None;
-            for symbol in symbols {
-                match self.request(socket, Action::Subscribe, tr_id, symbol).await {
-                    Answer::Accepted => {}
+            for key in &keys {
+                match self.request(socket, Action::Subscribe, tr_id, key).await {
+                    Answer::Accepted(cipher) => self.keep(id, cipher),
                     Answer::Refused(code) => {
                         refusal = Some(refused(&code));
                         break;
@@ -699,6 +780,12 @@ impl Task {
 /// The error for a subscription KIS refused. The broker's message is left out because it can
 /// repeat the connection key (KIS-RT-7).
 fn refused(code: &str) -> Error {
+    if code == WRONG_ID {
+        return Error::new(
+            ErrorKind::InvalidRequest,
+            "the broker refused the subscription: it does not know the HTS ID",
+        );
+    }
     if code == LIMIT_REACHED {
         return Error::new(
             ErrorKind::InvalidRequest,

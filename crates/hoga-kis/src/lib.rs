@@ -54,7 +54,9 @@ pub use order::{Order, OrderBuilder, OrderKind, OrderRecord, OrderRef, OrderType
 pub use order_book::{Level, OrderBook};
 pub use portfolio::{Balance, Portfolio, Position};
 pub use quote::Quote;
-pub use realtime::{Gap, Realtime, RealtimeBuilder, Subscription, Trade, Update, WhenFull};
+pub use realtime::{
+    Gap, OrderEvent, OrderUpdate, Realtime, RealtimeBuilder, Subscription, Trade, Update, WhenFull,
+};
 
 /// Types that represent the state of the builder.
 ///

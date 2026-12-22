@@ -9,8 +9,8 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-RT-1~8, 10~19, 20~29, 30~34, 36~38, 40~47, 50, 52~54, 57 |
-| Not implemented | Order updates (`H0STCNI0`, `H0STCNI9`), expected trades, market status, the side of a trade, the time of an order book |
+| Implemented | KIS-RT-1~8, 10~19, 20~29, 30~34, 36~38, 40~47, 50, 52~54, 57, 60~68 |
+| Not implemented | Expected trades, market status, the side of a trade, the time of an order book |
 
 ## Scope
 
@@ -18,11 +18,11 @@ Covers:
 
 - The realtime connection of Korea Investment & Securities (KIS): issuing the connection key, connecting, keeping the connection alive, reconnecting and resubscribing
 - Realtime trades and realtime order books of domestic stocks, from one venue (KRX, NXT) or consolidated
+- Realtime order updates: the acceptances, fills and rejections of the orders of one HTS ID
 - What a subscription delivers when data may have been missed, and what happens when its consumer is slow
 
 Does not cover:
 
-- Order updates. They need the HTS ID and arrive encrypted; they are added after they have been measured.
 - The side that initiated a trade. The field exists (`CCLD_DVSN`) but the meaning of its values has not been verified.
 - The time of an order book. The record carries a time of day with no date, as in the REST response ([kis-order-book](kis-order-book.md)).
 - Overseas stocks, derivatives, expected trades, market status.
@@ -65,6 +65,28 @@ impl Realtime {
     pub async fn trades_on(&self, symbols: &[Symbol], source: impl Into<QuoteSource>) -> Result<Subscription<Trade>>;
     pub async fn order_books(&self, symbols: &[Symbol]) -> Result<Subscription<OrderBook>>;
     pub async fn order_books_on(&self, symbols: &[Symbol], source: impl Into<QuoteSource>) -> Result<Subscription<OrderBook>>;
+    pub async fn order_updates(&self, hts_id: &str) -> Result<Subscription<OrderUpdate>>;
+}
+
+#[non_exhaustive]
+pub struct OrderUpdate {
+    pub account: AccountId,
+    pub branch: String,
+    pub order_number: String,
+    pub original: Option<String>,
+    pub kind: OrderKind,
+    pub symbol: Symbol,
+    pub side: Side,
+    pub order_quantity: Quantity,
+    pub time: Timestamp,
+    pub event: OrderEvent,
+}
+
+#[non_exhaustive]
+pub enum OrderEvent {
+    Accepted { quantity: Quantity, price: Option<Price> },
+    Filled { quantity: Quantity, price: Price },
+    Rejected,
 }
 
 /// `Stream<Item = Result<Update<T>>>`. Dropping it unsubscribes.
@@ -158,7 +180,7 @@ pub struct Trade {
 - **KIS-RT-24**: Records are delivered to the subscription that covers their `tr_id` and symbol, in the order received. A record for which no subscription is alive is discarded, without a gap.
 - **KIS-RT-25**: The item of a `Subscription<T>` is `Result<Update<T>>`. `Update::Data` carries one record. `Update::Gap` says that records may be missing between the items before and after it, and why. An `Err` item means the subscription has ended; the next item is `None`.
 - **KIS-RT-26**: A record that cannot be read (too few fields, a value that is not a number, a date or time that does not exist) is not delivered. The subscription its `tr_id` and symbol point at receives `Gap::Unreadable` with the number of such records (not of messages); consecutive ones are merged into one item. If the symbol cannot be read either, every subscription of that `tr_id` receives it. A `tracing` warning names the `tr_id` and the position, not the value.
-- **KIS-RT-27**: A message whose encryption flag is not `0` is counted as unreadable. This version subscribes to nothing that is encrypted.
+- **KIS-RT-27**: A message whose encryption flag is not `0` is decrypted with the key of the subscription it belongs to (KIS-RT-62). If there is no such key, as for every market data message, its records are counted as unreadable.
 - **KIS-RT-28**: A control message is a text frame holding JSON. One whose `header.tr_id` is `PINGPONG` is answered by sending the same text back. Other control messages answer a subscription or unsubscription (KIS-RT-14). A control message that is not understood is ignored with a `tracing` warning.
 - **KIS-RT-29**: A WebSocket ping frame is answered with a pong frame. Binary frames are ignored.
 
@@ -192,6 +214,35 @@ pub struct Trade {
 - **KIS-RT-54**: Subscription messages are sent one at a time, each after the answer to the one before it.
 - **KIS-RT-57**: After the `Err` item of KIS-RT-25 or after the connection has ended for good, `next()` returns `None` every time.
 
+### Order updates
+
+- **KIS-RT-60**: `order_updates(hts_id)` subscribes with the `tr_id` `H0STCNI9` on a paper client and `H0STCNI0` on a live one, and the HTS ID as `tr_key`, with the message of KIS-RT-13 and the rules of KIS-RT-14, 15 and 19. It takes one place in the limit of KIS-RT-16. A connection carries one subscription to order updates; a second call while the first is alive returns an `InvalidRequest` error without sending anything.
+- **KIS-RT-61**: The HTS ID is the ID used to log in to KIS, taken as an argument because only this feature needs it. It must be 1 to 32 printable ASCII characters; otherwise the call returns an `InvalidRequest` error without sending anything. If KIS answers that it does not know the ID (`OPSP0017`), the error is `InvalidRequest`; KIS then closes the connection, which is a loss like any other (KIS-RT-40). The HTS ID does not appear in `Debug` output, `tracing` or errors (ADR-0011).
+- **KIS-RT-62**: Order updates arrive encrypted. The answer to the subscription carries `output.key` (32 characters) and `output.iv` (16 characters); the body of a data message is the base64 of AES-256-CBC with PKCS#7 padding under that key and IV, the characters used as bytes as they are. The key and IV are those of the latest answer, so they are replaced on every resubscription, and they do not appear in `Debug` output, `tracing` or errors. A message that cannot be decrypted counts as as many unreadable records as it says it holds (KIS-RT-26). Decryption uses the RustCrypto `aes` and `cbc` crates and `base64`, as internal dependencies.
+- **KIS-RT-63**: An order update record is read by position.
+
+  | `OrderUpdate` | Position (from 0) |
+  |---|---|
+  | `account` | 1 (10 digits) |
+  | `order_number` | 2 |
+  | `original` | 3 (empty when there is none) |
+  | `side` | 4: `01` sell, `02` buy |
+  | `kind` | 5: `0` new, `1` amend, `2` cancel |
+  | `symbol` | 8 |
+  | quantity and price of the event | 9, 10 |
+  | time of day of `time` | 11 (`HHMMSS`) |
+  | rejection flag | 12 |
+  | acceptance or fill | 13 |
+  | `branch` | 15 |
+  | `order_quantity` | 16 |
+
+  A record must have at least 17 fields. The numbers are 1 to 20 digits and are kept as sent, with their leading zeros. A record with any other value at 4 or 5 is unreadable (KIS-RT-26). The account holder's name and the fields after position 16 are not read.
+- **KIS-RT-64**: `event` follows positions 12 and 13. `0` and `1` is `Accepted`, with the quantity at 9 and the price at 10, where a price of 0 (a market order, a cancel) is `None`. `0` and `2` is `Filled`, with the quantity and the price of that fill; a fill without a price is unreadable. `1` at 12 is `Rejected`; this value comes from the official description and has not been measured. Any other combination is unreadable.
+- **KIS-RT-65**: The record carries no date. `time` is the time of day at 11 on the date, in Korean time, on which hoga received the record.
+- **KIS-RT-66**: Every record of the `tr_id` goes to the one subscription, in the order received; order updates are not divided by symbol or account.
+- **KIS-RT-67**: `OrderUpdate` and `OrderEvent` are `Clone`, `Debug`, `PartialEq`, `Eq` and `#[non_exhaustive]`. The `Debug` output of `OrderUpdate` shows only the last four digits of the account (ADR-0011).
+- **KIS-RT-68**: After a reconnection the subscription to order updates is made again like the others (KIS-RT-42), its records are decrypted with the key of the new answer, and it receives `Gap::Reconnected`. Updates sent while the connection was down are lost; the state of open orders is found with `orders()`.
+
 ## Errors
 
 | Situation | Classification |
@@ -199,7 +250,7 @@ pub struct Trade {
 | Address that is not `ws://`; a connection of the same key is already alive in this process; the app key is in use by another program; called outside a tokio runtime | `Configuration` |
 | Connection key rejected at issuance | Classification of token issuance in [kis-auth](kis-auth.md) |
 | Could not connect; no answer to a subscription within 10 seconds; subscribing while the connection is down | `Transport` |
-| Empty symbol list; over the 41-subscription limit; already subscribed | `InvalidRequest` |
+| Empty symbol list; over the 41-subscription limit; already subscribed; an HTS ID that is malformed or that KIS does not know | `InvalidRequest` |
 | Symbol not on the Korean market, unknown venue | `Unsupported` |
 | Subscription refused with another code | `Other`, with the code |
 
@@ -220,7 +271,7 @@ Requirements verified by code review: KIS-RT-18, 52. KIS-RT-18 is the broker's b
 
 ## Open questions
 
-- Order updates: the HTS ID as a credential, decryption, and the shape of the records.
+- Order updates: how a rejection and a partial fill of a limit order look, whether the live server sends the same 23 fields, and what the fields after position 16 mean.
 - The lifetime of the connection key. A key stopped working after a newer one was issued for the same app key (see the broker facts); KIS-RT-44 covers it by issuing a new key when the old one is rejected.
 - Whether the live server has the same limit of 41 and the same one-connection rule. Connecting and receiving were verified on the live server on 2026-12-22.
 - Whether a subscription for a symbol that does not exist takes a place in the server's limit.

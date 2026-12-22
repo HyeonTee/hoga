@@ -1512,3 +1512,350 @@ async fn kis_rt_57_an_ended_subscription_stays_ended() {
         assert!(trades.next().await.is_none());
     }
 }
+
+// ---- Order updates ----
+
+const HTS_ID: &str = "@hts-id-that-is-private";
+const UPDATES: &str = "H0STCNI9";
+const AES_KEY: &str = "abcdefghijklmnopqrstuvwxyz012345";
+const AES_IV: &str = "0123456789abcdef";
+const SECOND_AES_KEY: &str = "ZYXWVUTSRQPONMLKJIHGFEDCBA543210";
+const ACCOUNT: &str = "1234567801";
+const HOLDER: &str = "HOLDER-NAME";
+
+fn encrypt(plain: &str, key: &str, iv: &str) -> String {
+    use aes::cipher::block_padding::Pkcs7;
+    use aes::cipher::{BlockModeEncrypt, KeyIvInit};
+    use base64::Engine;
+
+    let key: [u8; 32] = key.as_bytes().try_into().unwrap();
+    let iv: [u8; 16] = iv.as_bytes().try_into().unwrap();
+    let mut buffer = plain.as_bytes().to_vec();
+    buffer.resize(plain.len() + 16, 0);
+    let encrypted = cbc::Encryptor::<aes::Aes256>::new(&key.into(), &iv.into())
+        .encrypt_padded::<Pkcs7>(&mut buffer, plain.len())
+        .unwrap();
+    base64::engine::general_purpose::STANDARD.encode(encrypted)
+}
+
+/// An order update of 23 fields, as measured: an acceptance of a new limit buy of 2 shares.
+fn update_fields() -> Vec<String> {
+    [
+        HTS_ID,
+        ACCOUNT,
+        "0000016979",
+        "",
+        "02",
+        "0",
+        "00",
+        "0",
+        "005930",
+        "0000000002",
+        "000131000",
+        "102643",
+        "0",
+        "1",
+        "1",
+        "00950",
+        "000000002",
+        HOLDER,
+        "1Y",
+        "10",
+        "",
+        "삼성전자",
+        "",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// The fields with some positions replaced.
+fn update_with(changes: &[(usize, &str)]) -> Vec<String> {
+    let mut fields = update_fields();
+    for (position, value) in changes {
+        fields[*position] = (*value).to_owned();
+    }
+    fields
+}
+
+fn update_message(fields: &[String], key: &str) -> String {
+    format!(
+        "1|{UPDATES}|001|{}",
+        encrypt(&fields.join("^"), key, AES_IV)
+    )
+}
+
+fn update_answer(key: &str) -> String {
+    json!({
+        "header": {"tr_id": UPDATES, "tr_key": HTS_ID, "encrypt": "N"},
+        "body": {
+            "rt_cd": "0", "msg_cd": "OPSP0000", "msg1": "SUBSCRIBE SUCCESS",
+            "output": {"iv": AES_IV, "key": key}
+        }
+    })
+    .to_string()
+}
+
+impl Fixture {
+    async fn order_updates(&mut self) -> Subscription<OrderUpdate> {
+        let (subscription, ()) = tokio::join!(self.realtime.order_updates(HTS_ID), async {
+            assert_eq!(
+                self.conn.request().await,
+                ("1".into(), UPDATES.into(), HTS_ID.into())
+            );
+            self.conn.send(&update_answer(AES_KEY)).await;
+        });
+        subscription.unwrap()
+    }
+}
+
+async fn update_of(fields: &[String]) -> Update<OrderUpdate> {
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+    fixture.conn.send(&update_message(fields, AES_KEY)).await;
+    next(&mut updates).await
+}
+
+#[tokio::test]
+async fn kis_rt_60_order_updates_are_subscribed_by_hts_id_once_per_connection() {
+    assert_eq!(Site::Paper.order_updates_tr_id(), "H0STCNI9");
+    assert_eq!(Site::Live.order_updates_tr_id(), "H0STCNI0");
+
+    let mut fixture = connected().await;
+    let updates = fixture.order_updates().await;
+    assert!(format!("{:?}", fixture.realtime).contains("subscriptions: 1"));
+
+    let again = fixture.realtime.order_updates(HTS_ID).await.unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::InvalidRequest);
+    assert!(fixture.conn.quiet().await, "nothing was sent");
+
+    drop(updates);
+    assert_eq!(
+        fixture.conn.request().await,
+        ("2".into(), UPDATES.into(), HTS_ID.into())
+    );
+}
+
+#[tokio::test]
+async fn kis_rt_61_the_hts_id_is_checked_and_kept_out_of_errors_and_logs() {
+    let (log, _guard) = capture_log();
+    let mut fixture = connected().await;
+
+    let too_long = "x".repeat(33);
+    for malformed in ["", "has space", "한글", too_long.as_str()] {
+        let error = fixture.realtime.order_updates(malformed).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{malformed:?}");
+    }
+    assert!(fixture.conn.quiet().await, "nothing was sent");
+
+    // KIS does not know the ID. Its answer names neither the tr_id nor the key.
+    let (error, ()) = tokio::join!(fixture.realtime.order_updates(HTS_ID), async {
+        fixture.conn.request().await;
+        fixture
+            .conn
+            .send(&answer("(null)", "", "9", "OPSP0017", "ERROR : htsid"))
+            .await;
+    });
+    let error = error.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidRequest);
+
+    let _updates = fixture.order_updates().await;
+    let shown = format!("{error} {error:?} {:?} {}", fixture.realtime, log.text());
+    assert!(!shown.contains(HTS_ID), "{shown}");
+}
+
+#[tokio::test]
+async fn kis_rt_62_updates_are_decrypted_with_the_key_of_the_answer() {
+    let (log, _guard) = capture_log();
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+
+    // Encrypted with another key, not base64 at all, and then a good one.
+    fixture
+        .conn
+        .send(&update_message(&update_fields(), SECOND_AES_KEY))
+        .await;
+    fixture
+        .conn
+        .send(&format!("1|{UPDATES}|003|not base64!"))
+        .await;
+    fixture
+        .conn
+        .send(&update_message(&update_fields(), AES_KEY))
+        .await;
+
+    // A wrong key gives either bad padding or text that is not a record.
+    let Update::Gap(Gap::Unreadable { count }) = next(&mut updates).await else {
+        panic!("not a gap");
+    };
+    assert_eq!(count, 4);
+    assert!(matches!(next(&mut updates).await, Update::Data(_)));
+    let shown = format!("{:?} {}", fixture.realtime, log.text());
+    for secret in [AES_KEY, AES_IV, ACCOUNT, HOLDER] {
+        assert!(!shown.contains(secret), "{shown}");
+    }
+}
+
+#[tokio::test]
+async fn kis_rt_63_an_order_update_is_read_by_position() {
+    let amend = update_with(&[(2, "0000016985"), (3, "0000016979"), (5, "1"), (4, "01")]);
+
+    let Update::Data(update) = update_of(&amend).await else {
+        panic!("not a record");
+    };
+
+    assert_eq!(update.account, ACCOUNT.parse().unwrap());
+    assert_eq!(update.branch, "00950");
+    assert_eq!(update.order_number, "0000016985");
+    assert_eq!(update.original.as_deref(), Some("0000016979"));
+    assert_eq!(update.kind, OrderKind::Amend);
+    assert_eq!(update.side, Side::Sell);
+    assert_eq!(update.symbol, samsung());
+    assert_eq!(update.order_quantity, Quantity::from(2_u32));
+
+    let Update::Data(new) = update_of(&update_fields()).await else {
+        panic!("not a record");
+    };
+    assert_eq!(
+        (new.kind, new.side, new.original),
+        (OrderKind::New, Side::Buy, None)
+    );
+    let Update::Data(cancel) = update_of(&update_with(&[(5, "2"), (3, "0000016985")])).await else {
+        panic!("not a record");
+    };
+    assert_eq!(cancel.kind, OrderKind::Cancel);
+
+    // Too few fields, or a value hoga does not know.
+    for unreadable in [
+        update_fields()[..16].to_vec(),
+        update_with(&[(4, "03")]),
+        update_with(&[(5, "9")]),
+        update_with(&[(1, "12345678")]),
+        update_with(&[(2, "")]),
+        update_with(&[(3, "abc")]),
+        update_with(&[(8, "!")]),
+        update_with(&[(11, "256100")]),
+    ] {
+        assert_eq!(
+            update_of(&unreadable).await,
+            Update::Gap(Gap::Unreadable { count: 1 })
+        );
+    }
+}
+
+#[tokio::test]
+async fn kis_rt_64_the_event_is_an_acceptance_a_fill_or_a_rejection() {
+    let event = async |changes: &[(usize, &str)]| match update_of(&update_with(changes)).await {
+        Update::Data(update) => Some(update.event),
+        _ => None,
+    };
+    let two = Quantity::from(2_u32);
+
+    assert_eq!(
+        event(&[]).await,
+        Some(OrderEvent::Accepted {
+            quantity: two,
+            price: Some(Price::from(131_000_u32))
+        })
+    );
+    // A market order and a cancel are accepted with a price of 0.
+    assert_eq!(
+        event(&[(10, "000000000")]).await,
+        Some(OrderEvent::Accepted {
+            quantity: two,
+            price: None
+        })
+    );
+    assert_eq!(
+        event(&[(13, "2"), (14, "2"), (9, "0000000001"), (10, "000181000")]).await,
+        Some(OrderEvent::Filled {
+            quantity: Quantity::from(1_u32),
+            price: Price::from(181_000_u32)
+        })
+    );
+    assert_eq!(event(&[(12, "1")]).await, Some(OrderEvent::Rejected));
+    // A fill without a price, and flags hoga does not know.
+    assert_eq!(event(&[(13, "2"), (10, "000000000")]).await, None);
+    assert_eq!(event(&[(13, "3")]).await, None);
+    assert_eq!(event(&[(12, "2")]).await, None);
+}
+
+#[tokio::test]
+async fn kis_rt_65_the_time_takes_the_date_of_arrival_in_korean_time() {
+    let before = crate::kst::today();
+    let Update::Data(update) = update_of(&update_fields()).await else {
+        panic!("not a record");
+    };
+    let after = crate::kst::today();
+
+    let local = hoga_core::jiff::tz::offset(9).to_datetime(update.time);
+    assert!(local.date() == before || local.date() == after);
+    assert_eq!((local.hour(), local.minute(), local.second()), (10, 26, 43));
+}
+
+#[tokio::test]
+async fn kis_rt_66_every_update_goes_to_the_one_subscription_in_order() {
+    let mut fixture = connected().await;
+    let mut trades = fixture.trades(&[samsung()]).await;
+    let mut updates = fixture.order_updates().await;
+
+    // Other symbols and accounts, and a trade in between.
+    for (number, code) in [("0000000001", "005930"), ("0000000002", "000660")] {
+        let fields = update_with(&[(2, number), (8, code), (1, "8765432101")]);
+        fixture.conn.send(&update_message(&fields, AES_KEY)).await;
+    }
+    send_trades(&mut fixture.conn, "005930", 7..=7).await;
+
+    for expected in ["0000000001", "0000000002"] {
+        let Update::Data(update) = next(&mut updates).await else {
+            panic!("not a record");
+        };
+        assert_eq!(update.order_number, expected);
+    }
+    assert_eq!(price_of(&next(&mut trades).await), 7);
+    assert!(nothing(&mut updates).await);
+}
+
+#[tokio::test]
+async fn kis_rt_67_an_order_update_is_a_plain_value_that_hides_the_account() {
+    fn assert_value<T: Clone + std::fmt::Debug + Eq + Send + Sync>() {}
+    assert_value::<OrderUpdate>();
+    assert_value::<OrderEvent>();
+
+    let Update::Data(update) = update_of(&update_fields()).await else {
+        panic!("not a record");
+    };
+
+    let shown = format!("{update:?} {:?}", update.clone());
+    assert!(shown.contains("7801"), "{shown}");
+    assert!(!shown.contains(ACCOUNT), "{shown}");
+    assert!(!shown.contains(HOLDER), "{shown}");
+}
+
+#[tokio::test]
+async fn kis_rt_68_after_reconnecting_the_new_key_decrypts() {
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+
+    drop(fixture.conn);
+    let mut restored = fixture.ws.accept().await;
+    assert_eq!(
+        restored.request().await,
+        ("1".into(), UPDATES.into(), HTS_ID.into())
+    );
+    restored.send(&update_answer(SECOND_AES_KEY)).await;
+    restored
+        .send(&update_message(&update_fields(), SECOND_AES_KEY))
+        .await;
+    // The key of the connection before no longer reads anything.
+    restored
+        .send(&update_message(&update_fields(), AES_KEY))
+        .await;
+
+    assert_eq!(next(&mut updates).await, Update::Gap(Gap::Reconnected));
+    assert!(matches!(next(&mut updates).await, Update::Data(_)));
+    assert!(matches!(
+        next(&mut updates).await,
+        Update::Gap(Gap::Unreadable { .. })
+    ));
+}

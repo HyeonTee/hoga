@@ -56,6 +56,14 @@ impl Site {
         }
     }
 
+    /// The `tr_id` of realtime order updates (KIS-RT-60).
+    pub(crate) const fn order_updates_tr_id(self) -> &'static str {
+        match self {
+            Self::Paper => "H0STCNI9",
+            Self::Live => "H0STCNI0",
+        }
+    }
+
     /// The other environment.
     pub(crate) const fn other(self) -> Self {
         match self {

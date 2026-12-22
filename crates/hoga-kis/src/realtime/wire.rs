@@ -3,11 +3,17 @@
 //! Data messages carry no field names; a record is read by position. The positions come from
 //! the official examples and were checked against the paper server (`docs/brokers/kis.md`).
 
+use aes::cipher::block_padding::Pkcs7;
+use aes::cipher::{BlockModeDecrypt, KeyIvInit};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use hoga_core::jiff::civil::Date;
 use hoga_core::{Price, Quantity, QuoteSource, Symbol};
 use serde::{Deserialize, Serialize};
 
-use super::Trade;
+use super::{OrderEvent, OrderUpdate, Trade};
 use crate::kst;
+use crate::order::{OrderKind, Side};
 use crate::order_book::{Level, OrderBook};
 
 /// The fewest fields a trade record can have: the business date is at position 33.
@@ -20,15 +26,17 @@ const LEVELS: usize = 10;
 /// The `header.tr_id` of the keepalive message.
 pub(crate) const PINGPONG: &str = "PINGPONG";
 
-/// A data message split into its parts (KIS-RT-20).
-pub(crate) struct Data<'a> {
+/// A data message split into its four parts (KIS-RT-20).
+pub(crate) struct Frame<'a> {
     pub(crate) encrypted: bool,
     pub(crate) tr_id: &'a str,
-    fields: Vec<&'a str>,
-    width: usize,
+    /// The number of records. Never 0.
+    pub(crate) count: usize,
+    /// The fields, or their encrypted form.
+    pub(crate) body: &'a str,
 }
 
-impl<'a> Data<'a> {
+impl<'a> Frame<'a> {
     /// Splits a data message. Returns the `tr_id`, if it could be read, when the rest does not
     /// have the expected shape.
     pub(crate) fn parse(text: &'a str) -> Result<Self, Option<&'a str>> {
@@ -38,26 +46,60 @@ impl<'a> Data<'a> {
         let count = parts.next().ok_or(Some(tr_id))?;
         let body = parts.next().ok_or(Some(tr_id))?;
         let count: usize = count.parse().map_err(|_| Some(tr_id))?;
-        let fields: Vec<&str> = body.split('^').collect();
-        if count == 0 || !fields.len().is_multiple_of(count) {
+        if count == 0 {
             return Err(Some(tr_id));
         }
         Ok(Self {
             encrypted: flag != "0",
             tr_id,
+            count,
+            body,
+        })
+    }
+}
+
+/// The fields of a data message, divided evenly among its records.
+pub(crate) struct Records<'a> {
+    fields: Vec<&'a str>,
+    width: usize,
+}
+
+impl<'a> Records<'a> {
+    /// Divides the fields among `count` records. Returns `None` if they do not divide evenly.
+    pub(crate) fn split(body: &'a str, count: usize) -> Option<Self> {
+        let fields: Vec<&str> = body.split('^').collect();
+        if count == 0 || !fields.len().is_multiple_of(count) {
+            return None;
+        }
+        Some(Self {
             width: fields.len() / count,
             fields,
         })
     }
 
     /// The records, each a slice of fields.
-    pub(crate) fn records(&self) -> impl Iterator<Item = &[&'a str]> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &[&'a str]> {
         self.fields.chunks_exact(self.width)
     }
+}
 
-    /// The number of records.
-    pub(crate) fn len(&self) -> usize {
-        self.fields.len() / self.width
+/// The key that the records of one subscription are encrypted with (KIS-RT-62). It is a
+/// secret: it has no `Debug` output.
+pub(crate) struct Cipher {
+    key: [u8; 32],
+    iv: [u8; 16],
+}
+
+impl Cipher {
+    /// Decrypts the body of a data message: base64 of AES-256-CBC with PKCS#7 padding.
+    pub(crate) fn decrypt(&self, body: &str) -> Option<String> {
+        let mut bytes = BASE64.decode(body).ok()?;
+        let length = cbc::Decryptor::<aes::Aes256>::new(&self.key.into(), &self.iv.into())
+            .decrypt_padded::<Pkcs7>(&mut bytes)
+            .ok()?
+            .len();
+        bytes.truncate(length);
+        String::from_utf8(bytes).ok()
     }
 }
 
@@ -113,6 +155,68 @@ pub(crate) fn order_book(
         bids: side(13, 33)?,
         total_ask_quantity: record.get(43)?.parse().ok()?,
         total_bid_quantity: record.get(44)?.parse().ok()?,
+    })
+}
+
+/// The fewest fields an order update can have: the order quantity is at position 16.
+const UPDATE_FIELDS: usize = 17;
+
+/// Reads an order update (KIS-RT-63 to 66). `today` is the date in Korean time when the record
+/// arrived: the record carries a time of day and no date.
+pub(crate) fn order_update(record: &[&str], today: Date) -> Option<OrderUpdate> {
+    if record.len() < UPDATE_FIELDS {
+        return None;
+    }
+    let number = |position: usize| -> Option<&str> {
+        let text = *record.get(position)?;
+        (!text.is_empty() && text.len() <= 20 && text.bytes().all(|byte| byte.is_ascii_digit()))
+            .then_some(text)
+    };
+    let side = match *record.get(4)? {
+        "01" => Side::Sell,
+        "02" => Side::Buy,
+        _ => return None,
+    };
+    let kind = match *record.get(5)? {
+        "0" => OrderKind::New,
+        "1" => OrderKind::Amend,
+        "2" => OrderKind::Cancel,
+        _ => return None,
+    };
+    let quantity: Quantity = record.get(9)?.parse().ok()?;
+    let price: Price = record.get(10)?.parse().ok()?;
+    let priced = !price.as_decimal().is_zero();
+    let event = match (*record.get(12)?, *record.get(13)?) {
+        ("1", _) => OrderEvent::Rejected,
+        // An acceptance carries a price of 0 for a market order and for a cancel.
+        ("0", "1") => OrderEvent::Accepted {
+            quantity,
+            price: priced.then_some(price),
+        },
+        ("0", "2") if priced => OrderEvent::Filled { quantity, price },
+        _ => return None,
+    };
+    let original = *record.get(3)?;
+    Some(OrderUpdate {
+        // KIS writes the account as 10 digits: the number and the product code.
+        account: record
+            .get(1)
+            .filter(|text| kst::digits(text, 10))?
+            .parse()
+            .ok()?,
+        branch: number(15)?.to_owned(),
+        order_number: number(2)?.to_owned(),
+        original: if original.is_empty() {
+            None
+        } else {
+            Some(number(3)?.to_owned())
+        },
+        kind,
+        symbol: Symbol::kr(record.get(8)?).ok()?,
+        side,
+        order_quantity: record.get(16)?.parse().ok()?,
+        time: kst::timestamp(today, record.get(11)?)?,
+        event,
     })
 }
 
@@ -194,6 +298,14 @@ struct ControlHeader {
 #[derive(Deserialize)]
 struct ControlBody {
     msg_cd: Option<String>,
+    output: Option<ControlOutput>,
+}
+
+/// The key of the records, sent with the answer to a subscription.
+#[derive(Deserialize)]
+struct ControlOutput {
+    iv: Option<String>,
+    key: Option<String>,
 }
 
 impl Control {
@@ -211,5 +323,14 @@ impl Control {
 
     pub(crate) fn code(&self) -> Option<&str> {
         self.body.as_ref()?.msg_cd.as_deref()
+    }
+
+    /// The key of the records: the characters of `key` and `iv`, used as bytes as they are.
+    pub(crate) fn cipher(&self) -> Option<Cipher> {
+        let output = self.body.as_ref()?.output.as_ref()?;
+        Some(Cipher {
+            key: output.key.as_deref()?.as_bytes().try_into().ok()?,
+            iv: output.iv.as_deref()?.as_bytes().try_into().ok()?,
+        })
     }
 }

@@ -17,19 +17,20 @@ use futures_core::Stream;
 use hoga_core::broker::{Registered, SharedKey, SharedRegistry};
 use hoga_core::jiff::Timestamp;
 use hoga_core::{
-    Amount, Error, ErrorKind, Mode, Percent, Price, PriceChange, Quantity, QuoteSource, Result,
-    Symbol, TokenKey, Venue,
+    AccountId, Amount, Error, ErrorKind, Mode, Percent, Price, PriceChange, Quantity, QuoteSource,
+    Result, Secret, Symbol, TokenKey, Venue,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use self::approval::Approver;
-use self::connection::{Address, Command, Sink, Status, Task, Timing};
+use self::connection::{Address, Command, Key, Sink, Status, Task, Timing};
 use self::queue::Queue;
 use crate::client::Kis;
 use crate::credentials::Keys;
 use crate::environment::Site;
 use crate::http::{HttpConfig, Limiter};
+use crate::order::{OrderKind, Side};
 use crate::order_book::OrderBook;
 use crate::quote::division;
 
@@ -139,8 +140,9 @@ impl RealtimeBuilder<NoPlaintext> {
     /// Allows the connection to be unencrypted.
     ///
     /// The connection key travels in every subscription message and the data in every record,
-    /// all readable by anyone on the network path. Order updates are not offered on this
-    /// connection yet.
+    /// all readable by anyone on the network path. Order updates are encrypted, but with a key
+    /// that KIS sends over this same connection, so that protects them from nobody who can
+    /// read it.
     pub fn allow_plaintext(self) -> RealtimeBuilder<PlaintextAllowed> {
         RealtimeBuilder {
             seed: self.seed,
@@ -241,6 +243,7 @@ impl RealtimeBuilder<PlaintextAllowed> {
                 status,
                 next_id: AtomicU64::new(0),
                 address: shown,
+                site: seed.site,
                 buffer: self.buffer.get(),
                 when_full: self.when_full,
                 _slot: slot,
@@ -291,6 +294,7 @@ struct Shared {
     status: Arc<Status>,
     next_id: AtomicU64,
     address: String,
+    site: Site,
     buffer: usize,
     when_full: WhenFull,
     /// Keeps this process from opening a second connection for the same key (KIS-RT-6).
@@ -353,7 +357,8 @@ impl Realtime {
             QuoteSource::Consolidated => "H0UNCNT0",
             _ => return Err(unknown_source()),
         };
-        self.subscribe(symbols, source, tr_id, Sink::Trades).await
+        self.subscribe_symbols(symbols, source, tr_id, |queue| Sink::Trades(queue, source))
+            .await
     }
 
     /// Subscribes to the order books of the given symbols on KRX.
@@ -384,32 +389,97 @@ impl Realtime {
             QuoteSource::Consolidated => "H0UNASP0",
             _ => return Err(unknown_source()),
         };
-        self.subscribe(symbols, source, tr_id, Sink::OrderBooks)
-            .await
+        self.subscribe_symbols(symbols, source, tr_id, |queue| {
+            Sink::OrderBooks(queue, source)
+        })
+        .await
     }
 
-    async fn subscribe<T>(
+    /// Subscribes to the order updates of an HTS ID: acceptances, fills and rejections of the
+    /// orders placed under it, from any program.
+    ///
+    /// `hts_id` is the ID used to log in to KIS, exactly as KIS shows it, including a leading
+    /// symbol if it has one. It is not the account number. One subscription covers every
+    /// account of that ID, and it takes one of the 41 places of the connection.
+    ///
+    /// An update carries a time of day and no date; hoga adds the date on which it arrived, in
+    /// Korean time. Updates sent while the connection was down are lost: after
+    /// [`Gap::Reconnected`], check the state of open orders with [`Kis::orders`].
+    ///
+    /// ```no_run
+    /// use hoga_kis::{Kis, OrderEvent, Update};
+    ///
+    /// # async fn example() -> hoga_kis::Result<()> {
+    /// # let kis = Kis::builder().credentials_from_env()?.token_cache_dir(".hoga")?.build().await?;
+    /// let realtime = kis.realtime().allow_plaintext().connect().await?;
+    /// let mut updates = realtime.order_updates("my-hts-id").await?;
+    /// while let Some(update) = updates.next().await {
+    ///     match update? {
+    ///         Update::Data(update) => match update.event {
+    ///             OrderEvent::Filled { quantity, price } => {
+    ///                 println!("{} filled {quantity} at {price}", update.order_number);
+    ///             }
+    ///             _ => println!("{} {:?}", update.order_number, update.event),
+    ///         },
+    ///         Update::Gap(gap) => println!("updates may be missing: {gap:?}"),
+    ///         _ => {}
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidRequest`] if `hts_id` is empty or is not printable ASCII of at most
+    ///   32 characters, if KIS does not know it, if this connection already has a subscription
+    ///   to order updates, or if the connection would carry more than 41 subscriptions
+    /// - Otherwise as for [`trades_on`](Self::trades_on)
+    pub async fn order_updates(&self, hts_id: &str) -> Result<Subscription<OrderUpdate>> {
+        // The error does not repeat the ID (ADR-0011).
+        if hts_id.is_empty() || hts_id.len() > 32 || !hts_id.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(Error::new(
+                ErrorKind::InvalidRequest,
+                "an HTS ID is 1 to 32 printable ASCII characters",
+            ));
+        }
+        let tr_id = self.shared.site.order_updates_tr_id();
+        let keys = vec![Key::Owner(Secret::new(hts_id))];
+        self.subscribe(tr_id, keys, Sink::OrderUpdates).await
+    }
+
+    async fn subscribe_symbols<T>(
         &self,
         symbols: &[Symbol],
         source: QuoteSource,
         tr_id: &'static str,
-        sink: fn(Arc<Queue<T>>) -> Sink,
+        sink: impl FnOnce(Arc<Queue<T>>) -> Sink,
     ) -> Result<Subscription<T>> {
-        let mut unique: Vec<Symbol> = Vec::with_capacity(symbols.len());
+        let mut keys: Vec<Key> = Vec::with_capacity(symbols.len());
+        let mut seen: Vec<Symbol> = Vec::with_capacity(symbols.len());
         for symbol in symbols {
             // The same check as the REST queries: the Korean market and a known source.
             division(*symbol, source)?;
-            if !unique.contains(symbol) {
-                unique.push(*symbol);
+            if !seen.contains(symbol) {
+                seen.push(*symbol);
+                keys.push(Key::Symbol(*symbol));
             }
         }
-        if unique.is_empty() {
+        if keys.is_empty() {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
                 "a subscription needs at least one symbol",
             ));
         }
+        self.subscribe(tr_id, keys, sink).await
+    }
 
+    async fn subscribe<T>(
+        &self,
+        tr_id: &'static str,
+        keys: Vec<Key>,
+        sink: impl FnOnce(Arc<Queue<T>>) -> Sink,
+    ) -> Result<Subscription<T>> {
         let shared = &self.shared;
         let queue = Arc::new(Queue::new(shared.buffer, shared.when_full));
         // From here on, dropping this value (including when this future is dropped) takes the
@@ -423,8 +493,7 @@ impl Realtime {
         let command = Command::Subscribe {
             id: subscription.id,
             tr_id,
-            source,
-            symbols: unique,
+            keys,
             sink: sink(queue),
             reply,
         };
@@ -573,6 +642,61 @@ pub struct Trade {
     pub volume: Quantity,
     /// Cumulative turnover of the day, including this trade.
     pub turnover: Amount,
+}
+
+/// A realtime notice about one of the account's own orders.
+///
+/// The values are exactly what KIS sent, except `time`, whose date hoga adds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OrderUpdate {
+    /// The account the order belongs to. Only its last four digits are printed.
+    pub account: AccountId,
+    /// The branch number. Together with the order number it identifies the order, as in
+    /// [`OrderRef`](crate::OrderRef).
+    pub branch: String,
+    /// The order number, padded with leading zeros as the broker wrote it. An amend and a
+    /// cancel have a number of their own.
+    pub order_number: String,
+    /// The number of the order that an amend or a cancel targets.
+    pub original: Option<String>,
+    /// Whether this is about a new order, an amend or a cancel.
+    pub kind: OrderKind,
+    /// The symbol.
+    pub symbol: Symbol,
+    /// Buy or sell.
+    pub side: Side,
+    /// The quantity of the order.
+    pub order_quantity: Quantity,
+    /// The time of the event, to the second. KIS sends the time of day only; the date is the
+    /// one on which the update arrived, in Korean time.
+    pub time: Timestamp,
+    /// What happened.
+    pub event: OrderEvent,
+}
+
+/// What an [`OrderUpdate`] reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OrderEvent {
+    /// The order, amend or cancel was accepted. This is not a fill.
+    Accepted {
+        /// The quantity accepted.
+        quantity: Quantity,
+        /// The price of a limit order or of an amend. `None` for a market order and for a
+        /// cancel.
+        price: Option<Price>,
+    },
+    /// Part or all of the order was filled. One order can be filled in several steps, each
+    /// with an update of its own.
+    Filled {
+        /// The quantity of this fill, not the total so far.
+        quantity: Quantity,
+        /// The price of this fill.
+        price: Price,
+    },
+    /// The order, amend or cancel was rejected.
+    Rejected,
 }
 
 #[cfg(test)]

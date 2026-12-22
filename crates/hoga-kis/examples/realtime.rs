@@ -1,9 +1,10 @@
-//! Prints trades and order books from the paper server as they happen.
+//! Prints trades, order books and order updates from the paper server as they happen.
 //!
 //! Set the `HOGA_KIS_PAPER_APP_KEY` and `HOGA_KIS_PAPER_APP_SECRET` environment variables before
 //! running. The first argument is the symbol code (default `005930`), the second how many
 //! seconds to listen (default 20), and the third the directory that stores the token (default
-//! `.hoga`).
+//! `.hoga`). If `HOGA_KIS_PAPER_HTS_ID` is set to the ID used to log in to KIS, the updates of the
+//! orders placed under it are printed as well.
 //!
 //! The realtime connection of Korea Investment & Securities (KIS) is not encrypted, which is
 //! why `allow_plaintext()` is needed. KIS allows one realtime connection per app key: close
@@ -15,7 +16,7 @@
 
 use std::time::Duration;
 
-use hoga_kis::{Kis, Symbol, Update};
+use hoga_kis::{Kis, OrderEvent, Symbol, Update};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> hoga_kis::Result<()> {
@@ -33,6 +34,11 @@ async fn main() -> hoga_kis::Result<()> {
     let realtime = kis.realtime().allow_plaintext().connect().await?;
     let mut trades = realtime.trades(&[symbol]).await?;
     let mut books = realtime.order_books(&[symbol]).await?;
+    // Order updates are subscribed by HTS ID, not by symbol. Without one, this never yields.
+    let mut updates = match std::env::var("HOGA_KIS_PAPER_HTS_ID") {
+        Ok(hts_id) => Some(realtime.order_updates(&hts_id).await?),
+        Err(_) => None,
+    };
     println!("listening to {symbol} for {seconds} seconds");
 
     let deadline = tokio::time::sleep(Duration::from_secs(seconds));
@@ -63,6 +69,22 @@ async fn main() -> hoga_kis::Result<()> {
                     }
                 }
                 Update::Gap(gap) => println!("order books may be missing: {gap:?}"),
+                _ => {}
+            },
+            Some(update) = async { updates.as_mut()?.next().await } => match update? {
+                // Only the last four digits of the account number are printed.
+                Update::Data(update) => match update.event {
+                    OrderEvent::Accepted { quantity, price } => println!(
+                        "order {} {:?} {:?} accepted: {quantity} at {price:?} (account {})",
+                        update.order_number, update.kind, update.side, update.account
+                    ),
+                    OrderEvent::Filled { quantity, price } => println!(
+                        "order {} {:?} filled: {quantity} at {price}",
+                        update.order_number, update.side
+                    ),
+                    other => println!("order {} {other:?}", update.order_number),
+                },
+                Update::Gap(gap) => println!("order updates may be missing: {gap:?}"),
                 _ => {}
             },
         }

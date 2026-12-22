@@ -24,6 +24,9 @@ webpki-roots = "1"
 futures-core = { version = "0.3", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+aes = { version = "0.9.4", default-features = false }
+cbc = { version = "0.2.1", default-features = false, features = ["block-padding"] }
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 tempfile = "3"

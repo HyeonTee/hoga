@@ -61,6 +61,11 @@ pub(crate) fn digits(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+/// Today's date in Korean time.
+pub(crate) fn today() -> Date {
+    tz::offset(9).to_datetime(Timestamp::now()).date()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
