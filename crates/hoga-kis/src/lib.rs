@@ -5,8 +5,9 @@
 //! [`Kis::minute_candles`]), the balance and positions ([`Kis::portfolio`]), buying power
 //! ([`Kis::buying_power`]), the market calendar ([`Kis::market_days`]), orders ([`Kis::place`],
 //! [`Kis::amend`], [`Kis::cancel`]), today's orders ([`Kis::orders`]), reconciliation of an
-//! order whose outcome is unknown ([`Kis::find_orders`]), and realtime trades, order books and
-//! order updates ([`Kis::realtime`]).
+//! order whose outcome is unknown ([`Kis::find_orders`]), realtime trades, order books and
+//! order updates ([`Kis::realtime`]), and the list of listed symbols (`Kis::symbols`, behind
+//! the `symbols` feature, which is on by default).
 //!
 //! The values these return implement `serde::Serialize`, so they can be written out as JSON
 //! or to any other `serde` format. Values that hold an account number do not
@@ -17,7 +18,7 @@
 //!
 //! The behaviour is defined by the specs in the repository's `docs/spec/`: `kis-client.md`,
 //! `kis-quote.md`, `kis-order-book.md`, `kis-candle.md`, `kis-portfolio.md`,
-//! `kis-buying-power.md`, `kis-calendar.md`, `kis-order.md`, `kis-realtime.md`, `kis-serde.md`,
+//! `kis-buying-power.md`, `kis-calendar.md`, `kis-order.md`, `kis-realtime.md`, `kis-symbols.md`, `kis-serde.md`,
 //! `kis-auth.md` and `kis-http.md`. A test named `kis_quote_N` refers to requirement
 //! `KIS-QUOTE-N` of the spec, and the other specs follow the same scheme.
 
@@ -54,6 +55,8 @@ mod quote;
 mod realtime;
 #[cfg(test)]
 mod serde_tests;
+#[cfg(feature = "symbols")]
+mod symbols;
 #[cfg(test)]
 mod test_log;
 mod tokens;
@@ -77,6 +80,8 @@ pub use quote::Quote;
 pub use realtime::{
     Gap, OrderEvent, OrderUpdate, Realtime, RealtimeBuilder, Subscription, Trade, Update, WhenFull,
 };
+#[cfg(feature = "symbols")]
+pub use symbols::{ListedSymbol, Listing, SecurityKind};
 
 /// Types that represent the state of the builder.
 ///

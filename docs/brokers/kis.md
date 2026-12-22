@@ -265,6 +265,28 @@ Measured on the live server on 2026-12-22 with three requests. KIS asks for this
 | Continuation | Every response had the header `tr_cont` `M` and the message `KIOK0500` (more to come). `ctx_area_fk` is the `BASS_DT` asked for and `ctx_area_nk` the last date of the page, each padded with spaces to 20 characters. Sending them back with the request header `tr_cont` `N` returned the next 24 days. There is no last page: the calendar goes on | Measured (live) | 2026-12-22 |
 | How far ahead the calendar is filled in correctly | | Unverified | |
 
+## Symbol master files
+
+KIS publishes the list of listed symbols as files, apart from the Open API. No key, token or account is involved. Measured on 2026-12-22 at 13:16 (during market hours) by downloading five files.
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Address | `https://new.real.download.dws.co.kr/common/master/<name>.mst.zip`. Names seen: `kospi_code`, `kosdaq_code`, `konex_code`, `nxt_kospi_code`, `nxt_kosdaq_code`. The first three are used by the official examples (`stocks_info/`) | Official, Measured | 2026-12-22 |
+| Transport | HTTPS answers 200 with `content-type: application/zip`. The same path also answers over plain HTTP. A name that does not exist gets 404 | Measured | 2026-12-22 |
+| Freshness | Each response carries `last-modified` (01:55 GMT that day, 10:55 in Korea) and no `etag`. A request with `if-modified-since` set to that time gets 304. The files inside were stamped 08:45 (`kospi_code`), 07:35 (`kosdaq_code`, both NXT files) and 05:58 (`konex_code`) that morning | Measured | 2026-12-22 |
+| Size | 118 KB (`kospi_code`), 103 KB (`kosdaq_code`), 6 KB (`konex_code`), 22 KB and 16 KB (NXT) | Measured | 2026-12-22 |
+| Container | A zip archive holding one file, `<name>.mst`, compressed with deflate | Measured | 2026-12-22 |
+| Text | CP949, one row per line, lines end with `\n` only. Every row decoded | Measured | 2026-12-22 |
+| Row length | Fixed per file, in bytes without the line ending: 288 (`kospi_code`, `nxt_kospi_code`), 282 (`kosdaq_code`, `nxt_kosdaq_code`), 245 (`konex_code`) | Measured | 2026-12-22 |
+| Start of a row | The same in all five files. Bytes 0–8: symbol code, padded with spaces on the right. Bytes 9–20: the 12-character standard code (ISIN, `KR7005930003`). Bytes 21–60: the Korean name, padded with spaces on the right (the longest seen fills all 40 bytes). Bytes 61–62: a two-letter group code | Measured | 2026-12-22 |
+| Rest of a row | Fixed-width fields that differ by file: flags, base price, listing date, share counts and so on. hoga does not read them, and their positions are unverified | Unverified | |
+| Symbol codes | 6 characters for stocks, ETFs and REITs (digits and uppercase letters, `0000D0`); 7 for ETNs (`Q500067`); 9 for beneficiary certificates (`F70100034`) and warrants (`J0036221D`) | Measured | 2026-12-22 |
+| Rows | 2588 (`kospi_code`), 1840 (`kosdaq_code`), 108 (`konex_code`), 335 (`nxt_kospi_code`), 260 (`nxt_kosdaq_code`). No code appears twice in a file, and none appears in both `kospi_code` and `kosdaq_code` | Measured | 2026-12-22 |
+| NXT files | Every code in `nxt_kospi_code` is in `kospi_code`, and every code in `nxt_kosdaq_code` is in `kosdaq_code`. All of their rows have the group code `ST`. They look like the list of symbols tradable on NXT | Measured; the meaning is an inference | 2026-12-22 |
+| Group codes seen | `kospi_code`: `EF` 1207, `ST` 907, `EN` 362, `BC` 79, `RT` 22, `SW` 4, `PF` 2, `IF` 2, `MF` 1, `DR` 1, `FS` 1. `kosdaq_code`: `ST` 1820, `FS` 11, `DR` 9. `konex_code`: `ST` only | Measured | 2026-12-22 |
+| Meaning of the group codes | Inferred from the names of the rows: `ST` stocks (삼성전자), `EF` ETFs (KODEX 200), `EN` ETNs, `RT` REITs (이리츠코크렙), `IF` infrastructure funds (맥쿼리인프라), `MF` mutual fund companies (맵스리얼티), `BC` beneficiary certificates, `PF` listed fund classes, `SW` warrants (`… 122WR`), `DR` depositary receipts, `FS` foreign companies' stock. Codes not seen are unknown | Inference from measured rows | 2026-12-22 |
+| How often the files change, and when during the day | | Unverified | |
+
 ## Quote
 
 `GET /uapi/domestic-stock/v1/quotations/inquire-price`, `tr_id` `FHKST01010100`. Measured on the paper server on 2026-12-18 at 00:45 (outside market hours).

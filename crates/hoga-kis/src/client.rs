@@ -156,6 +156,12 @@ impl<M: Mode> Kis<M> {
         Arc::clone(&self.inner.realtime)
     }
 
+    /// Downloads a public file. See [`Transport::download`].
+    #[cfg(feature = "symbols")]
+    pub(crate) async fn download(&self, url: &reqwest::Url, limit: usize) -> Result<Vec<u8>> {
+        self.inner.transport.download(url, limit).await
+    }
+
     /// Sends a query. The modules that implement features use it.
     pub(crate) async fn query(&self, request: Request<Query>) -> Result<Raw> {
         self.inner.transport.query_raw(request).await

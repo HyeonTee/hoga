@@ -30,6 +30,10 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 |---|---|---|
 | 종목 | Symbol: what is traded. Carries no venue (ADR-0004) | `Symbol` |
 | 종목 코드 | Symbol code: the short code for a symbol. May contain letters | part of `Symbol` |
+| 표준 코드 | Standard code: the 12-character ISIN of a symbol (`KR7005930003`) | `ListedSymbol::isin` |
+| 상장 종목 | Listed symbol: a symbol together with its name, standard code, listing and kind, as a broker publishes it | `ListedSymbol` |
+| 상장 시장 | Listing: the board a symbol is listed on, KOSPI, KOSDAQ or KONEX. Not the country-level market and not a venue | `Listing` |
+| 증권 종류 | Security kind: what a listed symbol is, such as a stock, an ETF or an ETN | `SecurityKind` |
 | 한국거래소 | KRX, the Korea Exchange | `Venue::Krx` |
 | 대체거래소 | Alternative trading system: Nextrade (NXT) | `Venue::Nxt` |
 | 자동주문전송 | Smart order routing (SOR): the broker picks the venue for the order | `Routing::Smart` |

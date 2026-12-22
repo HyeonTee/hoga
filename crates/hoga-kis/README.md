@@ -10,6 +10,7 @@ Domestic stocks, on the paper server and the live server:
 
 - Quote, order book, daily to yearly candles, minute candles (KRX, NXT or consolidated)
 - Balance and positions, buying power, the market calendar
+- The list of listed symbols, with names, to turn a name into a code
 - Place, amend and cancel orders; today's orders; finding an order whose outcome is unknown
 - Realtime trades, order books and order updates over WebSocket, with reconnection
 

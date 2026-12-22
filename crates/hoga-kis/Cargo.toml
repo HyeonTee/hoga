@@ -31,8 +31,19 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 aes = { version = "0.9.4", default-features = false }
 cbc = { version = "0.2.1", default-features = false, features = ["block-padding"] }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"], optional = true }
+encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "time", "test-util"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt"] }
+
+[features]
+default = ["symbols"]
+# `Kis::symbols`, the list of listed symbols. It brings a deflate decoder and a CP949 decoder.
+symbols = ["dep:miniz_oxide", "dep:encoding_rs"]
+
+[[example]]
+name = "symbols"
+required-features = ["symbols"]

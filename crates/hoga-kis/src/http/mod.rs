@@ -343,6 +343,34 @@ impl Transport {
         }
     }
 
+    /// Downloads a public file from outside the Open API (KIS-SYMBOL-2 to 5).
+    ///
+    /// The request carries no app key, app secret or token, and does not pass through the
+    /// rate limiter: it goes to a different server, which knows nothing about the key.
+    /// Failures that are worth retrying are retried like a query.
+    #[cfg(feature = "symbols")]
+    pub(crate) async fn download(&self, url: &reqwest::Url, limit: usize) -> Result<Vec<u8>> {
+        let max_attempts = self.inner.retry.max_attempts().get();
+        let mut attempt = 1_u32;
+        loop {
+            match self.inner.download_once(url, limit).await {
+                Err(error) if error.is_retryable() && attempt < max_attempts => {
+                    let delay = self.inner.retry.delay(attempt);
+                    tracing::warn!(
+                        path = url.path(),
+                        attempt,
+                        kind = ?error.kind(),
+                        delay_ms = duration_millis(delay),
+                        "download failed; retrying"
+                    );
+                    tokio::time::sleep(delay).await;
+                    attempt = attempt.saturating_add(1);
+                }
+                result => return result,
+            }
+        }
+    }
+
     /// Sends a mutation exactly once (KIS-HTTP-43).
     ///
     /// If this future is dropped before sending, the request does not go out. If it is dropped
@@ -636,6 +664,33 @@ impl Inner {
 /// Reads up to `limit` bytes of the response body (KIS-HTTP-23).
 ///
 /// Queries, mutations and token issuance share it. Errors never carry the body.
+#[cfg(feature = "symbols")]
+impl Inner {
+    async fn download_once(&self, url: &reqwest::Url, limit: usize) -> Result<Vec<u8>> {
+        let mut response = self
+            .queries
+            .get(url.clone())
+            .timeout(self.request_timeout)
+            .send()
+            .await
+            .map_err(|error| transport_error("download failed", error))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            // A server error may pass; anything else will not change by asking again.
+            let kind = if status >= 500 {
+                ErrorKind::Transport
+            } else {
+                ErrorKind::Other
+            };
+            return Err(
+                Error::new(kind, format!("download was answered with HTTP {status}"))
+                    .with_http_status(status),
+            );
+        }
+        read_body(&mut response, limit).await
+    }
+}
+
 pub(crate) async fn read_body(response: &mut reqwest::Response, limit: usize) -> Result<Vec<u8>> {
     let status = response.status().as_u16();
     let too_large = || {

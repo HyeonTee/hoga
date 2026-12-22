@@ -1,6 +1,6 @@
 # hoga
 
-> An async Rust SDK for the Open APIs of Korean brokers. Today it covers Korea Investment & Securities (KIS, 한국투자증권) through the crate `hoga-kis`: quotes, order books, candles, balance, buying power, the market calendar, orders, and realtime trades, order books and order updates.
+> An async Rust SDK for the Open APIs of Korean brokers. Today it covers Korea Investment & Securities (KIS, 한국투자증권) through the crate `hoga-kis`: quotes, order books, candles, balance, buying power, the market calendar, the symbol list, orders, and realtime trades, order books and order updates.
 
 Use `hoga-kis` when a Rust program needs the KIS Open API. Depend on `hoga-kis` only; it re-exports the types of `hoga-core`. The runtime is tokio.
 
@@ -14,6 +14,7 @@ Things to get right when writing code with it:
 - `kis.place(&account, &order)` sends an order once. Never wrap `place`, `amend` or `cancel` in a retry loop. On an error, check `error.order_definitely_not_placed()`; if it is false the order may have been accepted, so look for it with `kis.find_orders(&account, &order, since)` before placing it again.
 - Queries are retried and rate limited by the client. Do not add sleeps or a second rate limiter around them.
 - Realtime: `kis.realtime().allow_plaintext().connect().await?`, then `trades(&[symbol])`, `order_books(&[symbol])` or `order_updates(hts_id)`. Each returns a `Subscription`; read it with `.next().await` and handle both `Update::Data` and `Update::Gap`. Dropping the subscription unsubscribes. KIS allows one realtime connection per app key: connect once and clone the `Realtime`.
+- `kis.symbols().await?` returns every listed symbol with its Korean name, kind and listing. Use it to turn a name into a code; fetch it once and keep it, not once per lookup.
 - Public enums and structs are `#[non_exhaustive]`: add a `_ => {}` arm when matching on them.
 
 ## Docs

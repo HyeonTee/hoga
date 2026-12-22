@@ -4,6 +4,7 @@ Notable changes to the crates of this repository. The crates share one version n
 
 ## Unreleased
 
+- `Kis::symbols` returns every symbol listed on KOSPI, KOSDAQ and KONEX with its name, standard code, kind and whether it trades on NXT. It is behind the `symbols` feature, which is on by default
 - A token refresh that fails while the current token still works is not started again by every request; the next attempt comes 61 seconds later
 - A token issuance request that could not connect no longer blocks the next attempt for 61 seconds, since nothing reached KIS
 - The file token store does not open a path that is not a regular file, and a save removes temporary files that an interrupted process left behind

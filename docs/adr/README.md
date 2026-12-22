@@ -39,3 +39,4 @@ This directory records decisions that are hard to reverse, or that will later pr
 | [0015](0015-jiff-for-date-and-time.md) | Represent dates and times with jiff types | Accepted |
 | [0016](0016-crate-layout.md) | Split the crates into hoga-core, per-broker crates and hoga | Accepted |
 | [0017](0017-stream-trait-and-websocket-library.md) | Expose realtime data as `futures_core::Stream`, and keep the WebSocket library internal | Accepted |
+| [0018](0018-symbol-list-from-master-files.md) | Read the symbol list from the published files, behind a default feature | Accepted |
