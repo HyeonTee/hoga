@@ -101,6 +101,11 @@ pub trait Mode: sealed::Sealed + Send + Sync + 'static {
 ///
 /// can_order::<LiveReadOnly>();
 /// ```
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` client cannot place, amend or cancel orders",
+    label = "this mode has no order permission",
+    note = "build the client with `.live().allow_live_orders()` to send live orders, or use a paper trading client"
+)]
 pub trait OrdersAllowed: Mode<Orders = Permitted> {}
 
 impl<M: Mode<Orders = Permitted>> OrdersAllowed for M {}

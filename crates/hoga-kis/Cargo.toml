@@ -1,10 +1,15 @@
 [package]
 name = "hoga-kis"
 version = "0.0.0"
-description = "Client for the Korea Investment & Securities (KIS) Open API. Part of hoga."
+description = "Async client for the Korea Investment & Securities (KIS, 한국투자증권) Open API: quotes, orders and realtime data. Part of hoga."
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+categories.workspace = true
+keywords = ["kis", "koreainvestment", "broker", "trading", "stock"]
+readme = "README.md"
 publish = false
 
 [lints]

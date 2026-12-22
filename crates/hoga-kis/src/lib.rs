@@ -2,16 +2,19 @@
 //!
 //! [`Kis`] is the client; create one with [`Kis::builder`]. It offers the quote
 //! ([`Kis::quote`]), the order book ([`Kis::order_book`]), candles ([`Kis::candles`],
-//! [`Kis::minute_candles`]), the balance and positions ([`Kis::portfolio`]), orders
-//! ([`Kis::place`], [`Kis::amend`], [`Kis::cancel`]), today's orders ([`Kis::orders`]) and
-//! reconciliation of an order whose outcome is unknown ([`Kis::find_orders`]).
+//! [`Kis::minute_candles`]), the balance and positions ([`Kis::portfolio`]), buying power
+//! ([`Kis::buying_power`]), the market calendar ([`Kis::market_days`]), orders ([`Kis::place`],
+//! [`Kis::amend`], [`Kis::cancel`]), today's orders ([`Kis::orders`]), reconciliation of an
+//! order whose outcome is unknown ([`Kis::find_orders`]), and realtime trades, order books and
+//! order updates ([`Kis::realtime`]).
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
 //! re-exported here. Depending on this crate alone is enough.
 //!
 //! The behaviour is defined by the specs in the repository's `docs/spec/`: `kis-client.md`,
-//! `kis-quote.md`, `kis-order-book.md`, `kis-candle.md`, `kis-portfolio.md`, `kis-order.md`,
-//! `kis-auth.md` and `kis-http.md`. A test named `kis_quote_N` refers to requirement
+//! `kis-quote.md`, `kis-order-book.md`, `kis-candle.md`, `kis-portfolio.md`,
+//! `kis-buying-power.md`, `kis-calendar.md`, `kis-order.md`, `kis-realtime.md`, `kis-auth.md`
+//! and `kis-http.md`. A test named `kis_quote_N` refers to requirement
 //! `KIS-QUOTE-N` of the spec, and the other specs follow the same scheme.
 
 #![cfg_attr(
@@ -23,6 +26,12 @@
         clippy::indexing_slicing
     )
 )]
+
+/// Compiles the code samples of the READMEs, so that they cannot drift from the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+#[doc = include_str!("../../../README.md")]
+struct _Readmes;
 
 mod buying_power;
 mod calendar;

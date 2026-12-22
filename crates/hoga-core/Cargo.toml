@@ -3,8 +3,13 @@ name = "hoga-core"
 version = "0.0.0"
 description = "Foundation types for hoga: errors, secrets, value types, modes, token stores, the rate limiter and the retry policy."
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+categories.workspace = true
+keywords = ["broker", "trading", "stock", "korea", "finance"]
+readme = "README.md"
 publish = false
 
 [lints]

@@ -2,7 +2,7 @@
 
 An async Rust SDK that puts the Open APIs of Korean brokers behind one interface.
 
-> **Status: early development.** Implemented so far, for Korea Investment & Securities and checked against its paper server: authentication, quotes, order books, candles, balance and positions, and orders (place, amend, cancel, today's orders). Realtime data, other brokers and the common interface are not implemented yet, and nothing is published on crates.io. The rest of this document describes where the project intends to end up; the code samples are sketches of the target API and may change.
+> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Other brokers and the common interface are not implemented yet, and nothing is published on crates.io. Apart from "Using it today", this document describes where the project intends to end up.
 
 > **This is an unofficial project.** hoga is not affiliated with or endorsed by any broker.
 
@@ -101,55 +101,82 @@ hoga focuses on Korean stocks first. Overseas stocks and derivatives come after 
 
 - tokio is the only supported async runtime.
 - TLS uses rustls by default.
-- The minimum supported Rust version (MSRV) will be set and stated at the first release. Raising it is a minor version bump.
+- The minimum supported Rust version (MSRV) is 1.89. Raising it is a minor version bump.
 
-## Target API sketch
+## Using it today
 
-Not implemented yet, and subject to change as the design progresses.
+In v0.1 you depend on `hoga-kis` directly. This code compiles against the current crate; the [crate's README](crates/hoga-kis/README.md) has more, and there is a runnable [example](crates/hoga-kis/examples) for every feature.
 
-```rust
-use futures::StreamExt;
-use hoga::{MarketData, Realtime, Symbol};
-use hoga::kis::Kis;
+```rust,no_run
+use hoga_kis::{Kis, Symbol, Update};
 
-#[tokio::main]
-async fn main() -> hoga::Result<()> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> hoga_kis::Result<()> {
     // Paper trading is the default. The type is Kis<Paper>
-    let broker = Kis::builder()
+    let kis = Kis::builder()
         .credentials_from_env()?
         .token_cache_dir(".hoga")? // Token storage must be chosen. For memory only, use token_in_memory()
         .build()
         .await?;
 
-    // Query (MarketData). A Symbol identifies the symbol only and carries no venue
+    // A Symbol identifies the symbol only and carries no venue
     let samsung = Symbol::kr("005930")?;
-    let quote = broker.quote(samsung).await?;
+    let quote = kis.quote(samsung).await?;
     println!("{samsung} last price {}", quote.price);
 
-    // Realtime trades (Realtime): the same event type whatever the broker
-    let mut trades = broker.subscribe_trades(&[samsung]).await?;
-    while let Some(event) = trades.next().await {
-        println!("{:?}", event?);
+    // Realtime trades. A gap in the data arrives as an item of the stream
+    let realtime = kis.realtime().allow_plaintext().connect().await?;
+    let mut trades = realtime.trades(&[samsung]).await?;
+    while let Some(update) = trades.next().await {
+        match update? {
+            Update::Data(trade) => println!("{} x {}", trade.price, trade.quantity),
+            Update::Gap(gap) => println!("trades may be missing: {gap:?}"),
+            _ => {}
+        }
     }
-
     Ok(())
 }
 ```
 
 Live orders must be allowed explicitly.
 
-```rust
-// The type is Kiwoom<LiveTrading>
-let broker = Kiwoom::builder()
+```rust,no_run
+# use hoga_kis::Kis;
+# async fn example() -> hoga_kis::Result<()> {
+// The type is Kis<LiveTrading>
+let kis = Kis::builder()
     .live()
-    .allow_live_orders() // Without this line the type is Kiwoom<LiveReadOnly> and order code does not compile
+    .allow_live_orders() // Without this line the type is Kis<LiveReadOnly> and order code does not compile
     .credentials_from_env()?
     .token_in_memory()
     .build()
     .await?;
 
-// Hand code that needs no order permission a read-only client. The type is Kiwoom<LiveReadOnly>
-let viewer = broker.read_only();
+// Hand code that needs no order permission a read-only client. The type is Kis<LiveReadOnly>
+let viewer = kis.read_only();
+# Ok(())
+# }
+```
+
+AI coding agents can read [`llms.txt`](llms.txt) for the rules that matter when writing code with hoga.
+
+## Target API sketch
+
+Not implemented yet, and subject to change: the same strategy code running against any broker through the common traits.
+
+```rust,ignore
+use hoga::{MarketData, Realtime, Symbol};
+
+async fn watch(broker: &(impl MarketData + Realtime), symbol: Symbol) -> hoga::Result<()> {
+    let quote = broker.quote(symbol).await?;
+    println!("{symbol} last price {}", quote.price);
+
+    let mut trades = broker.trades(&[symbol]).await?;
+    while let Some(update) = trades.next().await {
+        println!("{:?}", update?);
+    }
+    Ok(())
+}
 ```
 
 ## Layout
@@ -180,8 +207,8 @@ Foundation types that are already settled independently of any broker live in `h
 
 **v0.1: Korea Investment & Securities (`hoga-core`, `hoga-kis`)**
 
-1. REST: authentication, quote, candles, balance, orders
-2. Realtime: trades, order book, order updates, reconnection
+1. REST: authentication, quote, candles, balance, orders (done)
+2. Realtime: trades, order book, order updates, reconnection (done)
 3. Documentation and examples, release on crates.io
 
 **v0.2: Kiwoom Securities and the common interface**

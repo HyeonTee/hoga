@@ -1,0 +1,29 @@
+# hoga
+
+> An async Rust SDK for the Open APIs of Korean brokers. Today it covers Korea Investment & Securities (KIS, 한국투자증권) through the crate `hoga-kis`: quotes, order books, candles, balance, buying power, the market calendar, orders, and realtime trades, order books and order updates.
+
+Use `hoga-kis` when a Rust program needs the KIS Open API. Depend on `hoga-kis` only; it re-exports the types of `hoga-core`. The runtime is tokio.
+
+Things to get right when writing code with it:
+
+- `Kis::builder().credentials_from_env()?.token_cache_dir(".hoga")?.build().await?` gives a paper trading client, `Kis<Paper>`. Add `.live()` for the live server (`Kis<LiveReadOnly>`) and `.allow_live_orders()` after it to be able to send live orders (`Kis<LiveTrading>`). Never add `allow_live_orders()` unless the user asked for live orders.
+- Credentials come from `HOGA_KIS_PAPER_APP_KEY` and `HOGA_KIS_PAPER_APP_SECRET` (or `HOGA_KIS_LIVE_*`). hoga does not read `.env` files. Never put keys in source code.
+- A token store must be chosen: `token_cache_dir(dir)` or `token_in_memory()`. Prefer the directory, because KIS limits how often a token can be issued.
+- An account is `AccountId::new("12345678-01")`: 8 digits and the 2-digit product code.
+- Prices, quantities and amounts are the decimal types `Price`, `Quantity` and `Amount`. Do not convert them to floating point.
+- `kis.place(&account, &order)` sends an order once. Never wrap `place`, `amend` or `cancel` in a retry loop. On an error, check `error.order_definitely_not_placed()`; if it is false the order may have been accepted, so look for it with `kis.find_orders(&account, &order, since)` before placing it again.
+- Queries are retried and rate limited by the client. Do not add sleeps or a second rate limiter around them.
+- Realtime: `kis.realtime().allow_plaintext().connect().await?`, then `trades(&[symbol])`, `order_books(&[symbol])` or `order_updates(hts_id)`. Each returns a `Subscription`; read it with `.next().await` and handle both `Update::Data` and `Update::Gap`. Dropping the subscription unsubscribes. KIS allows one realtime connection per app key: connect once and clone the `Realtime`.
+- Public enums and structs are `#[non_exhaustive]`: add a `_ => {}` arm when matching on them.
+
+## Docs
+
+- [hoga-kis README](https://github.com/HyeonTee/hoga/blob/main/crates/hoga-kis/README.md): quick start
+- [Examples](https://github.com/HyeonTee/hoga/tree/main/crates/hoga-kis/examples): one runnable program per feature
+- [Specs](https://github.com/HyeonTee/hoga/tree/main/docs/spec): the behaviour of each feature, requirement by requirement
+- [Glossary](https://github.com/HyeonTee/hoga/blob/main/CONTEXT.md): Korean brokerage terms and their names in the code
+
+## Optional
+
+- [Facts measured on KIS's servers](https://github.com/HyeonTee/hoga/blob/main/docs/brokers/kis.md)
+- [Decision records](https://github.com/HyeonTee/hoga/tree/main/docs/adr)

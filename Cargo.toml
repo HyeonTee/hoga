@@ -4,8 +4,13 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
+# The oldest compiler the crates are tested with (the `msrv` job in CI). Raising it is a minor
+# version change.
+rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/HyeonTee/hoga"
+homepage = "https://github.com/HyeonTee/hoga"
+categories = ["api-bindings", "finance", "asynchronous"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
