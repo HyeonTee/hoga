@@ -35,6 +35,7 @@
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 #[doc = include_str!("../../../README.md")]
+#[doc = include_str!("../../../README.ko.md")]
 struct _Readmes;
 
 mod buying_power;

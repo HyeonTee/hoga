@@ -59,4 +59,4 @@ The aim is to be good enough to become the standard Rust SDK for brokers.
 - Never write code that resends an order, amend or cancel request (ADR-0007).
 - Never leave secrets or account numbers in logs, errors or test data (ADR-0011).
 - Never commit real account numbers, keys, tokens or unmasked responses.
-- Write documentation, comments and messages in English. Korean appears only as data: text a broker sent, and the Korean terms in the glossary.
+- Write documentation, comments and messages in English. Korean appears only as data (text a broker sent, and the Korean terms in the glossary) and in `README.ko.md`, the Korean summary of the README. A change to what the README says about usage or scope updates `README.ko.md` in the same commit.

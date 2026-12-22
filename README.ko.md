@@ -1,0 +1,125 @@
+# hoga
+
+[English](README.md) | 한국어
+
+한국 증권사 Open API를 하나의 인터페이스로 다루는 비동기 Rust SDK입니다.
+
+> **상태: 초기 개발 단계.** 지금은 한국투자증권(KIS)만 구현되어 있습니다. 다른 증권사와 공통 인터페이스는 아직 없습니다. 0.x 버전에서는 공개 API가 바뀔 수 있습니다.
+
+> **비공식 프로젝트입니다.** hoga는 어떤 증권사와도 제휴하거나 승인받지 않았습니다.
+
+이 문서는 요약입니다. 목표와 설계 원칙 전체는 [영문 README](README.md)에, 기능별 동작은 [`docs/spec/`](docs/spec/README.md)에 있습니다. 코드의 문서와 오류 메시지는 영어로 되어 있습니다.
+
+## 왜 만드나
+
+증권사마다 인증, 요청 형식, 응답 형식, 실시간 프로토콜, 호출 제한이 모두 다릅니다. 그래서 자동매매 프로그램은 대개 한 증권사에 묶이고, 증권사를 바꾸려면 연동을 처음부터 다시 짜야 합니다. hoga는 전략 코드가 공통 타입만 알면 되도록 그 차이를 흡수하는 것을 목표로 합니다.
+
+## 지금 되는 것
+
+`hoga-kis` 크레이트로 한국투자증권의 국내 주식을 모의투자와 실전 서버에서 다룹니다.
+
+- 현재가, 호가, 일·주·월·년봉, 분봉 (KRX, NXT, 통합)
+- 잔고와 보유 종목, 매수 가능 금액, 개장일 조회
+- 주문, 정정, 취소, 당일 주문 조회, 결과를 알 수 없는 주문 찾기
+- WebSocket 실시간 체결가, 호가, 주문 체결 통보 (자동 재연결)
+
+## 사용법
+
+```toml
+[dependencies]
+hoga-kis = "0.1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+한국투자증권에서 발급받은 모의투자 앱 키를 환경 변수 `HOGA_KIS_PAPER_APP_KEY`, `HOGA_KIS_PAPER_APP_SECRET`에 넣습니다. hoga는 `.env` 파일을 읽지 않습니다.
+
+```rust,no_run
+use hoga_kis::{AccountId, Kis, Order, Price, Quantity, Symbol, Update};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> hoga_kis::Result<()> {
+    // 모의투자가 기본입니다. 타입은 Kis<Paper>
+    let kis = Kis::builder()
+        .credentials_from_env()?
+        .token_cache_dir(".hoga")? // 토큰 보관 방식은 반드시 골라야 합니다. 메모리에만 두려면 token_in_memory()
+        .build()
+        .await?;
+
+    // 현재가
+    let samsung = Symbol::kr("005930")?;
+    let quote = kis.quote(samsung).await?;
+    println!("{samsung} 현재가 {}", quote.price);
+
+    // 주문과 취소. 계좌번호는 8자리와 상품 코드 2자리입니다
+    let account = AccountId::new("12345678-01")?;
+    let order = Order::buy(samsung, Quantity::from(1_u32)).limit(Price::from(70_000_u32))?;
+    let placed = kis.place(&account, &order).await?;
+    kis.cancel(&placed).await?;
+
+    // 실시간 체결가. 데이터가 빠졌을 수 있으면 그 사실이 스트림의 항목으로 옵니다
+    let realtime = kis.realtime().allow_plaintext().connect().await?;
+    let mut trades = realtime.trades(&[samsung]).await?;
+    while let Some(update) = trades.next().await {
+        match update? {
+            Update::Data(trade) => println!("{} x {}", trade.price, trade.quantity),
+            Update::Gap(gap) => println!("체결이 빠졌을 수 있음: {gap:?}"),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+```
+
+실전 서버와 실전 주문은 명시적으로 허용해야 합니다. 주문 권한은 타입의 일부라서, 권한이 없는 클라이언트로 주문하는 코드는 컴파일되지 않습니다.
+
+```rust,no_run
+# use hoga_kis::Kis;
+# async fn example() -> hoga_kis::Result<()> {
+// HOGA_KIS_LIVE_APP_KEY, HOGA_KIS_LIVE_APP_SECRET을 읽습니다. 타입은 Kis<LiveTrading>
+let kis = Kis::builder()
+    .live()
+    .allow_live_orders() // 이 줄이 없으면 Kis<LiveReadOnly>이고 주문 코드는 컴파일되지 않습니다
+    .credentials_from_env()?
+    .token_cache_dir(".hoga")?
+    .build()
+    .await?;
+# Ok(())
+# }
+```
+
+기능별 실행 예제는 [`crates/hoga-kis/examples`](crates/hoga-kis/examples)에 있습니다.
+
+## 안전장치
+
+- **주문은 한 번만 보냅니다.** 주문, 정정, 취소 요청은 자동으로 다시 보내지 않습니다. 응답을 받지 못하면 "결과를 알 수 없음" 오류를 돌려주고, `find_orders`로 그 주문이 접수됐는지 확인할 수 있습니다.
+- **호출 제한을 지킵니다.** 같은 앱 키를 쓰는 요청은 한 프로세스 안에서 하나의 제한기를 공유합니다.
+- **토큰을 재사용합니다.** 접근 토큰을 보관하고 만료 전에 갱신합니다. 토큰 파일은 소유자만 읽을 수 있습니다.
+- **비밀값을 남기지 않습니다.** 앱 키, 앱 시크릿, 토큰, 계좌번호는 로그, 오류, `Debug` 출력에 나오지 않습니다.
+- **금액은 십진수입니다.** 가격, 수량, 금액에 부동소수점을 쓰지 않습니다.
+
+## 요구 사항
+
+- 비동기 런타임은 tokio만 지원합니다.
+- Rust 1.89 이상.
+
+## 계획
+
+| 증권사 | 범위 | 버전 |
+|---|---|---|
+| 한국투자증권 | REST, 실시간, 모의투자 | v0.1 |
+| 키움증권 | REST, 실시간, 모의투자 | v0.2 |
+| 토스증권 | REST | v0.3 |
+| LS증권 | REST, 실시간 | v0.4 |
+
+키움증권을 구현한 뒤 두 구현에서 겹치는 부분을 공통 인터페이스로 뽑아냅니다. 국내 주식이 안정된 다음 해외 주식과 파생상품을 다룹니다.
+
+## 면책
+
+- hoga를 사용해 생긴 투자 손실과 그 밖의 모든 손해는 사용자 본인의 책임입니다.
+- 실전 환경에서 쓰기 전에 모의투자에서 충분히 검증하세요.
+- 각 증권사의 Open API 이용 약관은 직접 확인하고 지켜야 합니다.
+- 앱 키와 앱 시크릿을 저장소에 커밋하지 마세요.
+
+## 라이선스
+
+`MIT OR Apache-2.0`. 둘 중 하나를 고를 수 있습니다.

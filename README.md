@@ -1,8 +1,10 @@
 # hoga
 
+English | [한국어](README.ko.md)
+
 An async Rust SDK that puts the Open APIs of Korean brokers behind one interface.
 
-> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Other brokers and the common interface are not implemented yet, and nothing is published on crates.io. Apart from "Using it today", this document describes where the project intends to end up.
+> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Other brokers and the common interface are not implemented yet, and before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
 
 > **This is an unofficial project.** hoga is not affiliated with or endorsed by any broker.
 

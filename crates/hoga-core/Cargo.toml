@@ -1,6 +1,6 @@
 [package]
 name = "hoga-core"
-version = "0.0.0"
+version = "0.1.0"
 description = "Foundation types for hoga: errors, secrets, value types, modes, token stores, the rate limiter and the retry policy."
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,6 @@ homepage.workspace = true
 categories.workspace = true
 keywords = ["broker", "trading", "stock", "korea", "finance"]
 readme = "README.md"
-publish = false
 
 [lints]
 workspace = true

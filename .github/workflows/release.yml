@@ -1,0 +1,45 @@
+name: Release
+
+# Publishes the crates to crates.io when a version tag such as `v0.1.0` is pushed.
+#
+# crates.io trusts this workflow directly (Trusted Publishing), so the repository holds no
+# crates.io token. Each crate must be published by hand once before crates.io lets a workflow
+# be registered for it; from then on a tag is enough.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  publish:
+    name: Publish to crates.io
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # lets crates.io verify that this workflow is the one asking
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the tag must match the version of every crate
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cargo metadata --no-deps --format-version 1 --locked \
+            | python3 -c 'import json,sys; tag=sys.argv[1]; bad=[p["name"]+" "+p["version"] for p in json.load(sys.stdin)["packages"] if p["version"]!=tag]; sys.exit("version does not match tag "+tag+": "+", ".join(bad) if bad else 0)' "$tag"
+      - run: cargo test --all --locked
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - run: cargo publish --workspace --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
