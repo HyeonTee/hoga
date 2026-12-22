@@ -195,8 +195,25 @@ Nothing in this document has been measured on the live server yet.
 
 | Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| API | `ka10099` at `/api/dostk/stkinfo` with `mrkt_tp`: `0` KOSPI, `10` KOSDAQ, `50` KONEX, `60` ETN, `3` ELW, `8` ETF and others | Official | 2026-12-22 |
-| Fields | `code`, `name`, `listCount`, `regDay`, `lastPrice`, `state`, `marketCode`, `marketName`, `upName`, `orderWarning`, `nxtEnable` (`Y` when tradable on NXT). Field names are camel case here, unlike every other API | Official | 2026-12-22 |
+| API | `ka10099` at `/api/dostk/stkinfo` with `mrkt_tp`: `0` KOSPI, `10` KOSDAQ, `30` K-OTC, `50` KONEX, `60` ETN, `3` ELW, `5` warrants, `6` REITs, `8` ETF and others | Official; `0`, `10`, `30`, `50`, `60`, `3`, `5`, `6` and `8` Measured (paper) | 2026-12-23 |
+| Size and paging | One response per market, with `cont-yn: N` and no `next-key`: 2,503 rows (814 KB) for `0`, 1,840 (626 KB) for `10`, 108 for `50`. Each took about 0.2 s | Measured (paper) | 2026-12-23 |
+| Fields | `code`, `name`, `listCount`, `auditInfo`, `regDay`, `lastPrice`, `state`, `marketCode`, `marketName`, `upName`, `upSizeName`, `companyClassName`, `orderWarning`, `nxtEnable`. Field names are camel case here, unlike every other API. Every row of every market had the same set | Official, Measured (paper) | 2026-12-23 |
+| A field beyond the guide | Every row also carried `kind`: `A` for shares, ETFs, REITs and funds, `Q` for ETNs, `J` for ELWs and warrants | Measured (paper) | 2026-12-23 |
+| What `0` returns | Everything listed on KOSPI, told apart by `marketCode`: `0` shares (909 rows, `marketName` `거래소`), `8` ETF (1,207), `60` ETN (353), `6` REITs (22), `90` and `70` other ETNs, `2` infrastructure funds, `4` mutual funds. The 1,207 ETF rows were the same as the answer for `8`. No ELW or warrant was among them | Measured (paper) | 2026-12-23 |
+| What `10` and `50` return | Every row had `marketCode` `10` (`코스닥`) or `50` (`KONEX`). SPACs and foreign companies on KOSDAQ are told apart only by `companyClassName` (`스팩`, `외국기업`) | Measured (paper) | 2026-12-23 |
+| Codes | Six characters, digits and uppercase letters (`005930`, `0000D0`, `00104K`). Warrants (`5`) had eight (`0036221D`). No code appeared in two of the lists `0`, `10` and `50` | Measured (paper) | 2026-12-23 |
+| Standard code | The response has no ISIN | Measured (paper) | 2026-12-23 |
+| Numbers | `listCount` is 16 digits and `lastPrice` 8 digits, both padded with zeros on the left and without a sign (the guide says "including a sign"). `regDay` is `YYYYMMDD`, from `19560303` on | Measured (paper) | 2026-12-23 |
+| `lastPrice` | Documented as the previous close. At 01:35 KST on 2026-12-23 it was `00185600` for `005930` and `01247000` for `000660`, equal to `base_pric` of the quote at that time, which was the base price of the session of 2026-12-22. One halted symbol had `00000000`, and its quote had `0` for every price | Measured (paper) | 2026-12-23 |
+| `auditInfo` | One label per row: `정상`, `관리종목`, `거래정지`, `투자주의`, `투자경고`, `투자주의환기종목`, `단기과열` | Measured (paper) | 2026-12-23 |
+| `state` | Labels joined by `|`: a margin rate (`증거금20%` to `증거금100%`), `담보대출`, `신용가능`, `관리종목`, `거래정지` | Measured (paper) | 2026-12-23 |
+| Halted and administrative issue together | Of the rows of `0`, `10` and `50`: 118 had `auditInfo` `관리종목` and `state` with `관리종목`; 93 had `auditInfo` `거래정지` and `state` with `관리종목` but not `거래정지`; 33 had `auditInfo` `거래정지` and `state` with `거래정지`. No row had both labels in `state`, and no other combination appeared | Measured (paper) | 2026-12-23 |
+| `orderWarning` | `0` none, `1` ETF caution, `2` liquidation trading, `3` short-term overheated, `4` investment risk, `5` investment warning (the guide has a typo here) | Official | 2026-12-23 |
+| `orderWarning` against `auditInfo` | All 15 rows with `단기과열` had `3`. Of the 32 rows with `5`, 25 had `auditInfo` `투자경고` and the others `거래정지`, `관리종목` or `투자주의환기종목`. Rows with `투자주의` had `0`. `2` did not appear | Measured (paper) | 2026-12-23 |
+| `nxtEnable` | `Y` or `N` in every row: `Y` for 335 rows of `0` and 260 of `10` | Measured (paper) | 2026-12-23 |
+| A market code that does not exist | `99`, `K` and `00` answer HTTP 200 with `return_code` 0 and `list` `null`. An empty or missing `mrkt_tp` answers `return_code` 2 with `[1511:...]` | Measured (paper) | 2026-12-23 |
+| One symbol | `ka10100` at the same path takes `stk_cd` and answers with the same fields at the top level | Official, Measured (paper) for `005930` | 2026-12-23 |
+| When the list changes to a new trading day, and whether the live server answers the same | | Unverified | |
 
 ## Realtime
 
@@ -242,3 +259,4 @@ Nothing in this document has been measured on the live server yet.
 - The date of a monthly or yearly candle is the first trading day here and the last at KIS. The common interface has to state which one a `Candle` carries, or convert.
 - Daily turnover loses its last six digits. The common `Candle` has to say that turnover can be coarser than one won.
 - Kiwoom works a buying quantity out only for a price, so for a market order `hoga-kiwoom` asks for the quote and sends the upper price limit ([kiwoom-buying-power](../spec/kiwoom-buying-power.md)).
+- The symbol list has no standard code and tells fewer kinds apart than the files of KIS, and it carries the state of each symbol, which those files as read so far do not. The common `ListedSymbol` can hold only what both give; the rest stays with each broker ([kiwoom-symbols](../spec/kiwoom-symbols.md)).

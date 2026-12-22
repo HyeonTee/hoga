@@ -4,15 +4,15 @@
 //! Securities belongs to one account, so the account methods take no account argument;
 //! [`Kiwoom::account`] reports which account the key belongs to. This version offers the quote
 //! ([`Kiwoom::quote`]), the order book ([`Kiwoom::order_book`]), candles
-//! ([`Kiwoom::candles`], [`Kiwoom::minute_candles`]) and buying power
-//! ([`Kiwoom::buying_power`]).
+//! ([`Kiwoom::candles`], [`Kiwoom::minute_candles`]), buying power
+//! ([`Kiwoom::buying_power`]) and the list of listed symbols ([`Kiwoom::symbols`]).
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
 //! re-exported here. Depending on this crate alone is enough.
 //!
 //! The behaviour is defined by the specs in the repository's `docs/spec/`: `kiwoom-client.md`,
 //! `kiwoom-auth.md`, `kiwoom-http.md`, `kiwoom-account.md`, `kiwoom-quote.md`,
-//! `kiwoom-order-book.md`, `kiwoom-candle.md` and `kiwoom-buying-power.md`. A test named
+//! `kiwoom-order-book.md`, `kiwoom-candle.md`, `kiwoom-buying-power.md` and `kiwoom-symbols.md`. A test named
 //! `kiwoom_quote_N` refers to requirement `KIWOOM-QUOTE-N` of the spec, and the other specs
 //! follow the same scheme.
 
@@ -38,6 +38,7 @@ mod kst;
 mod order;
 mod order_book;
 mod quote;
+mod symbols;
 #[cfg(test)]
 mod test_log;
 mod tokens;
@@ -56,6 +57,7 @@ pub use hoga_core::{
 pub use order::OrderType;
 pub use order_book::{Level, OrderBook};
 pub use quote::Quote;
+pub use symbols::{ListedSymbol, Listing, SecurityKind, TradingWarning};
 
 /// Types that represent the state of the builder.
 ///

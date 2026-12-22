@@ -94,7 +94,7 @@ These are the things that must be true when hoga reaches 1.0.
 |---|---|---|
 | Korea Investment & Securities (KIS) | REST, realtime, paper trading | v0.1 |
 | Kiwoom Securities | REST, realtime, paper trading | v0.2 |
-| Toss Securities | REST (realtime to be decided once the officially offered scope is confirmed) | v0.3 |
+| Toss Securities | REST, realtime | v0.3 |
 | LS Securities | REST, realtime | v0.4 |
 
 hoga focuses on Korean stocks first. Overseas stocks and derivatives come after Korean stock support is stable.
