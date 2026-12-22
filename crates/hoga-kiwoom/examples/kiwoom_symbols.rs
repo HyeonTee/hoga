@@ -5,7 +5,7 @@
 //! the second the directory that stores the token (default `.hoga`).
 //!
 //! ```text
-//! cargo run -p hoga-kiwoom --example symbols -- 삼성
+//! cargo run -p hoga-kiwoom --example kiwoom_symbols -- 삼성
 //! ```
 
 use std::collections::BTreeMap;

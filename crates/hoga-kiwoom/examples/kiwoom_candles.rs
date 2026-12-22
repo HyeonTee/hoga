@@ -5,7 +5,7 @@
 //! that stores the token (default `.hoga`).
 //!
 //! ```text
-//! cargo run -p hoga-kiwoom --example candles -- 005930
+//! cargo run -p hoga-kiwoom --example kiwoom_candles -- 005930
 //! ```
 
 use hoga_kiwoom::jiff::{Timestamp, ToSpan, tz};

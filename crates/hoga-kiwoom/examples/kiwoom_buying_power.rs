@@ -6,7 +6,7 @@
 //! (default `.hoga`).
 //!
 //! ```text
-//! cargo run -p hoga-kiwoom --example buying_power -- 005930 180000
+//! cargo run -p hoga-kiwoom --example kiwoom_buying_power -- 005930 180000
 //! ```
 
 use hoga_kiwoom::{Kiwoom, OrderType, Symbol};

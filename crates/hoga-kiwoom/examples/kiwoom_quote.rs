@@ -5,7 +5,7 @@
 //! directory that stores the token (default `.hoga`).
 //!
 //! ```text
-//! cargo run -p hoga-kiwoom --example quote -- 005930
+//! cargo run -p hoga-kiwoom --example kiwoom_quote -- 005930
 //! ```
 
 use hoga_kiwoom::{ErrorKind, Kiwoom, QuoteSource, Symbol, Venue};
