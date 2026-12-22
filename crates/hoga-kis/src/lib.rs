@@ -35,6 +35,7 @@ mod order;
 mod order_book;
 mod portfolio;
 mod quote;
+mod realtime;
 #[cfg(test)]
 mod test_log;
 mod tokens;
@@ -53,6 +54,7 @@ pub use order::{Order, OrderBuilder, OrderKind, OrderRecord, OrderRef, OrderType
 pub use order_book::{Level, OrderBook};
 pub use portfolio::{Balance, Portfolio, Position};
 pub use quote::Quote;
+pub use realtime::{Gap, Realtime, RealtimeBuilder, Subscription, Trade, Update, WhenFull};
 
 /// Types that represent the state of the builder.
 ///
@@ -60,4 +62,5 @@ pub use quote::Quote;
 /// naming the type when a builder is passed between functions.
 pub mod builder {
     pub use crate::client::{HasCredentials, HasTokenStore, NoCredentials, NoTokenStore};
+    pub use crate::realtime::{NoPlaintext, PlaintextAllowed};
 }

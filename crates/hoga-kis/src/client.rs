@@ -68,6 +68,7 @@ struct Inner {
     tokens: Tokens,
     token_key: TokenKey,
     base_url: BaseUrl,
+    realtime: Arc<crate::realtime::Seed>,
 }
 
 impl Kis<Paper> {
@@ -150,6 +151,11 @@ impl Kis<LiveTrading> {
 }
 
 impl<M: Mode> Kis<M> {
+    /// What the realtime connection needs from this client.
+    pub(crate) fn realtime_seed(&self) -> Arc<crate::realtime::Seed> {
+        Arc::clone(&self.inner.realtime)
+    }
+
     /// Sends a query. The modules that implement features use it.
     pub(crate) async fn query(&self, request: Request<Query>) -> Result<Raw> {
         self.inner.transport.query_raw(request).await
@@ -614,6 +620,13 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
         // Issuance waits for its turn whatever the [`WhenLimited`] setting is, because no
         // request can go out without a token.
         let issue_limiter = Arc::new(limiter.clone().when_limited(WhenLimited::Wait));
+        let realtime = Arc::new(crate::realtime::Seed {
+            config: config.clone(),
+            keys: keys.clone(),
+            site,
+            token_key: token_key.clone(),
+            limiter: Arc::clone(&issue_limiter) as Arc<dyn crate::http::Limiter>,
+        });
         let limiter = Arc::new(limiter);
 
         let issuer = HttpIssuer::new(&config, keys.clone(), Arc::clone(&clock))?;
@@ -637,6 +650,7 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
                 tokens,
                 token_key,
                 base_url,
+                realtime,
             }),
             mode: PhantomData,
         })

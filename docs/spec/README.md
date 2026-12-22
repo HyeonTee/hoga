@@ -60,6 +60,7 @@ What must be answered before implementation. This section must be empty when the
 | [kis-quote.md](kis-quote.md) | Draft |
 | [kis-order-book.md](kis-order-book.md) | Draft |
 | [kis-candle.md](kis-candle.md) | Draft |
+| [kis-realtime.md](kis-realtime.md) | Draft |
 | [core-types.md](core-types.md) | Draft |
 | [core-rate-limiter.md](core-rate-limiter.md) | Draft |
 | [kis-portfolio.md](kis-portfolio.md) | Draft |

@@ -335,13 +335,56 @@ Measured on the paper server with Samsung Electronics (`005930`) on 2026-12-21 a
 
 ## Realtime
 
+Measured on the paper server (`ws://ops.koreainvestment.com:31000`) with Samsung Electronics (`005930`) on 2026-12-22 at 09:26–10:00 (during market hours). Order updates were not measured.
+
+### Connection key and connection
+
 | Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| Subscription limit per connection | The official example raises an error above 40 subscriptions | Official | 2026-12-17 |
-| Keepalive | The server sends a `PINGPONG` message and the client sends it back unchanged | Official | 2026-12-17 |
-| Encrypted messages | Order updates and some other messages arrive encrypted with AES-CBC; the key and IV are in the subscription response | Official | 2026-12-17 |
-| Number of connections one key can open | | Unverified | |
-| Whether the subscription limit is enforced by the server or is the example's own limit | | Unverified | |
+| Issuing the connection key | `POST /oauth2/Approval` on the REST address, with a JSON body of `grant_type` (`client_credentials`), `appkey` and `secretkey`. Note the name `secretkey`, not `appsecret`. No access token is needed | Official example, Measured (paper) | 2026-12-22 |
+| Response to issuance | HTTP 200 with one field, `approval_key`: 36 characters in the form of a UUID. Response time 3.7 s during market hours | Measured (paper) | 2026-12-22 |
+| Lifetime of the connection key; whether issuing again returns the same key or invalidates the old one; whether issuance sends a KakaoTalk notification | The official example issues a new key after 24 hours | Official example for the 24 hours; otherwise Unverified | 2026-12-22 |
+| Path of the WebSocket request | `/tryitout/H0STCNT0`, `/tryitout` and `/` were all answered with `101 Switching Protocols`. The official example uses `/tryitout` followed by a `tr_id` | Measured (paper) | 2026-12-22 |
+| Where the connection key travels | Not in the handshake. It is in the header of every subscription message | Official example, Measured (paper) | 2026-12-22 |
+| Connections per app key | One. A second connection is accepted at the WebSocket level, but its first subscription message is answered with `OPSP8996` "ALREADY IN USE appkey" and the server closes that connection. The first connection keeps receiving data | Measured (paper) | 2026-12-22 |
+| Reconnecting | After the connection is closed, with a close frame or by dropping the socket, a new connection can subscribe again at once (tried about 1 s later) | Measured (paper) | 2026-12-22 |
+| The number of connections per key on the live server | | Unverified | |
+
+### Subscribing
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Subscription message | A text frame holding JSON: `{"header": {"approval_key", "custtype": "P", "tr_type", "content-type": "utf-8"}, "body": {"input": {"tr_id", "tr_key"}}}`. `tr_type` is `1` to subscribe and `2` to unsubscribe | Official example, Measured (paper) | 2026-12-22 |
+| Response | A text frame holding JSON. `header` has `tr_id`, `tr_key` and `encrypt` (`N`). `body` has `rt_cd`, `msg_cd`, `msg1` and, on success, `output` with `iv` (16 characters) and `key` (32 characters), even for a subscription that is not encrypted | Measured (paper) | 2026-12-22 |
+| Message codes | `OPSP0000` "SUBSCRIBE SUCCESS" (`rt_cd` `0`); `OPSP0001` "UNSUBSCRIBE SUCCESS" (`0`); `OPSP0002` "ALREADY IN SUBSCRIBE" (`1`); `OPSP0003` "UNSUBSCRIBE ERROR(not found!)" (`1`); `OPSP0008` "MAX SUBSCRIBE OVER" (`1`); `OPSP0009` "SUBSCRIBE ERROR : mci send failed" (`1`, for an empty `tr_key`); `OPSP0011` "invalid approval : " followed by the key that was sent (`1`); `OPSP8996` "ALREADY IN USE appkey" (`9`); `OPSP9999` "JSON PARSING ERROR : invalid json format" (`9`) | Measured (paper) | 2026-12-22 |
+| Errors that close the connection | After `OPSP0011`, `OPSP8996` and `OPSP9999` the server closes the connection. After the other errors the connection stays open | Measured (paper) | 2026-12-22 |
+| The invalid key error repeats the key | `msg1` of `OPSP0011` contains the connection key that was sent. The message must not reach a log or an error as is (ADR-0011) | Measured (paper) | 2026-12-22 |
+| Subscription limit per connection | 41, enforced by the server. The 42nd subscription is answered with `OPSP0008` and the connection stays open. The limit is shared by all `tr_id`s: with 41 trade subscriptions, an order book subscription is refused. Unsubscribing one frees one place | Measured (paper) | 2026-12-22 |
+| The limit in the official example | The example raises an error above 40 subscriptions before connecting | Official example | 2026-12-17 |
+| A symbol or `tr_id` that does not exist | Accepted with `OPSP0000` (`tr_key` `000000`; `tr_id` `H0XXXXX0`). No data follows. Whether such a subscription takes a place in the limit was not measured | Measured (paper) | 2026-12-22 |
+| `tr_id`s for domestic stocks | Trades: `H0STCNT0` (KRX), `H0NXCNT0` (NXT), `H0UNCNT0` (consolidated). Order book: `H0STASP0`, `H0NXASP0`, `H0UNASP0`. Order updates: `H0STCNI0` live, `H0STCNI9` paper, with the HTS ID as `tr_key`. The six market data `tr_id`s are the same for paper and live, and all six delivered data on the paper server | Official example; Measured (paper) for the six | 2026-12-22 |
+
+### Data messages
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Shape | A text frame of four parts separated by `\|`: an encryption flag (`0` plaintext, `1` encrypted), the `tr_id`, the number of records as three digits (`001`), and the fields separated by `^`. The fields have no names; the order is fixed per `tr_id` | Official example, Measured (paper) | 2026-12-22 |
+| Several records in one message | Trades arrive with a count above one (up to `021` seen), and the fields of the records follow one another with no separator other than `^`. A KRX trade record has 47 fields, so a message with count `005` has 235. An order book message always had count `001` | Measured (paper) | 2026-12-22 |
+| Fields per record | Trade: 47 for KRX, NXT and consolidated. Order book: 63 for KRX, 62 for NXT, 66 for consolidated. The positions that hoga reads (up to the total quantities) hold the same fields in all three. The official example lists 62 columns for the NXT trade and 65 for the NXT order book, which does not match what the paper server sends | Measured (paper) | 2026-12-22 |
+| Fields of an order update | 26 | Official example | 2026-12-22 |
+| Trade record | Among others: symbol code, trade time `STCK_CNTG_HOUR` (`HHMMSS`), price, sign and change from the previous close, change rate, open, high, low, best ask and bid, trade volume `CNTG_VOL`, cumulative volume and turnover, `CCLD_DVSN` (`1` and `5` seen), and the business date `BSOP_DATE` (`YYYYMMDD`). The date and the time together give an instant | Official example, Measured (paper) | 2026-12-22 |
+| Order book record | Symbol code, time `BSOP_HOUR` (`HHMMSS`, no date), `HOUR_CLS_CODE`, ask prices 1 to 10, bid prices 1 to 10, ask quantities 1 to 10, bid quantities 1 to 10, total quantities, after-hours totals, the expected trade fields and others. Unlike the REST response, prices come before quantities | Official example, Measured (paper) | 2026-12-22 |
+| Volume | In 25 seconds on one symbol: 78 trade messages and 115 order book messages | Measured (paper) | 2026-12-22 |
+| Encrypted messages | Order updates arrive encrypted with AES-256-CBC and Base64; the key and IV are in the subscription response | Official example | 2026-12-17 |
+
+### Keepalive
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Keepalive message | A text frame holding `{"header":{"tr_id":"PINGPONG","datetime":"20261222093218"}}`. `datetime` is the server's date and time. It is not a WebSocket ping frame | Measured (paper) | 2026-12-22 |
+| When it is sent | Every 10 to 11 seconds on a connection with no data (31 in 320 s). None arrived in 200 s on a connection where trades were flowing | Measured (paper) | 2026-12-22 |
+| Answering | Sending the same text back as a text frame kept an idle connection open for 420 s. The official example answers with a WebSocket pong frame carrying the text; that was not tried | Measured (paper); Official example | 2026-12-22 |
+| Not answering | The server closed the connection 101 s after it was opened, after 9 unanswered keepalives | Measured (paper) | 2026-12-22 |
 
 ## Specs
 

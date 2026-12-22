@@ -64,6 +64,9 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | 시각 | Time: an instant, independent of time zone. Trade time, order time and so on (ADR-0015) | `jiff::Timestamp` |
 | 가격 차이 | Price change: the difference of two prices. Can be negative, as in the change from the previous close (ADR-0005) | `PriceChange` |
 | 기준가 | Base price: the price the day's change and the price limits are computed from. Usually the previous close | `Quote::base_price` |
+| 실시간 연결 | Realtime connection: the WebSocket connection a broker pushes market data over | `Realtime` |
+| 구독 | Subscription: a standing request for the realtime records of some symbols. Ends when dropped | `Subscription` |
+| 공백 | Gap: a note in a subscription that records may be missing, and why | `Gap`, `Update::Gap` |
 | 등락률 | Change rate: the move from the base price as a percentage. `3.91` means 3.91% | `Percent` |
 
 ## Environments and authentication
@@ -77,6 +80,7 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | 주문 권한 | Order permission: whether a mode may send orders, amends and cancels | `Permitted`, `Forbidden`, `OrdersAllowed` |
 | 인증 정보 | Credentials: an app key and app secret pair. Its type says which environment it is for | `Credentials<E>` |
 | 앱 키, 시크릿 | App key, app secret: the long-lived credentials a broker issues | secret types (ADR-0011) |
+| 접속키 | Connection key: the credential issued for an app key and sent in every subscription message of the realtime connection. KIS calls it `approval_key` | secret type |
 | 접근 토큰 | Access token: the short-lived credential issued for an app key and attached to requests | secret type |
 | 계좌번호 | Account number: identifies an account and includes the product code. Only the last four digits are ever printed | `AccountId` |
 | 토큰 저장소 | Token store: where an access token is kept so that it can be reused after the process exits. The user must choose how it is stored (ADR-0008) | `TokenStore` |

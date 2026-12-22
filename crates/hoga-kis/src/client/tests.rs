@@ -13,7 +13,7 @@ use super::*;
 use crate::http::test_server::{FakeServer, Reply};
 use crate::test_log::capture_log;
 
-const APP_SECRET: &str = "app-secret-that-must-never-be-logged";
+pub(crate) const APP_SECRET: &str = "app-secret-that-must-never-be-logged";
 const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature";
 
 const BAD_SECRET: &str =

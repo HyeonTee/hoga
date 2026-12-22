@@ -48,6 +48,14 @@ impl Site {
         }
     }
 
+    /// The address of the realtime connection (KIS-RT-3). KIS offers it only unencrypted.
+    pub(crate) const fn realtime_url(self) -> &'static str {
+        match self {
+            Self::Paper => "ws://ops.koreainvestment.com:31000",
+            Self::Live => "ws://ops.koreainvestment.com:21000",
+        }
+    }
+
     /// The other environment.
     pub(crate) const fn other(self) -> Self {
         match self {
