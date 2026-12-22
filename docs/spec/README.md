@@ -69,6 +69,11 @@ What must be answered before implementation. This section must be empty when the
 | [core-rate-limiter.md](core-rate-limiter.md) | Draft |
 | [kis-portfolio.md](kis-portfolio.md) | Draft |
 | [kis-order.md](kis-order.md) | Draft |
+| [kiwoom-auth.md](kiwoom-auth.md) | Draft |
+| [kiwoom-http.md](kiwoom-http.md) | Draft |
+| [kiwoom-client.md](kiwoom-client.md) | Draft |
+| [kiwoom-account.md](kiwoom-account.md) | Draft |
+| [kiwoom-quote.md](kiwoom-quote.md) | Draft |
 | [core-token-store.md](core-token-store.md) | Implemented |
 | [core-mode.md](core-mode.md) | Implemented |
 | [core-error.md](core-error.md) | Implemented |

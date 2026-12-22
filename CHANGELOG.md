@@ -2,6 +2,10 @@
 
 Notable changes to the crates of this repository. The crates share one version number and follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change the public API.
 
+## Unreleased
+
+- `hoga-kiwoom`, a client for the REST API of Kiwoom Securities, is under way and not yet published. So far: the builder and modes, access tokens, a rate limiter per API, the account of a key (`Kiwoom::account`) and the quote (`Kiwoom::quote`, `Kiwoom::quote_on`)
+
 ## 0.1.1 (2026-12-22)
 
 - `Kis::symbols` returns every symbol listed on KOSPI, KOSDAQ and KONEX with its name, standard code, kind and whether it trades on NXT. It is behind the `symbols` feature, which is on by default

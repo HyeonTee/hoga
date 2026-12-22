@@ -49,8 +49,11 @@ Nothing in this document has been measured on the live server yet.
 | Token and IP address | Error `8010` exists: the IP that requested the service differs from the IP the token was issued to | Official | 2026-12-22 |
 | Token and mode | Errors `8030` and `8031` exist: a live key or token used on paper, or the reverse | Official | 2026-12-22 |
 | Issuance limit | The guide lists 5 calls per second for `au10001` | Official | 2026-12-22 |
-| Requesting issuance again while a token is valid | | Unverified | |
-| The old token after a new one is issued | | Unverified | |
+| Requesting issuance again while a token is valid | The same token with the same `expires_dt` came back, 25 minutes after it was issued. Whether this holds close to the expiry time is not known | Measured (paper) | 2026-12-22 |
+| The old token after issuance is requested again | Still accepted, since it is the same token | Measured (paper) | 2026-12-22 |
+| Two issuance requests in a row | The second, sent immediately after the first, got HTTP 429 with `return_code` as the **string** `"5"` and `허용된 요청 개수를 초과하였습니다[1700:허용된 API 요청 개수를 초과하였습니다. 유량=au10001, API ID={1}]` (the placeholders are the server's) | Measured (paper) | 2026-12-22 |
+| Wrong app key or secret | HTTP **200**, `return_code` `3`, `인증에 실패했습니다[8001:App Key와 Secret Key 검증에 실패했습니다]` | Measured (paper) | 2026-12-22 |
+| `api-id` header on issuance | Not needed: issuance succeeded without it | Measured (paper) | 2026-12-22 |
 | Notification on issuance | | Unverified | |
 | Behaviour at the expiry time | | Unverified | |
 | Refresh margin in Kiwoom's own client | Refreshes 600 seconds before expiry by default | Official (runtime code) | 2026-12-22 |
@@ -62,7 +65,7 @@ Nothing in this document has been measured on the live server yet.
 | Method and format | Every API is `POST` with a JSON body, `Content-Type: application/json;charset=UTF-8`. Queries are `POST` too | Official, Measured (paper) | 2026-12-22 |
 | Selecting the API | The `api-id` header. Several APIs share one URL: buy, sell, amend and cancel all use `/api/dostk/ordr` | Official | 2026-12-22 |
 | URL groups seen | `/api/dostk/stkinfo` (symbol information), `/api/dostk/mrkcond` (market data), `/api/dostk/chart`, `/api/dostk/acnt` (account), `/api/dostk/ordr` (orders) | Official | 2026-12-22 |
-| Paging | Response headers `cont-yn` (`Y` when more data exists) and `next-key`. The next request sends both back as request headers with the same body | Official; first page Measured (paper) | 2026-12-22 |
+| Paging | Response headers `cont-yn` (`Y` when more data exists) and `next-key`. The next request sends both back as request headers with the same body | Official, Measured (paper) | 2026-12-22 |
 | Response headers | `api-id`, `cont-yn`, `next-key`, `resp-cnt`, `user-data`. `resp-cnt` was `600` on a 600-row page and `0` on single-record responses | Measured (paper) | 2026-12-22 |
 | Value types | Every value in a body is a string, except `return_code`, which is a JSON number | Official, Measured (paper) | 2026-12-22 |
 | Signed prices | Many prices carry a `+` or `-` prefix that shows the direction against the previous close, not a negative value: `cur_prc` `-178300` with `pred_pre` `-7300`. A price equal to the base price has no sign | Measured (paper) | 2026-12-22 |
@@ -76,7 +79,7 @@ Nothing in this document has been measured on the live server yet.
 | Success | `return_code` `0` with a `return_msg` | Measured (paper) | 2026-12-22 |
 | Failure with HTTP 200 | Business and authentication failures arrive as HTTP 200 with a non-zero `return_code` | Measured (paper) | 2026-12-22 |
 | `return_code` is coarse | It is a small category number, and the detailed code is embedded in `return_msg` as `[NNNN:text]`. Seen: `3` with `[8005:…]` (invalid token), `1` with `[1504:…]` (API ID not supported at this URL), `5` with `[1700:…]` (rate limit) | Measured (paper) | 2026-12-22 |
-| `return_code` type | Kiwoom's own client accepts both a number and a numeric string, and says the server emits either depending on the endpoint. Only numbers were seen | Official (runtime code); numbers Measured (paper) | 2026-12-22 |
+| `return_code` type | Kiwoom's own client accepts both a number and a numeric string, and says the server emits either depending on the endpoint. API responses carried numbers; the 429 of token issuance carried the string `"5"` | Official (runtime code), Measured (paper) | 2026-12-22 |
 | Invalid token | HTTP 200, `return_code` `3`, `인증에 실패했습니다[8005:Token이 유효하지 않습니다]` | Measured (paper) | 2026-12-22 |
 | Codes that mean "issue a new token" in Kiwoom's client | `8005`, `8031`, `8103`, either as `return_code` or embedded in the message; also HTTP 401 | Official (runtime code) | 2026-12-22 |
 | Unknown symbol | **No error.** `ka10001` for `999999` returned HTTP 200, `return_code` `0`, and every field as an empty string. Error `1902` (no symbol information) exists in the list but was not returned | Measured (paper) | 2026-12-22 |
@@ -92,7 +95,11 @@ Nothing in this document has been measured on the live server yet.
 | Limit exceeded | HTTP **429**, `return_code` `5`, `허용된 요청 개수를 초과하였습니다[1700:허용된 API 요청 개수를 초과하였습니다. 유량=1, API ID=ka10001]` | Measured (paper) | 2026-12-22 |
 | Paper limit for `ka10001` | The message reports `유량=1`. The third `ka10001` call inside about 0.2 s was rejected. The window length is not known | Measured (paper) | 2026-12-22 |
 | Paper limit for `ka10081` | A second call about 0.1 s after the first was rejected with 429 | Measured (paper) | 2026-12-22 |
-| Whether a rejected call counts against the limit, the window length, live limits, `Retry-After` | | Unverified | |
+| Paper limit over time for `ka10001` | Not a clean window. Six calls each, by spacing: 0.2 s and 0.3 s gave 2 accepted, 2 rejected, 2 accepted; 0.5 s and 0.7 s gave 4 accepted, 1 rejected, 1 accepted; 1.0 s gave all 6 accepted. Twelve calls 0.1 to 0.2 s apart: 5 accepted in 2 seconds | Measured (paper) | 2026-12-22 |
+| Rejected calls | Do not extend the block: accepted calls appeared between rejected ones in a continuous burst | Measured (paper) | 2026-12-22 |
+| Independence of APIs | Four different APIs called back to back all succeeded, so the paper limit is per API | Measured (paper) | 2026-12-22 |
+| Headers on a 429 | No `Retry-After` and no limit headers | Measured (paper) | 2026-12-22 |
+| Live limits, and the total and group limits | | Unverified | |
 
 ## Accounts
 
@@ -129,6 +136,10 @@ Nothing in this document has been measured on the live server yet.
 | Fact | Value | Confidence | Verified on |
 |---|---|---|---|
 | Quote | `ka10001` at `/api/dostk/stkinfo`. One record with `cur_prc`, `pred_pre`, `flu_rt`, `trde_qty`, `open_pric`, `high_pric`, `low_pric`, `upl_pric` (upper limit), `lst_pric` (lower limit), `base_pric`, and company figures | Measured (paper) | 2026-12-22 |
+| Quote by venue | `stk_cd` `005930` is KRX, `005930_NX` is NXT and `005930_AL` is consolidated. The response echoes `stk_cd` with the suffix. Volume (`trde_qty`) of the consolidated quote was close to the sum of the other two | Measured (paper) | 2026-12-22 |
+| Direction prefix on prices | `cur_prc`, `open_pric`, `high_pric`, `low_pric`, `upl_pric` and `lst_pric` carry `+` or `-` against the previous close, and no prefix when equal to it. `base_pric` had none. `pred_pre` and `flu_rt` are signed values (`+125`, `-4.04`) | Measured (paper) | 2026-12-22 |
+| No turnover in the quote | `ka10001` has `trde_qty` but no cumulative turnover | Measured (paper) | 2026-12-22 |
+| Symbol not traded on a venue | `0000J0` (an ETF) answered on KRX; `0000J0_NX` came back as a success with every field empty, the same as the nonexistent `999999` and as `AAPL` | Measured (paper) | 2026-12-22 |
 | No time in the quote | `ka10001` has no field for the time of the last trade | Measured (paper) | 2026-12-22 |
 | Direction code | `pre_sig`: `1` upper limit, `2` up, `3` unchanged, `4` lower limit, `5` down | Official | 2026-12-22 |
 | Order book | `ka10004` at `/api/dostk/mrkcond`. Ten levels per side as flat fields, plus `bid_req_base_tm` | Measured (paper) | 2026-12-22 |
@@ -147,7 +158,8 @@ Nothing in this document has been measured on the live server yet.
 | Minute page | 900 rows, newest first, in `stk_min_pole_chart_qry`. One page reached back into the previous trading day, so minute data is not limited to today | Measured (paper) | 2026-12-22 |
 | Minute prices | Signed (`cur_prc` `-178400`). `cntr_tm` is `YYYYMMDDHHmmss` | Measured (paper) | 2026-12-22 |
 | Fields beyond the guide | Rows also carried `upd_stkpc_tp`, `upd_rt` and, for minutes, `acc_trde_qty` | Measured (paper) | 2026-12-22 |
-| How far back each query reaches; the second page | | Unverified | |
+| Second daily page | Sending `cont-yn: Y` and the `next-key` with the same body returned the next 600 rows with no overlap: the first page ended at `20240705`, the second ran from `20240704` to `20220125` and offered a further `next-key` | Measured (paper) | 2026-12-22 |
+| How far back each query reaches | | Unverified | |
 
 ## Symbol list
 
@@ -190,9 +202,9 @@ Nothing in this document has been measured on the live server yet.
 
 ## Impact on hoga
 
-- `Account` cannot be shared as it is: Kiwoom's key already selects the account, and `ka00001` reports which one. Whether `hoga-kiwoom` still takes an `&Account` argument and checks it against `ka00001`, or takes none, is a decision for the common interface.
+- `Account` cannot be shared as it is: Kiwoom's key already selects the account, and `ka00001` reports which one. The account methods of `hoga-kiwoom` take no account argument, and `Kiwoom::account` returns the account of the key ([kiwoom-account](../spec/kiwoom-account.md)). How the common interface spans both shapes is decided when it is extracted.
 - A non-idempotent `POST` is the norm here, so the rule "queries may be retried, orders may not" (ADR-0007) must key on the API, not on the HTTP method.
 - An unknown symbol has to be detected by hoga itself (empty `stk_cd` in the response), or callers get a quote full of empty values.
 - The sign prefix must be stripped when parsing prices, and must not be read as a negative number.
 - The rate limiter needs a bucket per API ID, not one per key.
-- The paper server's per-API limit is low enough that tests and examples need the limiter from the first request.
+- The paper server accepted every call only at one call per second per API, so that is the default for paper until the live limits are measured.

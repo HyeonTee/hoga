@@ -104,4 +104,6 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | Broker-implementation items | Items in `hoga-core` used only when implementing a broker crate. Not re-exported to users (ADR-0016) | `hoga_core::broker` |
 | Query and mutation | Requests that may be resent, and requests that must not be (orders, amends, cancels). A distinction made in the transport layer (ADR-0007) | `Query`, `Mutation` |
 | Retry policy | How many times and how far apart a query is resent | `RetryPolicy` |
+| API ID | Kiwoom Securities' identifier for one operation of its REST API, such as `ka10001`. Sent in the `api-id` header. Kiwoom counts its rate limit per API ID | internal |
+| Next key | The value a broker returns with one page of a result, to be sent back to ask for the next page | internal (`NextKey`) |
 | Shared state | State shared by clients of the same broker, environment, key and address (the rate limiter, token issuance). Kept in a process-wide registry (ADR-0009) | `SharedKey`, `SharedRegistry` |
