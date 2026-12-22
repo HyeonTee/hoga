@@ -25,6 +25,7 @@
 )]
 
 mod buying_power;
+mod calendar;
 mod candle;
 mod client;
 mod credentials;
@@ -43,6 +44,7 @@ mod tokens;
 mod wire;
 
 pub use buying_power::BuyingPower;
+pub use calendar::MarketDay;
 pub use candle::{Candle, CandlePeriod, MinuteCandle};
 pub use client::{Kis, KisBuilder};
 pub use credentials::Credentials;

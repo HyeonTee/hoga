@@ -62,6 +62,7 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | 분봉 | Minute candle: a one-minute candle; identified by its start time | `MinuteCandle` |
 | 봉의 기간 | Candle period: the span one candle covers. Day, week, month or year | `CandlePeriod` |
 | 수정주가 | Adjusted price: past prices restated for splits, rights and the like, to match today's share count. `Candle` prices are adjusted | |
+| 개장일, 휴장일 | Market day: one calendar day with whether the market opens on it. A day on which it does not open is a market holiday | `MarketDay`, `MarketDay::open` |
 | 거래일 | Trading day: a calendar date. Carries no time zone (ADR-0015) | `jiff::civil::Date` |
 | 시각 | Time: an instant, independent of time zone. Trade time, order time and so on (ADR-0015) | `jiff::Timestamp` |
 | 가격 차이 | Price change: the difference of two prices. Can be negative, as in the change from the previous close (ADR-0005) | `PriceChange` |

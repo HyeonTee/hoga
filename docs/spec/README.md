@@ -62,6 +62,7 @@ What must be answered before implementation. This section must be empty when the
 | [kis-candle.md](kis-candle.md) | Draft |
 | [kis-realtime.md](kis-realtime.md) | Draft |
 | [kis-buying-power.md](kis-buying-power.md) | Draft |
+| [kis-calendar.md](kis-calendar.md) | Draft |
 | [core-types.md](core-types.md) | Draft |
 | [core-rate-limiter.md](core-rate-limiter.md) | Draft |
 | [kis-portfolio.md](kis-portfolio.md) | Draft |
