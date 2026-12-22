@@ -5,6 +5,7 @@
 //! the request that started them is dropped. Clients that use the same key share state, so a
 //! process has only one such task in progress.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::time::Duration;
@@ -87,7 +88,8 @@ impl Tokens {
     /// request of one side would be rejected, and that side's issuance failures would block the
     /// other side's issuance for a minute.
     pub(crate) fn shared(key: &SharedKey, keys: &Keys, sources: Sources) -> Result<Self> {
-        let state = REGISTRY.get_or_insert_with(key, || IssueState::new(keys.app_secret()));
+        let state =
+            REGISTRY.get_or_insert_with(key, || IssueState::resumed(key, keys.app_secret()));
         if state.app_secret.expose() != keys.app_secret() {
             return Err(Error::new(
                 ErrorKind::Configuration,
@@ -148,6 +150,9 @@ impl Tokens {
             {
                 state.token = None;
             }
+            // A refresh that reads the store before the removal below lands must not take the
+            // token back (KIS-AUTH-60).
+            state.rejected = Some(authorization.clone());
         }
         // If it stayed in the store, the next request would read that token back.
         let sources = &self.sources;
@@ -260,11 +265,32 @@ enum Look {
 /// The registry that maps names to issuance state (ADR-0009).
 static REGISTRY: LazyLock<SharedRegistry<IssueState>> = LazyLock::new(SharedRegistry::new);
 
+/// The most recent issuance request of each name whose state has been dropped (KIS-AUTH-59).
+///
+/// The issuance interval belongs to the key, not to the clients that happen to be alive. Without
+/// this, a `build()` that fails and is called again would send an issuance request every time.
+/// An entry is taken back by the next state of the same name. Entries whose interval has passed
+/// are discarded once the map holds [`RECENT_ISSUES_KEPT`] names.
+static RECENT_ISSUES: LazyLock<Mutex<HashMap<SharedKey, LastIssue>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The number of names [`RECENT_ISSUES`] holds before it discards the entries whose interval has
+/// passed. A program uses a handful of keys, so this is not reached in practice.
+const RECENT_ISSUES_KEPT: usize = 1024;
+
+fn recent_issues() -> MutexGuard<'static, HashMap<SharedKey, LastIssue>> {
+    // Inserting and removing an entry each complete in one step, so the contents are still
+    // usable even if a thread panicked while holding the lock.
+    RECENT_ISSUES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The state shared by clients that use the same key.
 struct IssueState {
     state: Mutex<State>,
     /// The app secret of the client that first created this state (KIS-AUTH-58).
     app_secret: Secret,
+    /// The name this state is shared under. `None` for a state shared with nobody.
+    name: Option<SharedKey>,
 }
 
 struct State {
@@ -272,6 +298,8 @@ struct State {
     token: Option<Current>,
     /// The most recent issuance request.
     last_issue: Option<LastIssue>,
+    /// The header of the token the broker rejected most recently (KIS-AUTH-60).
+    rejected: Option<HeaderValue>,
     /// The task in progress.
     refresh: Option<Running>,
     next_id: u64,
@@ -306,17 +334,43 @@ struct Running {
     abort: AbortHandle,
 }
 
+impl LastIssue {
+    /// Whether the issuance interval has not passed yet (KIS-AUTH-15).
+    fn blocks(&self) -> bool {
+        self.at.elapsed() < ISSUE_INTERVAL
+    }
+}
+
 impl IssueState {
     fn new(app_secret: &str) -> Self {
         Self {
             state: Mutex::new(State {
                 token: None,
                 last_issue: None,
+                rejected: None,
                 refresh: None,
                 next_id: 0,
             }),
             app_secret: Secret::new(app_secret),
+            name: None,
         }
+    }
+
+    /// The state of a name, continuing the issuance interval of the state that had this name
+    /// before (KIS-AUTH-59).
+    fn resumed(name: &SharedKey, app_secret: &str) -> Self {
+        let mut fresh = Self::new(app_secret);
+        let last_issue = {
+            let mut recent = recent_issues();
+            recent.remove(name).filter(LastIssue::blocks)
+        };
+        fresh
+            .state
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last_issue = last_issue;
+        fresh.name = Some(name.clone());
+        fresh
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -340,6 +394,18 @@ impl Drop for IssueState {
         if let Some(running) = state.refresh.take() {
             running.abort.abort();
         }
+        // The issuance interval outlives the clients (KIS-AUTH-59).
+        if let Some(name) = self.name.take()
+            && let Some(last) = state.last_issue.take()
+            && last.blocks()
+        {
+            let mut recent = recent_issues();
+            // Names that never come back would otherwise stay forever.
+            if recent.len() >= RECENT_ISSUES_KEPT {
+                recent.retain(|_, last| last.blocks());
+            }
+            recent.insert(name, last);
+        }
     }
 }
 
@@ -360,9 +426,7 @@ impl State {
 
     /// Whether an issuance request may be sent now (KIS-AUTH-15).
     fn issue_allowed(&self) -> bool {
-        self.last_issue
-            .as_ref()
-            .is_none_or(|last| last.at.elapsed() >= ISSUE_INTERVAL)
+        self.last_issue.as_ref().is_none_or(|last| !last.blocks())
     }
 
     /// The reason, if an issuance request may not be sent now (KIS-AUTH-15, KIS-AUTH-37).
@@ -611,7 +675,8 @@ fn store_timed_out() -> Error {
 ///
 /// If memory has no usable token, any usable token is taken. If it has one, only a token that
 /// expires later and has more than the refresh margin left is taken (KIS-AUTH-33). A token
-/// with an absurdly distant expiry is not taken (KIS-AUTH-55).
+/// with an absurdly distant expiry is not taken (KIS-AUTH-55), and neither is the token the
+/// broker rejected most recently (KIS-AUTH-60).
 fn adopt(
     state: &Weak<Registered<IssueState>>,
     sources: &Sources,
@@ -634,6 +699,10 @@ fn adopt(
     };
     let shared = upgrade(state)?;
     let mut state = shared.lock();
+    // The store may still hold a token the broker has rejected (KIS-AUTH-60).
+    if state.rejected.as_ref() == Some(&current.header) {
+        return Ok(false);
+    }
     let take = match state.usable(now) {
         None => true,
         Some(held) => {

@@ -250,6 +250,27 @@ async fn kis_order_12_the_request_carries_the_order() {
     assert_eq!(body_of(&requests[2])["EXCG_ID_DVSN_CD"], "NXT");
 }
 
+#[tokio::test]
+async fn kis_order_24_numbers_are_sent_without_trailing_zeros() {
+    let server = FakeServer::start().await;
+    let kis = client(&server, [accepted(), accepted_as("0000012346", "40620000")]).await;
+    // An average price as the balance query writes it, and a quantity written with a fraction.
+    let price: Price = "178500.0000".parse().unwrap();
+    let quantity: Quantity = "10.0".parse().unwrap();
+    let order = Order::sell(samsung(), quantity).limit(price).unwrap();
+
+    kis.place(&account(), &order).await.unwrap();
+    kis.amend(&placed(), "178600.00".parse().unwrap())
+        .await
+        .unwrap();
+
+    let requests = mutations(&server);
+    let place = body_of(&requests[0]);
+    assert_eq!(place["ORD_QTY"], "10");
+    assert_eq!(place["ORD_UNPR"], "178500");
+    assert_eq!(body_of(&requests[1])["ORD_UNPR"], "178600");
+}
+
 #[test]
 fn kis_order_12_the_tr_id_follows_the_environment_and_the_side() {
     assert_eq!(place_tr_id(Site::Paper, Side::Buy), "VTTC0012U");

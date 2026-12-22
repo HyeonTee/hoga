@@ -8,7 +8,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-HTTP-1~8, 10~13, 20~23, 30~39, 40~50, 53~58, 60~63, the builder's setting methods ([kis-client](kis-client.md)) |
+| Implemented | KIS-HTTP-1~8, 10~13, 20~23, 30~39, 40~50, 53~59, 60~63, the builder's setting methods ([kis-client](kis-client.md)) |
 | Moved | KIS-HTTP-51, 52 → CORE-RETRY-1~3 in [core-retry](core-retry.md) |
 | Draft | The live value of KIS-HTTP-57 (to be set after measuring with a live key) |
 
@@ -145,6 +145,7 @@ Queries and mutations are sent with different HTTP clients. The query client reu
 ### Retrying queries
 
 - **KIS-HTTP-50**: A query is retried on errors for which `Error::is_retryable` is true (`Transport`, `RateLimited`). It is not retried for any other kind. The number of attempts and the delays follow `RetryPolicy` (CORE-RETRY-1~3). The single resend after a token rejection (KIS-AUTH-51) is separate from these retries.
+- **KIS-HTTP-59**: A refusal by this client's own rate limiter (`WhenLimited::Reject`, CORE-RATE-13) is not retried. The `RateLimited` error is returned at once and nothing is sent. The caller chose an error over a wait, and a retry delay would be that wait. A `RateLimited` error that the broker returned is still retried per KIS-HTTP-50.
 - **KIS-HTTP-51, KIS-HTTP-52**: Moved to [core-retry](core-retry.md), because the retry delay and the default policy do not depend on a broker. These identifiers are not reused.
 - **KIS-HTTP-53**: When the last attempt fails too, the error of the last attempt is returned. The number of retries is recorded in `tracing`.
 

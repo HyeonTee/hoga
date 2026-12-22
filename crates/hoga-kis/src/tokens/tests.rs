@@ -863,9 +863,56 @@ async fn kis_auth_39_dropping_every_client_stops_the_refresh_in_progress() {
     assert_eq!(issuer.abandoned(), 1);
     assert_eq!(metrics.num_alive_tasks(), idle_tasks);
     assert_eq!(store.held(), None);
-    // The state was dropped, so a new client of the same name does not wait 61 seconds.
+    // The abandoned request was sent, so the issuance interval still applies (KIS-AUTH-59).
     let again = shared(&key, sources(&clock, &store, &issuer));
+    assert_eq!(
+        again.authorization().await.unwrap_err().kind(),
+        ErrorKind::RateLimited
+    );
+    tokio::time::advance(ISSUE_INTERVAL).await;
     assert_eq!(expose(&again).await, "fresh");
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_59_the_issue_interval_outlives_the_clients() {
+    let clock = TestClock::new();
+    let key = shared_key();
+    let store = Arc::new(FakeStore::default());
+    let failing = FakeIssuer::new(&clock, [fail(bad_secret())]);
+    let working = FakeIssuer::new(&clock, [token("issued", DAY)]);
+
+    // A `build()` that fails drops its only client.
+    let first = shared(&key, sources(&clock, &store, &failing));
+    first.authorization().await.unwrap_err();
+    drop(first);
+    assert!(!REGISTRY.contains(&key));
+
+    let second = shared(&key, sources(&clock, &store, &working));
+    let error = second.authorization().await.unwrap_err();
+    assert_eq!(error.broker().unwrap().code(), "EGW00105");
+    tokio::time::advance(ISSUE_INTERVAL - Duration::from_millis(1)).await;
+    second.authorization().await.unwrap_err();
+    assert_eq!(working.calls(), 0);
+
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert_eq!(expose(&second).await, "issued");
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_59_an_interval_that_has_passed_is_not_carried_over() {
+    let clock = TestClock::new();
+    let key = shared_key();
+    let store = Arc::new(FakeStore::default());
+    let failing = FakeIssuer::new(&clock, [fail(bad_secret())]);
+    let working = FakeIssuer::new(&clock, [token("issued", DAY)]);
+
+    let first = shared(&key, sources(&clock, &store, &failing));
+    first.authorization().await.unwrap_err();
+    drop(first);
+    tokio::time::advance(ISSUE_INTERVAL).await;
+
+    let second = shared(&key, sources(&clock, &store, &working));
+    assert_eq!(expose(&second).await, "issued");
 }
 
 // ---- The token store and the rate limiter ----
@@ -1110,4 +1157,24 @@ async fn kis_auth_50_a_store_that_does_not_answer_does_not_keep_the_token_alive(
 
     assert_eq!(started.elapsed(), STORE_TIMEOUT);
     assert!(tokens.state.lock().token.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_60_a_rejected_token_left_in_the_store_is_not_taken_back() {
+    let clock = TestClock::new();
+    let store = Arc::new(FakeStore::default());
+    let issuer = FakeIssuer::new(&clock, [token("first", DAY), token("second", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+    let rejected = header(&tokens).await;
+    // The removal from the store does not happen, as when the request that received the
+    // rejection is dropped between clearing memory and clearing the store.
+    store.hang.store(true, Ordering::SeqCst);
+    tokens.rejected(&rejected).await;
+    store.hang.store(false, Ordering::SeqCst);
+    assert_eq!(store.held().as_deref(), Some("first"));
+
+    tokio::time::advance(ISSUE_INTERVAL).await;
+
+    assert_eq!(expose(&tokens).await, "second");
+    assert_eq!(issuer.calls(), 2);
 }

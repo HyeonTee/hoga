@@ -119,14 +119,22 @@ impl<M: Mode> Kis<M> {
         let mut records = Vec::new();
         let mut next: Option<Continuation> = None;
         for _ in 0..MAX_PAGES {
-            let request = request(tr_id, number, product, &today, next.take());
+            let request = request(tr_id, number, product, &today, next.clone());
             let raw = self.query(request).await?;
             let page = raw.decode::<Wire<'_>>()?;
             page.collect(account, &mut records)?;
             if !raw.has_next_page() {
                 return Ok(records);
             }
-            next = Some(page.continuation()?);
+            let position = page.continuation()?;
+            // Asking again from the same position would return the same page (KIS-PORTFOLIO-9).
+            if next.as_ref() == Some(&position) {
+                return Err(Error::new(
+                    ErrorKind::Decode,
+                    "order history response: the next page is at the same position as this one",
+                ));
+            }
+            next = Some(position);
         }
         Err(Error::new(
             ErrorKind::Decode,
@@ -212,6 +220,7 @@ fn date_of(now: Timestamp) -> String {
 }
 
 /// The position of the next page. The values the response gave are sent back unchanged.
+#[derive(Clone, PartialEq, Eq)]
 struct Continuation {
     fk100: String,
     nk100: String,
@@ -287,6 +296,8 @@ struct Row<'a> {
     ord_qty: Option<Text<'a>>,
     #[serde(borrow)]
     ord_unpr: Option<Text<'a>>,
+    #[serde(borrow)]
+    ord_dvsn_cd: Option<Text<'a>>,
     #[serde(borrow)]
     tot_ccld_qty: Option<Text<'a>>,
     #[serde(borrow)]
@@ -368,6 +379,9 @@ impl Row<'_> {
             (_, Some(_)) => OrderKind::Amend,
             (_, None) => OrderKind::New,
         };
+        // A market order has no price whatever `ord_unpr` holds (KIS-ORDER-66). The code is not
+        // required: without it, the price alone decides.
+        let market = self.ord_dvsn_cd.as_ref().and_then(Text::as_str) == Some(MARKET);
         let side = match text("sll_buy_dvsn_cd", &self.sll_buy_dvsn_cd)? {
             "01" => Side::Sell,
             "02" => Side::Buy,
@@ -387,7 +401,7 @@ impl Row<'_> {
             name: text("prdt_name", &self.prdt_name)?.trim().to_owned(),
             side,
             quantity: field("ord_qty", &self.ord_qty)?,
-            price: nonzero(field("ord_unpr", &self.ord_unpr)?),
+            price: nonzero(field("ord_unpr", &self.ord_unpr)?).filter(|_| !market),
             filled_quantity: field("tot_ccld_qty", &self.tot_ccld_qty)?,
             average_fill_price: nonzero(field("avg_prvs", &self.avg_prvs)?),
             filled_amount: field("tot_ccld_amt", &self.tot_ccld_amt)?,
@@ -397,6 +411,9 @@ impl Row<'_> {
         })
     }
 }
+
+/// The `ord_dvsn_cd` of a market order.
+const MARKET: &str = "01";
 
 /// Treats a price of 0 as absent. The price of a market order or a cancel is 0, and so is the
 /// fill price before any fill.

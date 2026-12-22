@@ -122,7 +122,7 @@ impl<M: Mode> Kis<M> {
         let mut positions = Vec::new();
         let mut next: Option<Continuation> = None;
         for _ in 0..MAX_PAGES {
-            let request = request(tr_id, number, product, next.take());
+            let request = request(tr_id, number, product, next.clone());
             let raw = self.query(request).await?;
             let page = raw.decode::<Wire<'_>>()?;
             page.collect(&mut balance, &mut positions)?;
@@ -139,7 +139,15 @@ impl<M: Mode> Kis<M> {
                     positions,
                 });
             }
-            next = Some(page.continuation()?);
+            let position = page.continuation()?;
+            // Asking again from the same position would return the same page (KIS-PORTFOLIO-9).
+            if next.as_ref() == Some(&position) {
+                return Err(Error::new(
+                    ErrorKind::Decode,
+                    "balance response: the next page is at the same position as this one",
+                ));
+            }
+            next = Some(position);
         }
         Err(Error::new(
             ErrorKind::Decode,
@@ -170,6 +178,7 @@ const fn tr_id(site: Site) -> &'static str {
 }
 
 /// The position of the next page. The values the response gave are sent back unchanged.
+#[derive(Clone, PartialEq, Eq)]
 struct Continuation {
     fk100: String,
     nk100: String,

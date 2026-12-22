@@ -534,7 +534,7 @@ async fn kis_client_30_clones_share_the_client() {
 #[tokio::test]
 async fn kis_client_31_dropping_every_clone_releases_the_shared_state() {
     let server = FakeServer::start().await;
-    server.script([issued(), issued()]);
+    server.script([issued()]);
     let credentials = credentials();
     let build = || {
         Kis::builder()
@@ -548,11 +548,12 @@ async fn kis_client_31_dropping_every_clone_releases_the_shared_state() {
     let clone = kis.clone();
     drop(kis);
     drop(clone);
-    // The token in memory is gone with the state, and so is the record of the issuance
-    // interval.
-    build().await.unwrap();
+    // The token in memory is gone with the state, so the next client has to issue one. The
+    // issuance interval belongs to the key and is still in force (KIS-AUTH-59).
+    let error = build().await.unwrap_err();
 
-    assert_eq!(server.requests().len(), 2);
+    assert_eq!(error.kind(), ErrorKind::RateLimited);
+    assert_eq!(server.requests().len(), 1);
 }
 
 #[test]

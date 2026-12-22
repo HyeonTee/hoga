@@ -274,8 +274,9 @@ impl Transport {
         self.query_raw(request).await?.into_response()
     }
 
-    /// Sends a query. Transport failures and rate limit rejections are retried according to
-    /// the policy (KIS-HTTP-50 to 53).
+    /// Sends a query. Transport failures and rate limit rejections by the broker are retried
+    /// according to the policy (KIS-HTTP-50 to 53). A refusal by this client's own rate limiter
+    /// is returned at once (KIS-HTTP-59).
     ///
     /// Decoding is left to the caller so that this function is not duplicated per response
     /// type.
@@ -300,7 +301,12 @@ impl Transport {
                 .instrument(span)
                 .await;
             match result {
-                Err(error) if error.is_retryable() && attempt < max_attempts => {
+                // The caller asked for an error instead of a wait, so sleeping and trying
+                // again here would be the wait it declined (KIS-HTTP-59).
+                Err(QueryFailure::Limited(error)) => return Err(error),
+                Err(QueryFailure::Failed(error))
+                    if error.is_retryable() && attempt < max_attempts =>
+                {
                     let delay = self.inner.retry.delay(attempt);
                     tracing::warn!(
                         path,
@@ -313,7 +319,7 @@ impl Transport {
                     tokio::time::sleep(delay).await;
                     attempt = attempt.saturating_add(1);
                 }
-                Err(error) => {
+                Err(QueryFailure::Failed(error)) => {
                     if attempt > 1 {
                         tracing::warn!(
                             path,
@@ -450,6 +456,20 @@ impl Transport {
     }
 }
 
+/// Why one attempt at a query failed.
+enum QueryFailure {
+    /// This client's rate limiter refused a turn, so nothing was sent (KIS-HTTP-59).
+    Limited(Error),
+    /// Anything else. Whether it is retried depends on the kind of the error (KIS-HTTP-50).
+    Failed(Error),
+}
+
+impl From<Error> for QueryFailure {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
 impl Inner {
     /// Makes one attempt at a query. If the broker rejects the token, it is sent once more with
     /// a new token (KIS-AUTH-51).
@@ -459,24 +479,27 @@ impl Inner {
         tr_id: &'static str,
         next_page: bool,
         fresh_token: &mut FreshToken,
-    ) -> Result<(Vec<u8>, Option<String>)> {
+    ) -> Result<(Vec<u8>, Option<String>), QueryFailure> {
         loop {
             let authorization = self.tokens.authorization().await?;
             let request = self.build_query(url, tr_id, next_page, authorization.clone());
             // Retries and resends go through the rate limiter again every time (KIS-HTTP-41).
-            self.limiter.acquire(RequestClass::Query).await?;
+            self.limiter
+                .acquire(RequestClass::Query)
+                .await
+                .map_err(QueryFailure::Limited)?;
             match self.exchange(&self.queries, request).await {
                 Exchange::Success { body, tr_cont } => return Ok((body, tr_cont)),
                 Exchange::Rejected(error) if is_token_rejected(&error) => {
                     self.token_rejected(&authorization, &error).await;
                     match fresh_token {
                         FreshToken::Available => *fresh_token = FreshToken::Used,
-                        FreshToken::Used => return Err(error),
+                        FreshToken::Used => return Err(error.into()),
                     }
                 }
                 Exchange::Rejected(error)
                 | Exchange::NotConnected(error)
-                | Exchange::Undetermined(error) => return Err(error),
+                | Exchange::Undetermined(error) => return Err(error.into()),
             }
         }
     }

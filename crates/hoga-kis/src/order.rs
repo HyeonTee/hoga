@@ -2,6 +2,7 @@
 
 use hoga_core::broker::ErrorExt;
 use hoga_core::jiff::Timestamp;
+use hoga_core::rust_decimal::Decimal;
 use hoga_core::{
     AccountId, Error, ErrorKind, Market, OrdersAllowed, Price, Quantity, Result, Routing, Symbol,
     Venue,
@@ -493,7 +494,7 @@ fn place_request(site: Site, account: &AccountId, order: &Order) -> Result<Reque
         }
     }
     let (ord_dvsn, ord_unpr) = match order.order_type {
-        OrderType::Limit(price) => (LIMIT, price.to_string()),
+        OrderType::Limit(price) => (LIMIT, plain(price.as_decimal())),
         OrderType::Market => (MARKET, ZERO.to_owned()),
     };
     let body = PlaceBody {
@@ -501,13 +502,21 @@ fn place_request(site: Site, account: &AccountId, order: &Order) -> Result<Reque
         acnt_prdt_cd,
         pdno: order.symbol.code(),
         ord_dvsn,
-        ord_qty: order.quantity.to_string(),
+        ord_qty: plain(order.quantity.as_decimal()),
         ord_unpr,
         excg_id_dvsn_cd: venue_code(order.routing)?,
         sll_type: "",
         cndt_pric: "",
     };
     Request::post(PLACE_PATH, place_tr_id(site, order.side), &body)
+}
+
+/// Writes a number without trailing zeros after the decimal point (KIS-ORDER-24).
+///
+/// A value keeps the scale it was written with, so a price read from the balance query as
+/// `178500.0000` would otherwise be sent with the four zeros.
+fn plain(value: Decimal) -> String {
+    value.normalize().to_string()
 }
 
 const LIMIT: &str = "00";
@@ -542,7 +551,7 @@ struct ReviseBody<'a> {
 fn revise_request(site: Site, order: &OrderRef, revision: Revision) -> Result<Request<Mutation>> {
     let (cano, acnt_prdt_cd) = split(&order.account)?;
     let (rvse_cncl_dvsn_cd, ord_unpr) = match revision {
-        Revision::Amend(price) => ("01", price.to_string()),
+        Revision::Amend(price) => ("01", plain(price.as_decimal())),
         Revision::Cancel => ("02", ZERO.to_owned()),
     };
     let body = ReviseBody {

@@ -309,13 +309,27 @@ async fn kis_portfolio_5_other_tr_cont_values_end_the_query() {
 #[tokio::test]
 async fn kis_portfolio_6_pages_that_never_end_are_given_up_on() {
     let server = FakeServer::start().await;
-    let pages = (0..MAX_PAGES + 5).map(|_| more(&[samsung()], "fk", "nk"));
+    let pages = (0..MAX_PAGES + 5).map(|page| more(&[samsung()], "fk", &format!("nk{page}")));
     let kis = client(&server, pages).await;
 
     let error = kis.portfolio(&account()).await.unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Decode);
     assert_eq!(queries(&server).len(), MAX_PAGES);
+}
+
+#[tokio::test]
+async fn kis_portfolio_9_a_next_page_at_the_same_position_is_a_decode_error() {
+    let server = FakeServer::start().await;
+    let pages = (0..5).map(|_| more(&[samsung()], "fk", "nk"));
+    let kis = client(&server, pages).await;
+
+    let error = kis.portfolio(&account()).await.unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Decode);
+    assert!(error.to_string().contains("same position"), "{error}");
+    // The second response gives the position the second request was sent with.
+    assert_eq!(queries(&server).len(), 2);
 }
 
 #[tokio::test]
@@ -417,7 +431,7 @@ async fn kis_portfolio_10_the_summary_comes_from_the_first_page_that_has_one() {
     let mut later = summary();
     later["dnca_tot_amt"] = json!("1");
     let first = reply(&body(&[samsung()], &[], "fk", "nk"), "M");
-    let second = reply(&body(&[], &[summary()], "fk", "nk"), "M");
+    let second = reply(&body(&[], &[summary()], "fk", "nk2"), "M");
     let third = reply(&body(&[], &[later], BLANK, BLANK), "E");
 
     let portfolio = portfolio_of([first, second, third]).await.unwrap();

@@ -290,13 +290,24 @@ async fn kis_order_52_later_pages_are_asked_for_with_the_position_the_broker_gav
 #[tokio::test]
 async fn kis_order_52_pages_that_never_end_or_lose_their_place_are_decode_errors() {
     let server = FakeServer::start().await;
-    let pages = (0..MAX_PAGES + 5).map(|_| more(&[resting("0000000001")], "fk", "nk"));
+    let pages =
+        (0..MAX_PAGES + 5).map(|page| more(&[resting("0000000001")], "fk", &format!("nk{page}")));
     let kis = client(&server, pages).await;
 
     let endless = kis.orders(&account()).await.unwrap_err();
 
     assert_eq!(endless.kind(), ErrorKind::Decode);
     assert_eq!(queries(&server).len(), MAX_PAGES);
+
+    let server = FakeServer::start().await;
+    let pages = (0..5).map(|_| more(&[resting("0000000001")], "fk", "nk"));
+    let kis = client(&server, pages).await;
+
+    let stuck = kis.orders(&account()).await.unwrap_err();
+
+    assert_eq!(stuck.kind(), ErrorKind::Decode);
+    assert!(stuck.to_string().contains("same position"), "{stuck}");
+    assert_eq!(queries(&server).len(), 2);
 
     let mut lost = body(&[resting("0000000001")], "fk", "nk");
     lost.as_object_mut().unwrap().remove("ctx_area_nk100");
@@ -702,6 +713,33 @@ async fn kis_order_61_candidates_are_new_orders_with_the_same_terms() {
 
     assert_eq!(limit, ["0000000009", "0000000001"]);
     assert_eq!(market, ["0000000004"]);
+}
+
+#[tokio::test]
+async fn kis_order_66_a_market_order_has_no_price_whatever_the_row_says() {
+    let rows = [
+        // A market order whose row carries a price, as a fill price would be.
+        with(resting("0000000003"), &[("ord_dvsn_cd", json!("01"))]),
+        resting("0000000002"),
+        // Without the code, the price alone decides.
+        {
+            let mut row = with(resting("0000000001"), &[("ord_unpr", json!("0"))]);
+            row.as_object_mut().unwrap().remove("ord_dvsn_cd");
+            row
+        },
+    ];
+    let market = Order::buy(Symbol::kr("005930").unwrap(), Quantity::from(3_u32))
+        .market()
+        .unwrap();
+
+    let records = orders_of([last(&rows)]).await.unwrap();
+    let prices: Vec<_> = records.iter().map(|record| record.price).collect();
+    let as_market = found(&rows, &market, sent()).await;
+    let as_limit = found(&rows, &limit_buy(), sent()).await;
+
+    assert_eq!(prices, [None, Some(Price::from(124_700_u32)), None]);
+    assert_eq!(as_market, ["0000000003", "0000000001"]);
+    assert_eq!(as_limit, ["0000000002"]);
 }
 
 #[tokio::test]

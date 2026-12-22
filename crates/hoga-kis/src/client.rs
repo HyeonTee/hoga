@@ -494,6 +494,10 @@ impl<M, C, S> KisBuilder<M, C, S> {
 
     /// Chooses whether to wait or return an error at once when the rate limit is hit. The
     /// default is to wait.
+    ///
+    /// With [`WhenLimited::Reject`], a request that cannot go out now fails with
+    /// [`ErrorKind::RateLimited`] without being sent, and the retry policy does not retry it.
+    /// Token issuance always waits for its turn.
     pub fn when_limited(mut self, mode: WhenLimited) -> Self {
         self.settings.when_limited = mode;
         self
@@ -529,7 +533,10 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
     ///   is invalid, the token file's permissions are too broad, or a client already uses the
     ///   same app key with a different app secret
     /// - [`ErrorKind::Auth`] if the credentials are wrong
-    /// - [`ErrorKind::RateLimited`] if the token issuance limit (once per minute) is hit
+    /// - [`ErrorKind::RateLimited`] if the token issuance limit (once per minute) is hit. The
+    ///   limit is counted per key within the process, so when the token store holds no usable
+    ///   token, calling `build()` again within a minute of an issuance request, failed or not,
+    ///   returns this error or the earlier failure without sending another request
     /// - [`ErrorKind::Transport`] if the connection failed or a timeout was exceeded
     pub async fn build(self) -> Result<Kis<M>> {
         let kis = self.assemble(Arc::new(SystemClock))?;

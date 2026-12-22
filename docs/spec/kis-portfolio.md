@@ -9,7 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-PORTFOLIO-1~8, 10~17, 20~22 |
+| Implemented | KIS-PORTFOLIO-1~9, 10~17, 20~22 |
 | Not implemented | Orderable amount query, order history and fill history queries, KIS-specific details (the remaining response fields) |
 
 ## Scope
@@ -97,6 +97,7 @@ The account is chosen per call, not per client. One client handles several accou
 - **KIS-PORTFOLIO-4**: The request is a query. It goes through the rate limiter and is retried according to the configured policy (kis-http). Each page is a separate query.
 - **KIS-PORTFOLIO-5**: If the response's `tr_cont` header is `M` or `F`, there is a next page. The next page is requested with the request header `tr_cont` set to `N` and with `ctx_area_fk100` and `ctx_area_nk100` from the response body put into the query parameters exactly as received (KIS-HTTP-39). With any other value, or without the header, it is the last page.
 - **KIS-PORTFOLIO-6**: If there is still a next page after 100 pages have been received, the result is a `Decode` error. Requests do not go on forever even if the broker never signals the end. If a response that says there is a next page has no continuation keys, that is also a `Decode` error.
+- **KIS-PORTFOLIO-9**: If a response that says there is a next page gives the same continuation keys the request was sent with, the result is a `Decode` error at once. Asking again from the same position would return the same page until the cap of KIS-PORTFOLIO-6.
 - **KIS-PORTFOLIO-7**: The future returned by `portfolio` is `Send`. Dropping it partway does not corrupt the client's state.
 - **KIS-PORTFOLIO-8**: The account number leaves only in the query string. It does not appear in `tracing` or in errors (KIS-HTTP-60~62).
 

@@ -786,6 +786,26 @@ async fn kis_http_41_a_rejecting_limiter_keeps_the_request_from_being_sent() {
     assert_eq!(server.requests().len(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn kis_http_59_a_refusal_by_the_own_limiter_is_not_retried() {
+    let server = FakeServer::start().await;
+    let transport = Setup::new(&server.url())
+        .limiter(Arc::new(RejectingLimiter))
+        .retry(5)
+        .build();
+
+    let started = tokio::time::Instant::now();
+    let error = transport.query::<Out>(quote()).await.unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::RateLimited);
+    assert_eq!(
+        started.elapsed(),
+        Duration::ZERO,
+        "no retry delay was slept"
+    );
+    assert!(server.requests().is_empty());
+}
+
 #[tokio::test]
 async fn kis_http_43_a_mutation_is_sent_once_when_the_server_drops_the_connection() {
     let server = FakeServer::start().await;

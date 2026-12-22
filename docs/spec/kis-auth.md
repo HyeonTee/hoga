@@ -10,7 +10,7 @@ The document as a whole is `Draft` because open questions remain. The requiremen
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-AUTH-1~5, 10~16, 20~26, 30~40, 48, 50~58, the classification of token issuance errors |
+| Implemented | KIS-AUTH-1~5, 10~16, 20~26, 30~40, 48, 50~60, the classification of token issuance errors |
 | Moved | KIS-AUTH-41~47 → CORE-TOKEN-2~8 in [core-token-store](core-token-store.md) |
 
 ## Scope
@@ -88,6 +88,7 @@ The full builder is in [kis-client](kis-client.md) and the token store types are
 - **KIS-AUTH-13**: An HTTP 200 response is a `Decode` error, and its token is not used, when `access_token` is missing, is empty or contains a character that cannot be used in an HTTP header (CORE-TOKEN-10), or when the expiry time is missing, cannot be parsed or is earlier than the current time.
 - **KIS-AUTH-14**: hoga does not resend an issuance request automatically. This includes timeouts. Every issuance request goes out on a new connection, so the HTTP library does not resend it either (for the same reason as KIS-HTTP-43).
 - **KIS-AUTH-15**: Within one process, an issuance request for a given `TokenKey` can be sent only after 61 seconds have passed since the previous issuance request was sent, whether or not that request succeeded. This state is shared by every client created with the same `TokenKey` and the same base URL (the registry of ADR-0009).
+- **KIS-AUTH-59**: The interval of KIS-AUTH-15 belongs to the key, not to the clients that are alive. When every client of a key has been dropped, including by a `build()` that failed, a client created for the same key and base URL afterwards continues the interval, and during it receives the error of KIS-AUTH-37. The token in memory is not kept. A program that calls `build()` again after a failure therefore sends at most one issuance request per 61 seconds.
 - **KIS-AUTH-16**: An issuance request passes through the rate limiter just before it is sent and waits for its turn in the same order as orders (ADR-0009). It waits until its turn comes regardless of the `when_limited` setting, because no request can go out without a token. If the limiter returns an error the request is not sent, and a request that was not sent does not count as a "sent issuance request" for KIS-AUTH-15.
 
 ### Order of obtaining a token
@@ -127,6 +128,7 @@ The full builder is in [kis-client](kis-client.md) and the token store types are
 A "token rejection" means that the error code of an API response is `EGW00121` (invalid token) or `EGW00123` (expired token). Both are classified as `Auth`.
 
 - **KIS-AUTH-50**: On a token rejection, the token that was attached to that request is removed from memory and from the store. Only that rejected token is removed. If a different token has arrived in memory or in the store in the meantime, it is left alone. If the store cannot be loaded or the token cannot be removed from it, a `tracing` warning is recorded and processing continues (subject to the timeout of KIS-AUTH-53).
+- **KIS-AUTH-60**: The token that was rejected most recently is not taken from the store again. KIS-AUTH-50 clears memory first and the store afterwards, and the removal from the store can fail or be dropped partway; a refresh that reads the store in between would otherwise put the rejected token back in memory. A token obtained by issuance is used even if it equals the rejected one, because the broker has just returned it.
 - **KIS-AUTH-51**: If the request that received a token rejection is a query, the query is resent exactly once after a new token is obtained. This resend does not count toward the query's retry attempts (CORE-RETRY-1) and happens only once per query. If a token rejection is received again, an `Auth` error is returned. If a new token cannot be obtained, that error is returned.
 - **KIS-AUTH-52**: If the request that received a token rejection is an order, amend or cancel request, it is not resent and an `Auth` error is returned (ADR-0007). This error carries the "order definitely not placed" mark. The token is removed per KIS-AUTH-50, so the next request goes out with a new token. The token is removed even if the response arrives after the caller has stopped waiting.
 

@@ -9,7 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-ORDER-1~6, 10~19, 20~23, 30~34, 40~43, 50~59, 60~65 |
+| Implemented | KIS-ORDER-1~6, 10~19, 20~24, 30~34, 40~43, 50~59, 60~66 |
 | Not implemented | Amending and cancelling part of the quantity, amending to a different order type, order types other than limit and market, credit orders, reserved orders, querying orders of past days |
 
 ## Scope
@@ -163,6 +163,7 @@ pub struct OrderRecord {
   | `EXCG_ID_DVSN_CD` | `KRX` for KRX, `NXT` for NXT, `SOR` for smart order routing |
   | `SLL_TYPE`, `CNDT_PRIC` | Empty |
 
+- **KIS-ORDER-24**: `ORD_QTY` and `ORD_UNPR` are written in decimal notation without trailing zeros after the decimal point, and without the decimal point when nothing follows it. A value keeps the scale it was written with (CORE-TYPE-26), so a price taken from the balance query (`178500.0000`) is sent as `178500`. This applies to placing and to amending.
 - **KIS-ORDER-13**: Placing, amending and cancelling are mutations. They are sent once and are never resent under any circumstances (ADR-0007, KIS-HTTP-43~49). The retry policy does not apply.
 - **KIS-ORDER-14**: When the broker accepts the order, `KRX_FWDG_ORD_ORGNO` (the branch number) and `ODNO` (the order number) are read from the response's `output` and an `OrderRef` is returned. The account and the routing are the ones that were sent. Accepted does not mean filled. A market order gets the same response, and fills are checked with `orders`.
 - **KIS-ORDER-15**: If the two numbers cannot be read from the acceptance response, the result is an `OrderOutcomeUnknown` error, because the order was accepted but the number that refers to it is unknown (KIS-HTTP-47).
@@ -222,7 +223,7 @@ pub struct OrderRecord {
   | `PDNO`, `ORD_GNO_BRNO`, `ODNO`, `INQR_DVSN_1` | Empty | |
   | `CTX_AREA_FK100`, `CTX_AREA_NK100` | Empty for the first page | Continuation key |
 
-- **KIS-ORDER-52**: The request is a query; each page goes through the rate limiter and is retried according to the policy. Validation of the account number (KIS-PORTFOLIO-2), continuation (KIS-PORTFOLIO-5), and the 100-page cap and the error when the continuation keys are missing (KIS-PORTFOLIO-6) are the same as for the balance query.
+- **KIS-ORDER-52**: The request is a query; each page goes through the rate limiter and is retried according to the policy. Validation of the account number (KIS-PORTFOLIO-2), continuation (KIS-PORTFOLIO-5), the 100-page cap and the error when the continuation keys are missing (KIS-PORTFOLIO-6), and the error when the continuation keys do not advance (KIS-PORTFOLIO-9) are the same as for the balance query.
 - **KIS-ORDER-53**: Orders are read from the `output1` array. If there are no orders, the result is an empty `Vec`. If `output1` is missing, the result is also an empty `Vec`.
 
   | `OrderRecord` field | Response field |
@@ -233,7 +234,7 @@ pub struct OrderRecord {
   | `symbol`, `name` | `pdno`, `prdt_name` (leading and trailing whitespace trimmed) |
   | `side` | `sll_buy_dvsn_cd`. `01` sell, `02` buy |
   | `quantity` | `ord_qty` |
-  | `price` | `ord_unpr`. None if 0 |
+  | `price` | `ord_unpr`. None if 0, and None for a market order (KIS-ORDER-66) |
   | `filled_quantity` | `tot_ccld_qty` |
   | `average_fill_price` | `avg_prvs`. None if 0 |
   | `filled_amount` | `tot_ccld_amt` |
@@ -252,6 +253,7 @@ pub struct OrderRecord {
 
 - **KIS-ORDER-60**: The `OrderOutcomeUnknown` error of placing, amending and cancelling carries the time at which sending the request started (`Error::order_sent_at`, KIS-HTTP-58). The same holds when the numbers could not be read from the acceptance response (KIS-ORDER-15). The error does not carry the contents of the order. For the order and the account, the caller uses the values it passed to `place`.
 - **KIS-ORDER-61**: `find_orders` returns only the rows of the `orders` result for which all of the following hold: it is a new order (`OrderKind::New`), the symbol, side and quantity are the same, and the price is the same (that price for a limit order, no price for a market order). The order is the same as in `orders`.
+- **KIS-ORDER-66**: A row whose `ord_dvsn_cd` is `01` (market) has no price, whatever `ord_unpr` holds. For any other code, and when `ord_dvsn_cd` is missing, the price is `ord_unpr`, with 0 meaning no price. Paper trading sends `ord_unpr` as 0 for a market order, but the live server has not been measured, and `find_orders` must not miss a market order because its row carries a price. `ord_dvsn_cd` is not a required field (KIS-ORDER-56 does not apply to it).
 - **KIS-ORDER-62**: Rows whose order time is more than 60 seconds earlier than `since` are left out. The 60 seconds are a margin that covers the difference between this program's clock and the broker's clock. The broker's order time has a resolution of one second.
 - **KIS-ORDER-63**: The routing is not compared. Paper trading records an order sent through smart order routing as a KRX order, so comparing it would miss an accepted order.
 - **KIS-ORDER-64**: The result is a list of candidates. There may be none, one or several, and hoga does not pick one of them as the answer (ADR-0007). `find_orders` is a query and exists in every mode, and its requests and errors are the same as those of `orders`.
