@@ -24,6 +24,6 @@ This directory records how broker Open APIs actually behave. Specs and ADRs rely
 | Broker | Document | Target version |
 |---|---|---|
 | Korea Investment & Securities (KIS) | [kis.md](kis.md) | v0.1 |
-| Kiwoom Securities | Not yet written | v0.2 |
+| Kiwoom Securities | [kiwoom.md](kiwoom.md) | v0.2 |
 | Toss Securities | [toss.md](toss.md) | v0.3 |
 | LS Securities | Not yet written | v0.4 |

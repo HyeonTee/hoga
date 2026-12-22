@@ -1,0 +1,198 @@
+# Kiwoom Securities
+
+- Developer portal: <https://openapi.kiwoom.com>
+- API guide: <https://openapi.kiwoom.com/guide/apiguide>
+- Official repository: <https://github.com/Kiwoom-Securities/Kiwoom-REST-API> (Apache-2.0)
+
+See the [README](README.md) for what the confidence levels mean. Values marked `Official` come from the API guide on the portal and from the official repository (latest commit as of 2026-12-03): its API contract file `kiwoom/_data/kiwoom_api_spec.json`, its `.env.example` and its Python runtime under `kiwoom/core/`. Facts read from the runtime's code describe what Kiwoom's own client does, so they are measured on the paper server before hoga relies on them.
+
+Neither the contract file nor any code is copied; only facts are written down (ADR-0013). Kiwoom calls each API a "TR" and identifies it with an API ID such as `ka10001`.
+
+Nothing in this document has been measured on the live server yet.
+
+## Endpoints
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Live REST | `https://api.kiwoom.com` | Official | 2026-12-22 |
+| Paper trading REST | `https://mockapi.kiwoom.com` | Official, Measured (paper) | 2026-12-22 |
+| Live WebSocket | `wss://api.kiwoom.com:10000` | Official | 2026-12-22 |
+| Paper trading WebSocket | `wss://mockapi.kiwoom.com:10000` | Official | 2026-12-22 |
+| WebSocket path | `/api/dostk/websocket` for every domestic realtime item | Official | 2026-12-22 |
+| WebSocket encryption | TLS (`wss://`), unlike KIS | Official | 2026-12-22 |
+| Scope of the API | 337 APIs: Korean stocks (KRX and NXT), gold spot, and US stocks | Official | 2026-12-22 |
+
+## Applying and keys
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| What a key belongs to | One account. The portal issues an app key and app secret per registered account, and order requests carry no account number | Official; that no request carried an account number is Measured (paper) | 2026-12-22 |
+| Keys for paper trading and live | Issued separately, on separate portal pages | Measured (portal) | 2026-12-22 |
+| Paper trading account | Created by applying for "상시모의투자" on the Kiwoom site (stocks: 1, 2 or 3 months; 1,000,000 to 500,000,000 won), then registered on the portal to get a key | Measured (portal) | 2026-12-22 |
+| Paper key expiry | The day the paper trading period ends (3 months at most) | Measured (portal) | 2026-12-22 |
+| Live key expiry | One year after the application | Measured (portal) | 2026-12-22 |
+| Showing the key | Live: the key and secret can be downloaded once, then the download is disabled. Paper: copy buttons | Measured (portal) | 2026-12-22 |
+| Allowed IP addresses | Authentication works only from registered IP addresses, up to 10. The address of the PC that registered the account is added automatically | Official (portal text) | 2026-12-22 |
+| Inactivity | The portal warns that access may be blocked after 3 months without trades, until the user applies again | Official (portal text) | 2026-12-22 |
+| Paper trading order password | Fixed at `0000`. No API request carries it | Official (portal text) | 2026-12-22 |
+
+## Authentication
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Token issuance | `POST /oauth2/token` (`au10001`) with a JSON body: `grant_type` = `client_credentials`, `appkey`, `secretkey`. Note the field name `secretkey` | Official, Measured (paper) | 2026-12-22 |
+| Issuance response | `token`, `token_type` (`Bearer`; the guide's example shows `bearer`), `expires_dt` (`YYYYMMDDHHmmss`, Korean time), `return_code`, `return_msg` | Measured (paper) | 2026-12-22 |
+| Token lifetime | 24 hours: `expires_dt` was exactly 24 hours after the request, to the second (1 token) | Measured (paper) | 2026-12-22 |
+| Token length | 86 characters (1 token) | Measured (paper) | 2026-12-22 |
+| Token revocation | `POST /oauth2/revoke` (`au10002`) with `appkey`, `secretkey`, `token` | Official | 2026-12-22 |
+| Sending the token | `authorization: Bearer <token>` header | Official, Measured (paper) | 2026-12-22 |
+| Token and IP address | Error `8010` exists: the IP that requested the service differs from the IP the token was issued to | Official | 2026-12-22 |
+| Token and mode | Errors `8030` and `8031` exist: a live key or token used on paper, or the reverse | Official | 2026-12-22 |
+| Issuance limit | The guide lists 5 calls per second for `au10001` | Official | 2026-12-22 |
+| Requesting issuance again while a token is valid | | Unverified | |
+| The old token after a new one is issued | | Unverified | |
+| Notification on issuance | | Unverified | |
+| Behaviour at the expiry time | | Unverified | |
+| Refresh margin in Kiwoom's own client | Refreshes 600 seconds before expiry by default | Official (runtime code) | 2026-12-22 |
+
+## Requests and responses
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Method and format | Every API is `POST` with a JSON body, `Content-Type: application/json;charset=UTF-8`. Queries are `POST` too | Official, Measured (paper) | 2026-12-22 |
+| Selecting the API | The `api-id` header. Several APIs share one URL: buy, sell, amend and cancel all use `/api/dostk/ordr` | Official | 2026-12-22 |
+| URL groups seen | `/api/dostk/stkinfo` (symbol information), `/api/dostk/mrkcond` (market data), `/api/dostk/chart`, `/api/dostk/acnt` (account), `/api/dostk/ordr` (orders) | Official | 2026-12-22 |
+| Paging | Response headers `cont-yn` (`Y` when more data exists) and `next-key`. The next request sends both back as request headers with the same body | Official; first page Measured (paper) | 2026-12-22 |
+| Response headers | `api-id`, `cont-yn`, `next-key`, `resp-cnt`, `user-data`. `resp-cnt` was `600` on a 600-row page and `0` on single-record responses | Measured (paper) | 2026-12-22 |
+| Value types | Every value in a body is a string, except `return_code`, which is a JSON number | Official, Measured (paper) | 2026-12-22 |
+| Signed prices | Many prices carry a `+` or `-` prefix that shows the direction against the previous close, not a negative value: `cur_prc` `-178300` with `pred_pre` `-7300`. A price equal to the base price has no sign | Measured (paper) | 2026-12-22 |
+| Padded numbers | Account figures are left-padded with zeros to a fixed width (15 or 12 digits), with the sign included in the width | Official; widths Measured (paper) | 2026-12-22 |
+| Response time | 0.03 to 0.08 s per query, outside the first connection (11 calls, market hours) | Measured (paper) | 2026-12-22 |
+
+## Error responses
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Success | `return_code` `0` with a `return_msg` | Measured (paper) | 2026-12-22 |
+| Failure with HTTP 200 | Business and authentication failures arrive as HTTP 200 with a non-zero `return_code` | Measured (paper) | 2026-12-22 |
+| `return_code` is coarse | It is a small category number, and the detailed code is embedded in `return_msg` as `[NNNN:text]`. Seen: `3` with `[8005:…]` (invalid token), `1` with `[1504:…]` (API ID not supported at this URL), `5` with `[1700:…]` (rate limit) | Measured (paper) | 2026-12-22 |
+| `return_code` type | Kiwoom's own client accepts both a number and a numeric string, and says the server emits either depending on the endpoint. Only numbers were seen | Official (runtime code); numbers Measured (paper) | 2026-12-22 |
+| Invalid token | HTTP 200, `return_code` `3`, `인증에 실패했습니다[8005:Token이 유효하지 않습니다]` | Measured (paper) | 2026-12-22 |
+| Codes that mean "issue a new token" in Kiwoom's client | `8005`, `8031`, `8103`, either as `return_code` or embedded in the message; also HTTP 401 | Official (runtime code) | 2026-12-22 |
+| Unknown symbol | **No error.** `ka10001` for `999999` returned HTTP 200, `return_code` `0`, and every field as an empty string. Error `1902` (no symbol information) exists in the list but was not returned | Measured (paper) | 2026-12-22 |
+| Empty account result | `return_code` `0` with an empty list and a message such as `모의투자 해당조회내역이 없습니다.` | Measured (paper) | 2026-12-22 |
+| Published error codes | 37 codes: `15xx` request validation, `1687` recursive call, `1700` to `1702` rate limits, `19xx` symbol errors, `80xx` keys and tokens, `8040`/`8050` device authentication, `8104` not supported on paper trading, `8200` not supported for corporate customers | Official | 2026-12-22 |
+
+## Rate limits
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Documented limit | The guide lists a limit per API. `au10001` shows 5 calls per second | Official | 2026-12-22 |
+| Kinds of limit | Three error codes: `1700` per API, `1701` total, `1702` per group of APIs | Official | 2026-12-22 |
+| Limit exceeded | HTTP **429**, `return_code` `5`, `허용된 요청 개수를 초과하였습니다[1700:허용된 API 요청 개수를 초과하였습니다. 유량=1, API ID=ka10001]` | Measured (paper) | 2026-12-22 |
+| Paper limit for `ka10001` | The message reports `유량=1`. The third `ka10001` call inside about 0.2 s was rejected. The window length is not known | Measured (paper) | 2026-12-22 |
+| Paper limit for `ka10081` | A second call about 0.1 s after the first was rejected with 429 | Measured (paper) | 2026-12-22 |
+| Whether a rejected call counts against the limit, the window length, live limits, `Retry-After` | | Unverified | |
+
+## Accounts
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Account number format | 10 digits. The last 2 are Kiwoom's own classification | Official, Measured (paper) | 2026-12-22 |
+| Account of a token | `ka00001` (`/api/dostk/acnt`, empty body) returns `acctNo`, the account the token belongs to. For a stock paper account it was the 8-digit number shown on the portal followed by `11` | Measured (paper) | 2026-12-22 |
+| Balance | `kt00018` with `qry_tp` (`1` merged, `2` individual) and `dmst_stex_tp` (`KRX` or `NXT`). Totals plus the list `acnt_evlt_remn_indv_tot` | Official; empty account Measured (paper) | 2026-12-22 |
+| Symbol code in a position | A one-letter prefix plus the 6-character code: `A` stock, `J` ELW, `Q` ETN | Official | 2026-12-22 |
+| Deposit | `kt00001` with `qry_tp` (`3` estimated, `2` normal). Includes `entr` (deposit) and `ord_alow_amt` (orderable amount) | Official | 2026-12-22 |
+| Buying power | `kt00010` with symbol, side and price. Returns orderable amount and quantity per margin rate (20, 30, 40, 50, 60, 100 %) | Official | 2026-12-22 |
+
+## Venues and orders
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Venue in a symbol code | Market data APIs take the venue as a suffix: `039490` KRX, `039490_NX` NXT, `039490_AL` consolidated (the guide calls it SOR) | Official; `_NX` Measured (paper) | 2026-12-22 |
+| Venue in an order | `dmst_stex_tp`: `KRX`, `NXT` or `SOR` | Official | 2026-12-22 |
+| Venue in an order query | `stex_tp`: `0` consolidated, `1` KRX, `2` NXT | Official | 2026-12-22 |
+| Buy and sell | `kt10000` and `kt10001` at `/api/dostk/ordr`: `dmst_stex_tp`, `stk_cd`, `ord_qty`, `ord_uv` (price, empty for market), `trde_tp`, `cond_uv` | Official | 2026-12-22 |
+| Order types (`trde_tp`) | `0` limit, `3` market, `5` conditional limit, `6` best limit, `7` first limit, `10`/`13`/`16` IOC, `20`/`23`/`26` FOK, `28` stop limit, `29` to `31` mid-price, `61` pre-market after-hours, `62` after-hours single price, `81` post-market after-hours | Official | 2026-12-22 |
+| Order response | `ord_no` (7 digits) and `dmst_stex_tp` | Official | 2026-12-22 |
+| Amend | `kt10002`: `orig_ord_no`, `stk_cd`, `mdfy_qty` (`0` means all that remains), `mdfy_uv`, `mdfy_cond_uv`. Returns the new `ord_no` and `base_orig_ord_no` | Official | 2026-12-22 |
+| Cancel | `kt10003`: `orig_ord_no`, `stk_cd`, `cncl_qty` (`0` means all that remains). Returns the new `ord_no` and `base_orig_ord_no` | Official | 2026-12-22 |
+| A client-chosen order identifier | None in the request. An order can only be found afterwards by symbol, side, quantity, price and time | Official | 2026-12-22 |
+| Open orders | `ka10075` at `/api/dostk/acnt`. Rows carry `ord_no`, `orig_ord_no` (`0000000` when there is none), `ord_stt` (status text), `ord_qty`, `oso_qty` (open quantity), `io_tp_nm` (side text), `tm` | Official; empty result Measured (paper) | 2026-12-22 |
+| Filled orders | `ka10076`. With `ord_no` set, returns fills older than that order | Official | 2026-12-22 |
+| Order history with detail | `kt00007` and `kt00009` | Official (names only) | 2026-12-22 |
+| Order status and side | Korean text, not codes: status `접수`, `체결`, `확인`, `취소`, `거부`; side such as `+매수`, `-매도`, `매수정정`, `매도취소` | Official | 2026-12-22 |
+| Behaviour of orders on the paper server | | Unverified | |
+
+## Quote and order book
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Quote | `ka10001` at `/api/dostk/stkinfo`. One record with `cur_prc`, `pred_pre`, `flu_rt`, `trde_qty`, `open_pric`, `high_pric`, `low_pric`, `upl_pric` (upper limit), `lst_pric` (lower limit), `base_pric`, and company figures | Measured (paper) | 2026-12-22 |
+| No time in the quote | `ka10001` has no field for the time of the last trade | Measured (paper) | 2026-12-22 |
+| Direction code | `pre_sig`: `1` upper limit, `2` up, `3` unchanged, `4` lower limit, `5` down | Official | 2026-12-22 |
+| Order book | `ka10004` at `/api/dostk/mrkcond`. Ten levels per side as flat fields, plus `bid_req_base_tm` | Measured (paper) | 2026-12-22 |
+| Order book time | `bid_req_base_tm` was `144039`, a time (`HHmmss`). The guide describes it as `YYYYMMDD` | Measured (paper), differs from Official | 2026-12-22 |
+| Order book field names | The best level is named differently from the rest: `sel_fpr_bid`/`sel_fpr_req` and `buy_fpr_bid`/`buy_fpr_req`, then `sel_2th_pre_bid` to `sel_10th_pre_bid` | Official | 2026-12-22 |
+
+## Candles
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| APIs | All at `/api/dostk/chart`: `ka10079` tick, `ka10080` minute, `ka10081` daily, `ka10082` weekly, `ka10083` monthly, `ka10094` yearly | Official | 2026-12-22 |
+| Daily request | `stk_cd`, `base_dt` (the newest day wanted), `upd_stkpc_tp` (`1` adjusted prices) | Measured (paper) | 2026-12-22 |
+| Daily page | 600 rows, newest first, in `stk_dt_pole_chart_qry`. `cont-yn` `Y` with a `next-key` | Measured (paper) | 2026-12-22 |
+| Daily prices | Unsigned in the daily response (`cur_prc` `178400`), although `ka10001` signs the same price | Measured (paper) | 2026-12-22 |
+| Minute request | `stk_cd`, `tic_scope` (`1`, `3`, `5`, `10`, `15`, `30`, `45`, `60` minutes), `upd_stkpc_tp`, optional `base_dt` | Official, Measured (paper) | 2026-12-22 |
+| Minute page | 900 rows, newest first, in `stk_min_pole_chart_qry`. One page reached back into the previous trading day, so minute data is not limited to today | Measured (paper) | 2026-12-22 |
+| Minute prices | Signed (`cur_prc` `-178400`). `cntr_tm` is `YYYYMMDDHHmmss` | Measured (paper) | 2026-12-22 |
+| Fields beyond the guide | Rows also carried `upd_stkpc_tp`, `upd_rt` and, for minutes, `acc_trde_qty` | Measured (paper) | 2026-12-22 |
+| How far back each query reaches; the second page | | Unverified | |
+
+## Symbol list
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| API | `ka10099` at `/api/dostk/stkinfo` with `mrkt_tp`: `0` KOSPI, `10` KOSDAQ, `50` KONEX, `60` ETN, `3` ELW, `8` ETF and others | Official | 2026-12-22 |
+| Fields | `code`, `name`, `listCount`, `regDay`, `lastPrice`, `state`, `marketCode`, `marketName`, `upName`, `orderWarning`, `nxtEnable` (`Y` when tradable on NXT). Field names are camel case here, unlike every other API | Official | 2026-12-22 |
+
+## Realtime
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Login | After connecting, send `{"trnm":"LOGIN","token":"<access token>"}`. The server answers with a `LOGIN` message whose `return_code` is `0` on success. No separate connection key, unlike KIS | Official (runtime code) | 2026-12-22 |
+| Subscribing | `{"trnm":"REG","grp_no":"1","refresh":"1","data":[{"item":["005930"],"type":["0B"]}]}`. `refresh` `1` keeps earlier registrations, `0` replaces them. `REMOVE` unsubscribes | Official | 2026-12-22 |
+| Acknowledgement | A message with the request's `trnm`, `return_code` (`0` ok, `1` error) and `return_msg` | Official | 2026-12-22 |
+| Data messages | JSON: `trnm` `REAL` and a `data` list of `{type, name, item, values}`, where `values` maps numeric field IDs to strings (`"10"` current price, `"20"` trade time) | Official | 2026-12-22 |
+| Keepalive | The server sends `{"trnm":"PING"}`, and the client echoes the same message back. Kiwoom's client turns off WebSocket-level pings | Official (runtime code) | 2026-12-22 |
+| Items | `0B` trade, `0D` order book, `0C` best quote, `0A` price, `0H` expected fill, `0s` market open time, `1h` VI, `00` order and fill, `04` balance | Official | 2026-12-22 |
+| Order updates (`00`) | Delivered for the account the token belongs to, whatever `item` says. Fields include order number `9203`, status `913`, order quantity `900`, open quantity `902`, original order number `904`, fill price `910`, fill quantity `911`, rejection reason `919`, venue `2134` | Official | 2026-12-22 |
+| Encryption of order updates | None beyond TLS. KIS encrypts them with AES | Official | 2026-12-22 |
+| Venue in realtime | The same suffix as in queries: `_NX`, `_AL` | Official | 2026-12-22 |
+| Subscription limits, behaviour on reconnect, whether paper sends data | | Unverified | |
+
+## Differences from KIS that shape the common interface
+
+| Topic | KIS | Kiwoom |
+|---|---|---|
+| Key scope | One key covers the customer's accounts; each request names the account | One key per account; requests name no account |
+| HTTP method for queries | `GET` with query parameters | `POST` with a JSON body |
+| API selection | URL plus `tr_id` header | Shared URL plus `api-id` header |
+| Paging | Body fields and the `tr_cont` header | `cont-yn` and `next-key` headers |
+| Failure | `rt_cd` with `msg_cd`; HTTP 500 for many errors | Coarse `return_code` with the code inside `return_msg`; HTTP 200, or 429 for rate limits |
+| Rate limit | Per key, across APIs | Per API (also total and per group) |
+| Unknown symbol | An error | Success with empty fields |
+| Price signs | Separate sign field | Sign prefix on the price itself |
+| Venue | A market code parameter | A suffix on the symbol code |
+| Realtime transport | Plaintext WebSocket, pipe-separated data, AES for order updates | TLS WebSocket, JSON |
+| Realtime authentication | Connection key from a REST call, HTS ID for order updates | The access token; order updates follow the token's account |
+| Token | 24 hours | 24 hours |
+
+## Impact on hoga
+
+- `Account` cannot be shared as it is: Kiwoom's key already selects the account, and `ka00001` reports which one. Whether `hoga-kiwoom` still takes an `&Account` argument and checks it against `ka00001`, or takes none, is a decision for the common interface.
+- A non-idempotent `POST` is the norm here, so the rule "queries may be retried, orders may not" (ADR-0007) must key on the API, not on the HTTP method.
+- An unknown symbol has to be detected by hoga itself (empty `stk_cd` in the response), or callers get a quote full of empty values.
+- The sign prefix must be stripped when parsing prices, and must not be read as a negative number.
+- The rate limiter needs a bucket per API ID, not one per key.
+- The paper server's per-API limit is low enough that tests and examples need the limiter from the first request.
