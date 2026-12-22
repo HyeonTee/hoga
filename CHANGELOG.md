@@ -2,6 +2,12 @@
 
 Notable changes to the crates of this repository. The crates share one version number and follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change the public API.
 
+## Unreleased
+
+- A token refresh that fails while the current token still works is not started again by every request; the next attempt comes 61 seconds later
+- A token issuance request that could not connect no longer blocks the next attempt for 61 seconds, since nothing reached KIS
+- The file token store does not open a path that is not a regular file, and a save removes temporary files that an interrupted process left behind
+
 ## 0.1.0 (2026-12-22)
 
 The first release: `hoga-kis`, a client for the Open API of Korea Investment & Securities (KIS), and `hoga-core`, the foundation types it is built on.

@@ -4,6 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,10 @@ const MAX_FILE_BYTES: u64 = 64 * 1024;
 
 /// How many times to try again with a different name when a temporary file name collides.
 const TEMP_ATTEMPTS: u32 = 16;
+
+/// How old a temporary file must be before a save removes it (CORE-TOKEN-13). A save takes
+/// far less, so a file this old belongs to a process that was interrupted.
+const STALE_TEMP_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// A token store that keeps tokens in files.
 ///
@@ -133,6 +138,14 @@ async fn run_blocking<T: Send + 'static>(
 }
 
 fn load(path: &Path) -> Result<Option<StoredToken>> {
+    // Something that is not a regular file is not opened at all: opening a FIFO would wait
+    // for a writer forever (CORE-TOKEN-12). The open file is checked again below.
+    match fs::metadata(path) {
+        Ok(metadata) if !metadata.is_file() => return Ok(None),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(storage_error("cannot inspect the token file", path, error)),
+    }
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -202,7 +215,42 @@ fn save(path: &Path, token: &StoredToken) -> Result<()> {
         return Err(storage_error("cannot write the token file", path, error));
     }
     sync_parent(path);
+    remove_stale_temp_files(path);
     Ok(())
+}
+
+/// Removes temporary files of this token file that an interrupted process left behind
+/// (CORE-TOKEN-13). A failure is ignored: the save itself has succeeded.
+fn remove_stale_temp_files(path: &Path) {
+    let (Some(dir), Some(file_name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let mut prefix = std::ffi::OsString::from(".");
+    prefix.push(file_name);
+    prefix.push(".");
+    let Some(prefix) = prefix.to_str() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name
+            .to_str()
+            .is_some_and(|name| name.starts_with(prefix) && name.ends_with(".tmp"));
+        let stale = ours
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age >= STALE_TEMP_AGE);
+        if stale {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Persists the rename to disk. A failure is ignored because the file contents are already
@@ -572,6 +620,49 @@ mod tests {
 
         assert_eq!(loaded.expose_token(), TOKEN);
         assert_eq!(loaded.expires_at(), at(100));
+    }
+
+    #[tokio::test]
+    async fn core_token_12_a_path_that_is_not_a_regular_file_is_not_opened() {
+        let dir = TempDir::new().unwrap();
+        let store = store_in(&dir);
+        let key = key("paper");
+        fs::create_dir(store.path_for(&key)).unwrap();
+
+        assert!(store.load(&key).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn core_token_13_a_save_removes_old_temporary_files_of_the_same_key() {
+        let dir = TempDir::new().unwrap();
+        let store = store_in(&dir);
+        let key = key("paper");
+        let tokens = dir.path().join("tokens");
+        let leftover = |name: String, age: Duration| {
+            let path = tokens.join(name);
+            fs::write(&path, b"{}").unwrap();
+            let file = OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(SystemTime::now() - age).unwrap();
+        };
+        let two_hours = Duration::from_secs(2 * 60 * 60);
+        leftover(format!(".{key}.json.1.0.0.tmp"), two_hours);
+        // Another process may be writing this one right now.
+        leftover(format!(".{key}.json.2.0.0.tmp"), Duration::ZERO);
+        // Not a temporary file of this key.
+        leftover(".other.json.1.0.0.tmp".to_owned(), two_hours);
+        leftover("notes.txt".to_owned(), two_hours);
+
+        store.save(&key, &stored(TOKEN, at(100))).await.unwrap();
+
+        assert_eq!(
+            file_names(&tokens),
+            [
+                format!(".{key}.json.2.0.0.tmp"),
+                ".other.json.1.0.0.tmp".to_owned(),
+                format!("{key}.json"),
+                "notes.txt".to_owned(),
+            ]
+        );
     }
 
     #[tokio::test]

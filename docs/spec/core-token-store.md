@@ -69,6 +69,8 @@ impl FileTokenStore {
 - **CORE-TOKEN-5**: If the directory does not exist, it is created with permissions `0700`. If an existing directory can be written by anyone other than its owner, `FileTokenStore::new` returns a `Configuration` error.
 - **CORE-TOKEN-6**: Saving writes to a new temporary file in the same directory, syncs it, and then renames it. The existing file stays intact even if the process is interrupted while writing. The temporary file's name is built from the process ID, the time and a sequence number; an existing file is left untouched and another name is chosen. After the rename the directory is synced too (Unix-like systems; a failure is ignored).
 - **CORE-TOKEN-7**: The token is treated as absent when the file's contents cannot be parsed, the format version is unknown, the token fails CORE-TOKEN-10, the file is not a regular file, or the file is larger than 64KiB. The next save overwrites it.
+- **CORE-TOKEN-12**: A path that exists but is not a regular file (a directory or a FIFO, for example) is not opened, and the token is treated as absent. Opening a FIFO would wait for a writer without end.
+- **CORE-TOKEN-13**: After a successful save, temporary files of the same `TokenKey` that were last modified an hour or more ago are removed. They are what a process interrupted between writing and renaming leaves behind, and they hold a token. Newer temporary files, which another process may be writing, and files of other keys are left alone. A failure to remove one is ignored.
 - **CORE-TOKEN-8**: `MemoryTokenStore` writes nothing to disk.
 - **CORE-TOKEN-11**: `Arc<T>` and `Box<T>` are `TokenStore` when `T` is `TokenStore`. A store can be shared with other parts of the program.
 

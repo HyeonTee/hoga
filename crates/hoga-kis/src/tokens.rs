@@ -182,7 +182,7 @@ impl Tokens {
         if let Some(current) = state.usable(now) {
             let header = current.header.clone();
             let due = needs_refresh(&current.stored, now, self.sources.refresh_margin);
-            if due && !state.refreshing() && state.issue_allowed() {
+            if due && !state.refreshing() && state.issue_allowed() && state.retry_allowed() {
                 // Even if the refresh cannot start, the request goes out with the existing token.
                 if let Err(error) = self.start_refresh(&mut state) {
                     tracing::warn!(kind = ?error.kind(), "could not start the token refresh");
@@ -298,6 +298,9 @@ struct State {
     token: Option<Current>,
     /// The most recent issuance request.
     last_issue: Option<LastIssue>,
+    /// When the last refresh failed, for whatever reason. Cleared by a refresh that succeeds
+    /// (KIS-AUTH-61).
+    refresh_failed: Option<Instant>,
     /// The header of the token the broker rejected most recently (KIS-AUTH-60).
     rejected: Option<HeaderValue>,
     /// The task in progress.
@@ -347,6 +350,7 @@ impl IssueState {
             state: Mutex::new(State {
                 token: None,
                 last_issue: None,
+                refresh_failed: None,
                 rejected: None,
                 refresh: None,
                 next_id: 0,
@@ -427,6 +431,13 @@ impl State {
     /// Whether an issuance request may be sent now (KIS-AUTH-15).
     fn issue_allowed(&self) -> bool {
         self.last_issue.as_ref().is_none_or(|last| !last.blocks())
+    }
+
+    /// Whether enough time has passed since a failed refresh to try one in the background
+    /// again (KIS-AUTH-61).
+    fn retry_allowed(&self) -> bool {
+        self.refresh_failed
+            .is_none_or(|at| at.elapsed() >= ISSUE_INTERVAL)
     }
 
     /// The reason, if an issuance request may not be sent now (KIS-AUTH-15, KIS-AUTH-37).
@@ -521,6 +532,9 @@ async fn wait(done: &mut watch::Receiver<Outcome>) -> Result<()> {
 /// The body of the task that obtains a token.
 async fn run(slot: Slot, sources: Arc<Sources>, sender: watch::Sender<Outcome>) {
     let result = refresh(&slot.state, &sources).await;
+    if let Some(shared) = slot.state.upgrade() {
+        shared.lock().refresh_failed = result.is_err().then(Instant::now);
+    }
     if let Err(error) = &result
         && let Some(shared) = slot.state.upgrade()
         && shared.lock().usable(sources.clock.now()).is_some()
@@ -613,8 +627,16 @@ async fn refresh(
             Ok(Some(issued))
         }
         Err(error) => {
-            if let Some(last) = upgrade(state)?.lock().last_issue.as_mut() {
-                last.error = Some(error.clone());
+            {
+                let shared = upgrade(state)?;
+                let mut state = shared.lock();
+                if error.is_connect() {
+                    // No connection was made, so nothing was sent and the interval does not
+                    // start (KIS-AUTH-62).
+                    state.last_issue = None;
+                } else if let Some(last) = state.last_issue.as_mut() {
+                    last.error = Some(error.clone());
+                }
             }
             // Another process using the same key may have just had one issued (KIS-AUTH-38).
             if is_issue_limited(&error)

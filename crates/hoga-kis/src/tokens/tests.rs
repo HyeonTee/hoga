@@ -765,6 +765,49 @@ async fn kis_auth_36_a_failed_refresh_leaves_the_old_token_in_use() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn kis_auth_61_a_refresh_that_fails_before_issuing_is_not_retried_for_61_seconds() {
+    let clock = TestClock::new();
+    let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
+    let issuer = FakeIssuer::new(&clock, [token("new", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+    assert_eq!(expose(&tokens).await, "old");
+    settle().await;
+    // From here on the store refuses to be read, so a refresh fails before any issuance.
+    *store.fail_load.lock().unwrap() = Some(ErrorKind::Configuration);
+    let loads = store.loads();
+
+    for _ in 0..5 {
+        assert_eq!(expose(&tokens).await, "old");
+        settle().await;
+    }
+    assert_eq!(store.loads(), loads + 1);
+    assert_eq!(issuer.calls(), 0);
+
+    tokio::time::advance(ISSUE_INTERVAL).await;
+    assert_eq!(expose(&tokens).await, "old");
+    settle().await;
+    assert_eq!(store.loads(), loads + 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn kis_auth_62_an_issue_that_could_not_connect_does_not_start_the_interval() {
+    use hoga_core::broker::ErrorExt;
+
+    let clock = TestClock::new();
+    let store = Arc::new(FakeStore::default());
+    let not_connected = Error::new(ErrorKind::Transport, "could not connect").not_connected();
+    let issuer = FakeIssuer::new(&clock, [fail(not_connected), token("issued", DAY)]);
+    let tokens = isolated(&clock, &store, &issuer);
+
+    let error = tokens.authorization().await.unwrap_err();
+    assert!(error.is_connect());
+
+    // No 61 seconds to wait: nothing reached the broker.
+    assert_eq!(expose(&tokens).await, "issued");
+    assert_eq!(issuer.calls(), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn kis_auth_37_without_a_token_the_last_issue_error_comes_back_at_once() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());

@@ -10,7 +10,7 @@ The document as a whole is `Draft` because open questions remain. The requiremen
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-AUTH-1~5, 10~16, 20~26, 30~40, 48, 50~60, the classification of token issuance errors |
+| Implemented | KIS-AUTH-1~5, 10~16, 20~26, 30~40, 48, 50~62, the classification of token issuance errors |
 | Moved | KIS-AUTH-41~47 → CORE-TOKEN-2~8 in [core-token-store](core-token-store.md) |
 
 ## Scope
@@ -90,6 +90,7 @@ The full builder is in [kis-client](kis-client.md) and the token store types are
 - **KIS-AUTH-15**: Within one process, an issuance request for a given `TokenKey` can be sent only after 61 seconds have passed since the previous issuance request was sent, whether or not that request succeeded. This state is shared by every client created with the same `TokenKey` and the same base URL (the registry of ADR-0009).
 - **KIS-AUTH-59**: The interval of KIS-AUTH-15 belongs to the key, not to the clients that are alive. When every client of a key has been dropped, including by a `build()` that failed, a client created for the same key and base URL afterwards continues the interval, and during it receives the error of KIS-AUTH-37. The token in memory is not kept. A program that calls `build()` again after a failure therefore sends at most one issuance request per 61 seconds.
 - **KIS-AUTH-16**: An issuance request passes through the rate limiter just before it is sent and waits for its turn in the same order as orders (ADR-0009). It waits until its turn comes regardless of the `when_limited` setting, because no request can go out without a token. If the limiter returns an error the request is not sent, and a request that was not sent does not count as a "sent issuance request" for KIS-AUTH-15.
+- **KIS-AUTH-62**: An issuance request that failed because no connection could be made (`Error::is_connect`) was not sent, and does not count as a "sent issuance request" for KIS-AUTH-15. The next request that needs a token may try again at once. A request that failed any other way, a timeout included, may have reached KIS and does count.
 
 ### Order of obtaining a token
 
@@ -109,10 +110,11 @@ The full builder is in [kis-client](kis-client.md) and the token store types are
 - **KIS-AUTH-33**: A refresh first loads from the store again. If the store holds a token that expires later than the one in memory and has more than the refresh margin left, that token is used and no issuance request is sent.
 - **KIS-AUTH-34**: The refresh runs to completion even if the future of the request that started it is dropped partway.
 - **KIS-AUTH-35**: If the expiry time in the issuance response is not later than that of the token in memory (the same token was returned again), memory and the store are left unchanged.
-- **KIS-AUTH-36**: If a refresh fails and the existing token is still usable, requests keep going out with the existing token and the failure is recorded as a `tracing` warning. The next refresh attempt follows KIS-AUTH-15.
+- **KIS-AUTH-36**: If a refresh fails and the existing token is still usable, requests keep going out with the existing token and the failure is recorded as a `tracing` warning. The next refresh attempt follows KIS-AUTH-15 and KIS-AUTH-61.
 - **KIS-AUTH-37**: When there is no usable token and KIS-AUTH-15 prevents an issuance request from being sent, the request does not wait for the 61 seconds to pass; it receives the error of the previous issuance. The store is still loaded first (KIS-AUTH-20), and if another process saved a token in the meantime, that token is used.
 - **KIS-AUTH-38**: When an issuance request is rejected with `EGW00133` (issuance limit), the store is loaded once more. If it holds a usable token, that token is used. This is the case where another process using the same key has just been issued a token.
 - **KIS-AUTH-39**: When the clients that use the same issuance state, and all of their clones, are dropped, a refresh in progress ends too. No task is left running.
+- **KIS-AUTH-61**: After a refresh fails while the existing token is still usable, requests do not start another refresh until 61 seconds have passed since the failure, whatever the reason was. This includes failures before any issuance request, such as a store that returns `Configuration` or a rate limiter that returns an error, which KIS-AUTH-15 does not cover. Without it every request would start a refresh and log a warning.
 
 ### Untrusted input and a blocked store
 
