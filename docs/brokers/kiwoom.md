@@ -112,6 +112,20 @@ Nothing in this document has been measured on the live server yet.
 | Deposit | `kt00001` with `qry_tp` (`3` estimated, `2` normal). Includes `entr` (deposit) and `ord_alow_amt` (orderable amount) | Official | 2026-12-22 |
 | Buying power | `kt00010` with symbol, side and price. Returns orderable amount and quantity per margin rate (20, 30, 40, 50, 60, 100 %) | Official | 2026-12-22 |
 
+## Buying power and balance
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Buying power | `kt00011` at `/api/dostk/acnt`, body `stk_cd` and `uv` (price). Flat response: `stk_profa_rt`, `profa_rt`, `aplc_rt` (`20%`), then for each margin rate of 20, 30, 40, 50, 60 and 100 percent `profa_Nord_alow_amt`, `profa_Nord_alowq` and two reuse amounts, then `min_ord_alow_amt`, `min_ord_alowq` (without margin buying), `entr`, `repl_amt`, `uncla`, `ord_pos_repl`, `ord_alowa` | Measured (paper) | 2026-12-22 |
+| Number format in account responses | Padded with zeros on the left to a fixed width: `000009965000` (12) in `kt00011` and `kt00004`, 15 in `kt00018` and `kt00001`. A negative quantity in `kt00011` had `-` in place of the first zero (`-00000000279`); negative amounts have not been seen yet. Rates are `0.00` in `kt00004` and `000000000.00` in `kt00018` | Measured (paper) | 2026-12-22 |
+| Buying power figures | With a deposit of 10,000,000 and nothing held: `ord_alowa` and `min_ord_alow_amt` 9,965,000; `profa_100ord_alow_amt` 10,000,000; `profa_20ord_alow_amt` 50,000,000. At `uv` 178900 `min_ord_alowq` was 55 and `profa_20ord_alowq` 279 | Measured (paper) | 2026-12-22 |
+| Applied margin rate | `aplc_rt` was `20%` for `005930`, `000660` and `035720` and `40%` for the ETF `0000J0`, with `profa_rt` `40%` both times | Measured (paper) | 2026-12-22 |
+| Buying power without a price | `uv` missing, empty, `0` or not a number: success, with the amounts filled and every quantity `0`. A negative `uv` gave negative quantities. `178950` (off the tick size), `300000` (above the upper limit), `178900.0` and `000178900` were all answered | Measured (paper) | 2026-12-22 |
+| Buying power for an unknown symbol | `999999`, `AAPL` and `005930_NX`: HTTP 200, `return_code` `20`, `return_msg` `[2000](RC7006:모의투자 조회실패)`. The message does not have the `[NNNN:text]` shape. `A005930` was accepted | Measured (paper) | 2026-12-22 |
+| `kt00010` | Failed with the same `return_code` `20` message for every input tried, valid ones included | Measured (paper) | 2026-12-22 |
+| Balance queries with nothing held | `kt00018` (`qry_tp` `1` or `2`, `dmst_stex_tp` `KRX` or `NXT`, both required; `SOR` is refused with `1517`): totals and an empty `acnt_evlt_remn_indv_tot`, `return_msg` `모의투자 해당조회내역이 없습니다.` with `return_code` `0`. It has no deposit field. `kt00004` has `entr`, `d2_entra`, `aset_evlt_amt` and an empty `stk_acnt_evlt_prst`. `kt00001` has the deposit in detail | Measured (paper) | 2026-12-22 |
+| Rows of a balance response | | Unverified | |
+
 ## Venues and orders
 
 | Fact | Value | Confidence | Verified on |
@@ -227,3 +241,4 @@ Nothing in this document has been measured on the live server yet.
 - A candle query that comes back empty cannot tell a missing symbol from a range without trading, so `hoga-kiwoom` asks for the quote before returning an empty list ([kiwoom-candle](../spec/kiwoom-candle.md)).
 - The date of a monthly or yearly candle is the first trading day here and the last at KIS. The common interface has to state which one a `Candle` carries, or convert.
 - Daily turnover loses its last six digits. The common `Candle` has to say that turnover can be coarser than one won.
+- Kiwoom works a buying quantity out only for a price, so for a market order `hoga-kiwoom` asks for the quote and sends the upper price limit ([kiwoom-buying-power](../spec/kiwoom-buying-power.md)).
