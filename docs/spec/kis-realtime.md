@@ -221,6 +221,6 @@ Requirements verified by code review: KIS-RT-18, 52. KIS-RT-18 is the broker's b
 ## Open questions
 
 - Order updates: the HTS ID as a credential, decryption, and the shape of the records.
-- The lifetime of the connection key, and whether issuing a new one invalidates the old one.
-- Whether the live server has the same limit of 41 and the same one-connection rule.
+- The lifetime of the connection key. A key stopped working after a newer one was issued for the same app key (see the broker facts); KIS-RT-44 covers it by issuing a new key when the old one is rejected.
+- Whether the live server has the same limit of 41 and the same one-connection rule. Connecting and receiving were verified on the live server on 2026-12-22.
 - Whether a subscription for a symbol that does not exist takes a place in the server's limit.

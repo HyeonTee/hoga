@@ -11,9 +11,9 @@ The official example repository states no license. Code and configuration files 
 
 | Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| Live REST | `https://openapi.koreainvestment.com:9443` | Official | 2026-12-17 |
+| Live REST | `https://openapi.koreainvestment.com:9443` | Official, Measured (live) | 2026-12-22 |
 | Paper trading REST | `https://openapivts.koreainvestment.com:29443` | Official | 2026-12-17 |
-| Live WebSocket | `ws://ops.koreainvestment.com:21000` | Official | 2026-12-17 |
+| Live WebSocket | `ws://ops.koreainvestment.com:21000` | Official, Measured (live) | 2026-12-22 |
 | Paper trading WebSocket | `ws://ops.koreainvestment.com:31000` | Official | 2026-12-17 |
 | Encryption on the two WebSocket ports above | Plaintext only. A TLS connection attempt times out with no response, and a plaintext WebSocket connection request is answered with `101 Switching Protocols` (checked without credentials) | Measured | 2026-12-17 |
 | Whether `wss://` is offered on another address or port | | Unverified | |
@@ -113,6 +113,7 @@ Measured on the paper server on 2026-12-17 at 16:20 (after the market close).
 | `tr_cont` header of the response | When there is no next page: `E` with no positions, `D` with 1 position | Measured (paper) | 2026-12-21 |
 | Continuation | There is a next page when `tr_cont` in the response is `M` or `F`. Request again with the request header `tr_cont` set to `N` and the two position values from the response in the query | Official | 2026-12-20 |
 | Page size | Paper 20 rows, live 50 rows | Official | 2026-12-20 |
+| Live server | `TTTC8434R` (balance) and `TTTC0081R` (today's orders) answered for an account with product code `01` that holds nothing and placed no orders today. The shape of a position row and of an order row on the live server was therefore not seen | Measured (live) | 2026-12-22 |
 | Positions with quantity 0 | A symbol sold in full that day can appear with quantity 0, and disappears a few days later | Official | 2026-12-20 |
 | An account that does not exist (`CANO` `00000000`) | HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2000`, "ERROR : INPUT INVALID_CHECK_ACNO" | Measured (paper) | 2026-12-20 |
 | No `CANO` field | HTTP 200, `rt_cd` `2`, `msg_cd` `OPSQ2001`, "ERROR : INPUT_FIELD_NAME CANO" | Measured (paper) | 2026-12-20 |
@@ -251,6 +252,7 @@ The source for the request format is `examples_llm/domestic_stock/inquire_daily_
 | Upper price limit `stck_mxpr`, lower price limit `stck_llam`, base price `stck_sdpr` | 226000 and 121800 when the base price is 174000. They match ±30% of the base price rounded to the tick size | Measured (paper) | 2026-12-18 |
 | Relation between the last price, the base price and the change from the previous close | `stck_prpr` − `stck_sdpr` = `prdy_vrss` (180800 − 174000 = 6800) | Measured (paper) | 2026-12-18 |
 | Time in the response | No field gives the time the quote refers to | Measured (paper) | 2026-12-18 |
+| Live server | The quote and the order book of `005930` for KRX, NXT and consolidated were read by the decoders written against the paper server. The consolidated order book was locked (best bid equal to best ask) here as well | Measured (live) | 2026-12-22 |
 | Differences between market hours and outside market hours; how a halted symbol looks | | Unverified | |
 
 ## Order book
@@ -307,7 +309,7 @@ Measured on the paper server with Samsung Electronics (`005930`) on 2026-12-21 a
 | A symbol that does not exist | HTTP 200, `rt_cd` `0`. `stck_shrn_iscd`, `hts_kor_isnm` and `prdy_vrss_sign` are missing from `output1` and every value is `0`. `output2` is an empty array | Measured (paper) | 2026-12-21 |
 | Adjusted and unadjusted prices | For Samsung Electronics in December 2026 the two values are the same (no corporate action in between). The adjusted prices of yearly candles include values that do not fit the actual tick size (`5579`, `181150`) | Measured (paper) | 2026-12-21 |
 | Market code | `NX` returns daily candles. The open and the volume differ from KRX. `UN` was not measured | Measured (paper) | 2026-12-21 |
-| Response of the live server | | Unverified | |
+| Response of the live server | Daily, weekly, monthly and yearly candles of `005930` were read by the decoder written against the paper server (165 daily candles over 8 months, fetched in two requests) | Measured (live) | 2026-12-22 |
 
 ### Minute candles
 
@@ -331,7 +333,8 @@ Measured on the paper server with Samsung Electronics (`005930`) on 2026-12-21 a
 | A symbol that does not exist | HTTP 200, `rt_cd` `0`. `hts_kor_isnm` and `prdy_vrss_sign` are missing from `output1` and `output2` is an empty array | Measured (paper) | 2026-12-21 |
 | Market code | `NX` and `UN` return 120 candles | Measured (paper) | 2026-12-21 |
 | Same-day-only minute candles `inquire-time-itemchartprice` (`FHKST03010200`) | 30 per request. Asking for the future time `150000` at 11:59 during market hours returns candles from `150000` to `143100` with volume-0 candles mixed in. hoga does not use this API | Measured (paper) | 2026-12-21 |
-| The candle for a minute with no trades; response of the live server | | Unverified | |
+| Response of the live server | Today's minute candles and those of a week earlier (621 candles) were read by the decoder written against the paper server | Measured (live) | 2026-12-22 |
+| The candle for a minute with no trades | | Unverified | |
 
 ## Realtime
 
@@ -343,12 +346,14 @@ Measured on the paper server (`ws://ops.koreainvestment.com:31000`) with Samsung
 |---|---|---|---|
 | Issuing the connection key | `POST /oauth2/Approval` on the REST address, with a JSON body of `grant_type` (`client_credentials`), `appkey` and `secretkey`. Note the name `secretkey`, not `appsecret`. No access token is needed | Official example, Measured (paper) | 2026-12-22 |
 | Response to issuance | HTTP 200 with one field, `approval_key`: 36 characters in the form of a UUID. Response time 3.7 s during market hours | Measured (paper) | 2026-12-22 |
-| Lifetime of the connection key; whether issuing again returns the same key or invalidates the old one; whether issuance sends a KakaoTalk notification | The official example issues a new key after 24 hours | Official example for the 24 hours; otherwise Unverified | 2026-12-22 |
+| Issuing again | A key issued at 09:26 worked until at least 09:46. A second key was issued for the same app key at 09:52, and at 10:17 the first key was answered with `OPSP0011`. So a key stops working either when a newer one is issued or within an hour; the first is the likelier reading, since the official example keeps a key for 24 hours | Measured (paper); the cause is an inference | 2026-12-22 |
+| Lifetime of the connection key; whether issuance sends a KakaoTalk notification | The official example issues a new key after 24 hours | Official example for the 24 hours; otherwise Unverified | 2026-12-22 |
 | Path of the WebSocket request | `/tryitout/H0STCNT0`, `/tryitout` and `/` were all answered with `101 Switching Protocols`. The official example uses `/tryitout` followed by a `tr_id` | Measured (paper) | 2026-12-22 |
 | Where the connection key travels | Not in the handshake. It is in the header of every subscription message | Official example, Measured (paper) | 2026-12-22 |
 | Connections per app key | One. A second connection is accepted at the WebSocket level, but its first subscription message is answered with `OPSP8996` "ALREADY IN USE appkey" and the server closes that connection. The first connection keeps receiving data | Measured (paper) | 2026-12-22 |
 | Reconnecting | After the connection is closed, with a close frame or by dropping the socket, a new connection can subscribe again at once (tried about 1 s later) | Measured (paper) | 2026-12-22 |
-| The number of connections per key on the live server | | Unverified | |
+| Live server | Issuing a key and connecting to `ws://ops.koreainvestment.com:21000` work as on paper. The six market data `tr_id`s all delivered for `005930`, and the positions hoga reads held the same fields (86 KRX, 31 NXT and 68 consolidated trades in 6 s each) | Measured (live) | 2026-12-22 |
+| The number of connections per key, and the subscription limit, on the live server | | Unverified | |
 
 ### Subscribing
 
@@ -358,6 +363,7 @@ Measured on the paper server (`ws://ops.koreainvestment.com:31000`) with Samsung
 | Response | A text frame holding JSON. `header` has `tr_id`, `tr_key` and `encrypt` (`N`). `body` has `rt_cd`, `msg_cd`, `msg1` and, on success, `output` with `iv` (16 characters) and `key` (32 characters), even for a subscription that is not encrypted | Measured (paper) | 2026-12-22 |
 | Message codes | `OPSP0000` "SUBSCRIBE SUCCESS" (`rt_cd` `0`); `OPSP0001` "UNSUBSCRIBE SUCCESS" (`0`); `OPSP0002` "ALREADY IN SUBSCRIBE" (`1`); `OPSP0003` "UNSUBSCRIBE ERROR(not found!)" (`1`); `OPSP0008` "MAX SUBSCRIBE OVER" (`1`); `OPSP0009` "SUBSCRIBE ERROR : mci send failed" (`1`, for an empty `tr_key`); `OPSP0011` "invalid approval : " followed by the key that was sent (`1`); `OPSP8996` "ALREADY IN USE appkey" (`9`); `OPSP9999` "JSON PARSING ERROR : invalid json format" (`9`) | Measured (paper) | 2026-12-22 |
 | Errors that close the connection | After `OPSP0011`, `OPSP8996` and `OPSP9999` the server closes the connection. After the other errors the connection stays open | Measured (paper) | 2026-12-22 |
+| A wrong HTS ID | Subscribing to `H0STCNI9` with a `tr_key` that is not the HTS ID is answered with `rt_cd` `9`, `OPSP0017` "ERROR : htsid가잘못되었습니다" (the HTS ID is wrong), with `tr_id` `(null)` and an empty `tr_key`, and the server closes the connection | Measured (paper) | 2026-12-22 |
 | The invalid key error repeats the key | `msg1` of `OPSP0011` contains the connection key that was sent. The message must not reach a log or an error as is (ADR-0011) | Measured (paper) | 2026-12-22 |
 | Subscription limit per connection | 41, enforced by the server. The 42nd subscription is answered with `OPSP0008` and the connection stays open. The limit is shared by all `tr_id`s: with 41 trade subscriptions, an order book subscription is refused. Unsubscribing one frees one place | Measured (paper) | 2026-12-22 |
 | The limit in the official example | The example raises an error above 40 subscriptions before connecting | Official example | 2026-12-17 |
@@ -376,6 +382,24 @@ Measured on the paper server (`ws://ops.koreainvestment.com:31000`) with Samsung
 | Order book record | Symbol code, time `BSOP_HOUR` (`HHMMSS`, no date), `HOUR_CLS_CODE`, ask prices 1 to 10, bid prices 1 to 10, ask quantities 1 to 10, bid quantities 1 to 10, total quantities, after-hours totals, the expected trade fields and others. Unlike the REST response, prices come before quantities | Official example, Measured (paper) | 2026-12-22 |
 | Volume | In 25 seconds on one symbol: 78 trade messages and 115 order book messages | Measured (paper) | 2026-12-22 |
 | Encrypted messages | Order updates arrive encrypted with AES-256-CBC and Base64; the key and IV are in the subscription response | Official example | 2026-12-17 |
+
+### Order updates
+
+Measured on the paper server on 2026-12-22 (10:26–10:27) with `H0STCNI9`, while placing a limit buy, amending its price, cancelling it, and then a market buy and a market sell of 2 shares of `005930`.
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Subscribing | `tr_id` `H0STCNI9` (paper; `H0STCNI0` live is Official), `tr_key` the HTS ID: the login ID exactly as the KIS site shows it, including a leading symbol if it has one. One subscription covers every account and symbol of that ID | Measured (paper) | 2026-12-22 |
+| Encryption | The data message has the flag `1` and a base64 payload (192 characters for one record). It is AES-256-CBC with PKCS#7 padding; the key is the 32 characters of `output.key` and the IV the 16 characters of `output.iv` from the subscription response, each used as bytes as they are | Measured (paper) | 2026-12-22 |
+| Records per message | Always `001` | Measured (paper) | 2026-12-22 |
+| Fields per record | 23 after decryption, separated by `^`. The official example lists 26 columns | Measured (paper); Official example | 2026-12-22 |
+| Positions 0 to 3 | 0: the HTS ID. 1: the account number, 10 digits. 2: the order number, 10 digits with leading zeros. 3: the original order number on an amend or cancel, otherwise empty | Measured (paper) | 2026-12-22 |
+| Positions 4 to 8 | 4: `02` buy, `01` sell. 5: `0` new order, `1` amend, `2` cancel. 6: `00` limit, `01` market on the acceptance; `00` on the fill of a market order. 7: `0`. 8: the symbol code | Measured (paper) | 2026-12-22 |
+| Positions 9 and 10 | On an acceptance: the order quantity (10 digits) and the order price (9 digits; `000000000` for a market order and for a cancel). On a fill: the quantity and the price of that fill | Measured (paper) | 2026-12-22 |
+| Positions 11 to 16 | 11: the time, `HHMMSS`, with no date anywhere in the record. 12: `0` (refusal flag; a refusal was not seen). 13: `1` acceptance, `2` fill. 14: `1` on the acceptance of a new order, `2` on the acceptance of an amend or cancel and on fills. 15: the branch number, 5 digits. 16: the order quantity, 9 digits | Measured (paper) | 2026-12-22 |
+| Positions 17 to 22 | 17: the account holder's name. 18: `1Y`. 19: `10`. 20: empty. 21: the symbol name. 22: empty on an acceptance, `000000000` on a fill | Measured (paper) | 2026-12-22 |
+| What arrives when | Placing, amending and cancelling each produced one acceptance about when the REST response came. An amend and a cancel carry their own new order number at 2 and the order they target at 3. A market buy of 2 shares produced one acceptance and two fills of 1 share each; a market sell of 2 produced one acceptance and one fill of 2 | Measured (paper) | 2026-12-22 |
+| A refused order, a partial fill of a limit order, the live server, more than one account under one ID | | Unverified | |
 
 ### Keepalive
 
