@@ -190,10 +190,6 @@ impl Raw {
     }
 
     /// Where the next page of a paginated query starts, if it has one (KIWOOM-HTTP-36).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no paginated query is wired in yet")
-    )]
     pub(crate) fn next_page(&self) -> Option<&NextKey> {
         self.next.as_ref()
     }

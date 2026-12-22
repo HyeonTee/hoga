@@ -4,7 +4,7 @@ Notable changes to the crates of this repository. The crates share one version n
 
 ## Unreleased
 
-- `hoga-kiwoom`, a client for the REST API of Kiwoom Securities, is under way and not yet published. So far: the builder and modes, access tokens, a rate limiter per API, the account of a key (`Kiwoom::account`) and the quote (`Kiwoom::quote`, `Kiwoom::quote_on`)
+- `hoga-kiwoom`, a client for the REST API of Kiwoom Securities, is under way and not yet published. So far: the builder and modes, access tokens, a rate limiter per API, the account of a key (`Kiwoom::account`), the quote (`Kiwoom::quote`), the order book (`Kiwoom::order_book`) and daily to yearly and one-minute candles (`Kiwoom::candles`, `Kiwoom::minute_candles`), each for KRX, NXT or the consolidated feed
 
 ## 0.1.1 (2026-12-22)
 

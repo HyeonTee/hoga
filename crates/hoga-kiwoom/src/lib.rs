@@ -3,13 +3,15 @@
 //! [`Kiwoom`] is the client; create one with [`Kiwoom::builder`]. An app key of Kiwoom
 //! Securities belongs to one account, so the account methods take no account argument;
 //! [`Kiwoom::account`] reports which account the key belongs to. This version offers the quote
-//! ([`Kiwoom::quote`]).
+//! ([`Kiwoom::quote`]), the order book ([`Kiwoom::order_book`]) and candles
+//! ([`Kiwoom::candles`], [`Kiwoom::minute_candles`]).
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
 //! re-exported here. Depending on this crate alone is enough.
 //!
 //! The behaviour is defined by the specs in the repository's `docs/spec/`: `kiwoom-client.md`,
-//! `kiwoom-auth.md`, `kiwoom-http.md`, `kiwoom-account.md` and `kiwoom-quote.md`. A test named
+//! `kiwoom-auth.md`, `kiwoom-http.md`, `kiwoom-account.md`, `kiwoom-quote.md`,
+//! `kiwoom-order-book.md` and `kiwoom-candle.md`. A test named
 //! `kiwoom_quote_N` refers to requirement `KIWOOM-QUOTE-N` of the spec, and the other specs
 //! follow the same scheme.
 
@@ -24,17 +26,21 @@
 )]
 
 mod account;
+mod candle;
 mod client;
 mod credentials;
 mod environment;
 mod http;
 mod issue;
+mod kst;
+mod order_book;
 mod quote;
 #[cfg(test)]
 mod test_log;
 mod tokens;
 mod wire;
 
+pub use candle::{Candle, CandlePeriod, MinuteCandle};
 pub use client::{Kiwoom, KiwoomBuilder};
 pub use credentials::Credentials;
 pub use hoga_core::{
@@ -43,6 +49,7 @@ pub use hoga_core::{
     Priority, Quantity, QuoteSource, RateLimit, RateLimiter, Result, RetryPolicy, Routing, Secret,
     StoredToken, Symbol, TokenKey, TokenStore, Venue, WhenLimited, jiff, mode, rust_decimal,
 };
+pub use order_book::{Level, OrderBook};
 pub use quote::Quote;
 
 /// Types that represent the state of the builder.

@@ -1,7 +1,5 @@
 //! Quote query (`docs/spec/kiwoom-quote.md`).
 
-use std::str::FromStr;
-
 use hoga_core::{
     Error, ErrorKind, Market, Mode, Percent, Price, PriceChange, Quantity, QuoteSource, Result,
     Symbol, Venue,
@@ -10,10 +8,11 @@ use serde::Deserialize;
 
 use crate::client::Kiwoom;
 use crate::http::{Query, Request};
-use crate::wire::Text;
+use crate::wire::{Fields, Text};
 
 const PATH: &str = "/api/dostk/stkinfo";
 const API_ID: &str = "ka10001";
+const FIELDS: Fields = Fields("quote");
 
 /// The last price of one symbol and the summary that comes with it.
 ///
@@ -113,6 +112,18 @@ impl<M: Mode> Kiwoom<M> {
     }
 }
 
+impl<M: Mode> Kiwoom<M> {
+    /// Checks that the symbol exists and trades on the chosen venue, by asking for its quote.
+    ///
+    /// The candle queries answer a symbol that does not exist the same way as a range without
+    /// trading. They call this when they are about to return nothing, so that a mistyped
+    /// symbol is an error instead of an empty list.
+    pub(crate) async fn ensure_listed(&self, symbol: Symbol, source: QuoteSource) -> Result<()> {
+        let raw = self.query(request(symbol, source)?).await?;
+        raw.decode::<Wire<'_>>()?.check_code(symbol, source)
+    }
+}
+
 #[derive(serde::Serialize)]
 struct Body<'a> {
     stk_cd: &'a str,
@@ -190,86 +201,45 @@ struct Wire<'a> {
 }
 
 impl Wire<'_> {
-    fn into_quote(self, symbol: Symbol, source: QuoteSource) -> Result<Quote> {
-        // A missing symbol also gets a success response, with every field an empty string.
-        // Check the symbol code before any other field.
+    /// A missing symbol also gets a success response, with every field an empty string. The
+    /// symbol code is checked before any other field.
+    fn check_code(&self, symbol: Symbol, source: QuoteSource) -> Result<()> {
         match self.stk_cd.as_ref().and_then(Text::as_str) {
-            None | Some("") => {
-                return Err(Error::new(
-                    ErrorKind::NotFound,
-                    "no such symbol, or the symbol does not trade on the chosen venue",
-                ));
-            }
-            Some(code) if code != wire_code(symbol, source)? => {
-                return Err(Error::new(
-                    ErrorKind::Decode,
-                    "quote response: it is not for the requested symbol",
-                ));
-            }
-            Some(_) => {}
+            None | Some("") => Err(not_found()),
+            Some(code) if code != wire_code(symbol, source)? => Err(Error::new(
+                ErrorKind::Decode,
+                "quote response: it is not for the requested symbol",
+            )),
+            Some(_) => Ok(()),
         }
+    }
+
+    fn into_quote(self, symbol: Symbol, source: QuoteSource) -> Result<Quote> {
+        self.check_code(symbol, source)?;
 
         Ok(Quote {
             symbol,
             source,
-            price: price("cur_prc", &self.cur_prc)?,
-            change: signed("pred_pre", &self.pred_pre)?,
-            change_rate: signed("flu_rt", &self.flu_rt)?,
-            open: price("open_pric", &self.open_pric)?,
-            high: price("high_pric", &self.high_pric)?,
-            low: price("low_pric", &self.low_pric)?,
-            base_price: price("base_pric", &self.base_pric)?,
-            upper_limit: price("upl_pric", &self.upl_pric)?,
-            lower_limit: price("lst_pric", &self.lst_pric)?,
-            volume: plain("trde_qty", &self.trde_qty)?,
+            price: FIELDS.price("cur_prc", &self.cur_prc)?,
+            change: FIELDS.signed("pred_pre", &self.pred_pre)?,
+            change_rate: FIELDS.signed("flu_rt", &self.flu_rt)?,
+            open: FIELDS.price("open_pric", &self.open_pric)?,
+            high: FIELDS.price("high_pric", &self.high_pric)?,
+            low: FIELDS.price("low_pric", &self.low_pric)?,
+            base_price: FIELDS.price("base_pric", &self.base_pric)?,
+            upper_limit: FIELDS.price("upl_pric", &self.upl_pric)?,
+            lower_limit: FIELDS.price("lst_pric", &self.lst_pric)?,
+            volume: FIELDS.plain("trde_qty", &self.trde_qty)?,
         })
     }
 }
 
-/// Parses a price. Kiwoom prefixes a price with `+` or `-` to show its direction against the
-/// previous close. The prefix is not part of the value, so it is dropped (KIWOOM-QUOTE-12).
-fn price(name: &'static str, value: &Option<Text<'_>>) -> Result<Price> {
-    let text = text(value).map(|text| text.strip_prefix(['+', '-']).unwrap_or(text));
-    parse(name, text.filter(|text| starts_with_digit(text)))
-}
-
-/// Parses a value whose sign is part of it: the change and the change rate. A leading `+` is
-/// dropped and a leading `-` is kept.
-fn signed<T: FromStr>(name: &'static str, value: &Option<Text<'_>>) -> Result<T> {
-    let text = text(value).map(|text| text.strip_prefix('+').unwrap_or(text));
-    parse(
-        name,
-        text.filter(|text| starts_with_digit(text.strip_prefix('-').unwrap_or(text))),
-    )
-}
-
-/// Parses a value that carries no sign.
-fn plain<T: FromStr>(name: &'static str, value: &Option<Text<'_>>) -> Result<T> {
-    parse(name, text(value).filter(|text| starts_with_digit(text)))
-}
-
-fn text<'a>(value: &'a Option<Text<'_>>) -> Option<&'a str> {
-    value.as_ref().and_then(Text::as_str)
-}
-
-/// Whether the text begins with a digit, which rules out a second sign and blanks.
-fn starts_with_digit(text: &str) -> bool {
-    text.bytes()
-        .next()
-        .is_some_and(|byte| byte.is_ascii_digit())
-}
-
-/// Converts the text straight to a decimal type (ADR-0005). The error carries only the field's
-/// name.
-fn parse<T: FromStr>(name: &'static str, text: Option<&str>) -> Result<T> {
-    text.and_then(|text| text.parse().ok())
-        .ok_or_else(|| unreadable(name))
-}
-
-fn unreadable(name: &'static str) -> Error {
+/// The error for a symbol that does not exist or does not trade on the chosen venue. Kiwoom
+/// Securities does not tell the two apart.
+pub(crate) fn not_found() -> Error {
     Error::new(
-        ErrorKind::Decode,
-        format!("quote response: field `{name}` is missing or unreadable"),
+        ErrorKind::NotFound,
+        "no such symbol, or the symbol does not trade on the chosen venue",
     )
 }
 

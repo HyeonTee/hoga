@@ -8,7 +8,10 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::marker::PhantomData;
+use std::str::FromStr;
 
+use hoga_core::{Error, ErrorKind, Price};
+use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 /// A field that keeps its value if it is a string, and otherwise only the fact that it was
@@ -87,6 +90,158 @@ impl<'de: 'a, 'a> Visitor<'de> for TextVisitor<'a> {
         while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
         Ok(Text(None))
     }
+}
+
+/// A field that is read as `T` if it is a JSON object, and otherwise keeps only the fact that
+/// it was not an object.
+///
+/// Every field of `T` must be a type that cannot fail, like [`Text`]. Then parsing cannot fail
+/// as long as the value is an object.
+#[derive(Debug)]
+pub(crate) enum Object<T> {
+    /// It was an object.
+    Present(T),
+    /// It was not an object.
+    NotObject,
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(ObjectVisitor(PhantomData))
+    }
+}
+
+struct ObjectVisitor<T>(PhantomData<fn() -> T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+    type Value = Object<T>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Object<T>, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(map)).map(Object::Present)
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Object<T>, D::Error> {
+        Object::deserialize(deserializer)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Object<T>, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Object::NotObject)
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Object<T>, E> {
+        Ok(Object::NotObject)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Object<T>, E> {
+        Ok(Object::NotObject)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Object<T>, E> {
+        Ok(Object::NotObject)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Object<T>, E> {
+        Ok(Object::NotObject)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Object<T>, E> {
+        Ok(Object::NotObject)
+    }
+
+    fn visit_unit<E>(self) -> Result<Object<T>, E> {
+        Ok(Object::NotObject)
+    }
+
+    fn visit_none<E>(self) -> Result<Object<T>, E> {
+        Ok(Object::NotObject)
+    }
+}
+
+/// Reads the fields of one kind of response. `what` names the response in error messages
+/// ("quote", "order book" and so on). The errors carry the name of the field and never its
+/// value.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Fields(pub(crate) &'static str);
+
+impl Fields {
+    /// Parses a price. Kiwoom Securities prefixes a price with `+` or `-` to show its
+    /// direction against the previous close. The prefix is not part of the value, so one is
+    /// dropped, and the result is never negative.
+    pub(crate) fn price(self, name: &str, value: &Option<Text<'_>>) -> hoga_core::Result<Price> {
+        let text = text(value).map(|text| text.strip_prefix(['+', '-']).unwrap_or(text));
+        self.parse(name, text.filter(|text| starts_with_digit(text)))
+    }
+
+    /// Parses a value whose sign is part of it, such as a change from the previous close. A
+    /// leading `+` is dropped and a leading `-` is kept.
+    pub(crate) fn signed<T: FromStr>(
+        self,
+        name: &str,
+        value: &Option<Text<'_>>,
+    ) -> hoga_core::Result<T> {
+        let text = text(value).map(|text| text.strip_prefix('+').unwrap_or(text));
+        self.parse(
+            name,
+            text.filter(|text| starts_with_digit(text.strip_prefix('-').unwrap_or(text))),
+        )
+    }
+
+    /// Parses a value that carries no sign.
+    pub(crate) fn plain<T: FromStr>(
+        self,
+        name: &str,
+        value: &Option<Text<'_>>,
+    ) -> hoga_core::Result<T> {
+        self.parse(name, text(value).filter(|text| starts_with_digit(text)))
+    }
+
+    /// Parses an unsigned whole number that Kiwoom Securities reports in millions, as the
+    /// number itself. The digits are extended instead of multiplied, so nothing can overflow
+    /// unnoticed.
+    pub(crate) fn millions<T: FromStr>(
+        self,
+        name: &str,
+        value: &Option<Text<'_>>,
+    ) -> hoga_core::Result<T> {
+        let whole = text(value)
+            .filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
+            .map(|text| format!("{text}000000"));
+        self.parse(name, whole.as_deref())
+    }
+
+    /// Converts the text straight to a decimal type (ADR-0005).
+    fn parse<T: FromStr>(self, name: &str, text: Option<&str>) -> hoga_core::Result<T> {
+        text.and_then(|text| text.parse().ok())
+            .ok_or_else(|| self.unreadable(name))
+    }
+
+    /// The error for a field that is missing or cannot be read.
+    pub(crate) fn unreadable(self, name: &str) -> Error {
+        Error::new(
+            ErrorKind::Decode,
+            format!(
+                "{} response: field `{name}` is missing or unreadable",
+                self.0
+            ),
+        )
+    }
+}
+
+/// The value of a field, if it was a string.
+pub(crate) fn text<'a>(value: &'a Option<Text<'_>>) -> Option<&'a str> {
+    value.as_ref().and_then(Text::as_str)
+}
+
+/// Whether the text begins with a digit, which rules out a second sign and blanks.
+fn starts_with_digit(text: &str) -> bool {
+    text.bytes()
+        .next()
+        .is_some_and(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(test)]

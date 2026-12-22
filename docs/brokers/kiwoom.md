@@ -145,6 +145,11 @@ Nothing in this document has been measured on the live server yet.
 | Order book | `ka10004` at `/api/dostk/mrkcond`. Ten levels per side as flat fields, plus `bid_req_base_tm` | Measured (paper) | 2026-12-22 |
 | Order book time | `bid_req_base_tm` was `144039`, a time (`HHmmss`). The guide describes it as `YYYYMMDD` | Measured (paper), differs from Official | 2026-12-22 |
 | Order book field names | The best level is named differently from the rest: `sel_fpr_bid`/`sel_fpr_req` and `buy_fpr_bid`/`buy_fpr_req`, then `sel_2th_pre_bid` to `sel_10th_pre_bid` | Official | 2026-12-22 |
+| Order book by venue | The same `stk_cd` suffixes as the quote (`_NX`, `_AL`). The response has no `stk_cd`, so it does not say which symbol it is for | Measured (paper) | 2026-12-22 |
+| Order book prices | Signed with the direction prefix (`-179000`). Quantities and the totals `tot_sel_req`, `tot_buy_req` are unsigned | Measured (paper) | 2026-12-22 |
+| Order book fields that share a prefix | `sel_2th_pre_req_pre` to `sel_10th_pre_req_pre` and `sel_1th_pre_req_pre` (changes of the quantities), `tot_sel_req_jub_pre`, `ovt_sel_req`, and the same for `buy` | Measured (paper) | 2026-12-22 |
+| Unfilled order book levels | Price `0` and quantity `0`. At 15:38 the NXT and consolidated books of `005930` held 3 levels per side. At about 15:45 the KRX book held none and both totals were `0` | Measured (paper) | 2026-12-22 |
+| Order book of an unknown symbol | `999999` and `0000J0_NX` came back as a success with every field an empty string, `bid_req_base_tm` included | Measured (paper) | 2026-12-22 |
 
 ## Candles
 
@@ -159,6 +164,17 @@ Nothing in this document has been measured on the live server yet.
 | Minute prices | Signed (`cur_prc` `-178400`). `cntr_tm` is `YYYYMMDDHHmmss` | Measured (paper) | 2026-12-22 |
 | Fields beyond the guide | Rows also carried `upd_stkpc_tp`, `upd_rt` and, for minutes, `acc_trde_qty` | Measured (paper) | 2026-12-22 |
 | Second daily page | Sending `cont-yn: Y` and the `next-key` with the same body returned the next 600 rows with no overlap: the first page ended at `20240705`, the second ran from `20240704` to `20220125` and offered a further `next-key` | Measured (paper) | 2026-12-22 |
+| Weekly, monthly and yearly requests | The same body as daily. Lists `stk_stk_pole_chart_qry` (300 rows a page), `stk_mth_pole_chart_qry` (240) and `stk_yr_pole_chart_qry` (30). Rows have the daily fields; yearly rows lack `pred_pre` | Measured (paper) | 2026-12-22 |
+| Turnover unit | `trde_prica` is in millions of won in the daily response and in won in the weekly, monthly and yearly ones | Measured (paper) | 2026-12-22 |
+| Date of a weekly, monthly or yearly row | `dt` is the first trading day of the period: `20261214` for a week, `20261201` for a month, `20260102` for a year. KIS gives the last trading day for months and years | Measured (paper) | 2026-12-22 |
+| Weekly row cut off at `base_dt` | The row of the week of 2026-12-14 had a different volume with `base_dt` `20261215` than with `20261218`: it holds the trading up to `base_dt`. Monthly (`base_dt` `20261105`) and yearly (`20250601`) rows held the whole period | Measured (paper) | 2026-12-22 |
+| `stk_cd` in a candle response | Echoes the request, suffix included, even for an unknown symbol | Measured (paper) | 2026-12-22 |
+| `base_dt` on a day without trading | A weekend returns rows from the trading day before. A future day up to `20261231` was answered like today; `20270104` got the empty row | Measured (paper) | 2026-12-22 |
+| No data | One row with every field an empty string, and `cont-yn` `N`. The same for an unknown symbol (`999999`), an untraded venue (`0000J0_NX`) and a `base_dt` before any data (`19700101`), so the three cannot be told apart | Measured (paper) | 2026-12-22 |
+| Candles by venue | `_NX` daily rows went back to `20250324` (429 rows, no next page). `_AL` daily rows page with a `next-key` | Measured (paper) | 2026-12-22 |
+| Minute `cntr_tm` | The start of the minute. On KRX code `005930`: first `090000`, last regular `151900`, then `153000` (closing auction) and `153500`; 2026-12-18 had 622 rows up to `195900` | Measured (paper) | 2026-12-22 |
+| Minute `base_dt` | The newest day wanted. A Saturday or tomorrow falls back to the latest trading day. Paging with the `next-key` continues into earlier days. `20251222`, one year back, returned data | Measured (paper) | 2026-12-22 |
+| Daily close against KIS | For KRX `005930` on 2026-12-18 Kiwoom's daily row closed at `177800` and KIS's at `178100`, both on paper servers. The reason is not known | Measured (paper) | 2026-12-22 |
 | How far back each query reaches | | Unverified | |
 
 ## Symbol list
@@ -208,3 +224,6 @@ Nothing in this document has been measured on the live server yet.
 - The sign prefix must be stripped when parsing prices, and must not be read as a negative number.
 - The rate limiter needs a bucket per API ID, not one per key.
 - The paper server accepted every call only at one call per second per API, so that is the default for paper until the live limits are measured.
+- A candle query that comes back empty cannot tell a missing symbol from a range without trading, so `hoga-kiwoom` asks for the quote before returning an empty list ([kiwoom-candle](../spec/kiwoom-candle.md)).
+- The date of a monthly or yearly candle is the first trading day here and the last at KIS. The common interface has to state which one a `Candle` carries, or convert.
+- Daily turnover loses its last six digits. The common `Candle` has to say that turnover can be coarser than one won.

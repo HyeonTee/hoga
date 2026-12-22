@@ -74,6 +74,8 @@ What must be answered before implementation. This section must be empty when the
 | [kiwoom-client.md](kiwoom-client.md) | Draft |
 | [kiwoom-account.md](kiwoom-account.md) | Draft |
 | [kiwoom-quote.md](kiwoom-quote.md) | Draft |
+| [kiwoom-order-book.md](kiwoom-order-book.md) | Draft |
+| [kiwoom-candle.md](kiwoom-candle.md) | Draft |
 | [core-token-store.md](core-token-store.md) | Implemented |
 | [core-mode.md](core-mode.md) | Implemented |
 | [core-error.md](core-error.md) | Implemented |
