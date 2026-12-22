@@ -2,7 +2,7 @@
 
 Notable changes to the crates of this repository. The crates share one version number and follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change the public API.
 
-## Unreleased
+## 0.1.1 (2026-12-22)
 
 - `Kis::symbols` returns every symbol listed on KOSPI, KOSDAQ and KONEX with its name, standard code, kind and whether it trades on NXT. It is behind the `symbols` feature, which is on by default
 - A token refresh that fails while the current token still works is not started again by every request; the next attempt comes 61 seconds later

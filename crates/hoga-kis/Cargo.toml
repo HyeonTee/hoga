@@ -1,6 +1,6 @@
 [package]
 name = "hoga-kis"
-version = "0.1.0"
+version = "0.1.1"
 description = "Async client for the Korea Investment & Securities (KIS, 한국투자증권) Open API: quotes, orders and realtime data. Part of hoga."
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
-hoga-core = { path = "../hoga-core", version = "0.1.0" }
+hoga-core = { path = "../hoga-core", version = "0.1.1" }
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
