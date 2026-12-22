@@ -120,6 +120,23 @@ Measured on the paper server on 2026-12-17 at 16:20 (after the market close).
 | Wrong product code (`99`) | Same as a normal response. The paper server appears not to check the product code | Measured (paper); the interpretation is an inference | 2026-12-20 |
 | Response time | 0.05–0.09 s (outside market hours, 4 calls) | Measured (paper) | 2026-12-20 |
 
+### Buying power query
+
+Measured on the paper server on 2026-12-22 (10:45), market hours.
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Request | `GET /uapi/domestic-stock/v1/trading/inquire-psbl-order`, `tr_id` paper `VTTC8908R` (live `TTTC8908R`). Query: `CANO`, `ACNT_PRDT_CD`, `PDNO`, `ORD_UNPR`, `ORD_DVSN` (`00` limit, `01` market), `CMA_EVLU_AMT_ICLD_YN`, `OVRS_ICLD_YN` | Paper is Measured, live is Official | 2026-12-22 |
+| Required fields | Leaving out `CMA_EVLU_AMT_ICLD_YN` and `OVRS_ICLD_YN` gets HTTP 200, `rt_cd` `2`, `OPSQ2001` "ERROR : INPUT_FIELD_NAME CMA_EVLU_AMT_ICLD_YN". `Y` and `N` gave the same answer on this account | Measured (paper) | 2026-12-22 |
+| Response | `output` is one object of 12 fields, all integers as text: `ord_psbl_cash`, `ord_psbl_sbst`, `ruse_psbl_amt`, `fund_rpch_chgs`, `psbl_qty_calc_unpr`, `nrcvb_buy_amt`, `nrcvb_buy_qty`, `max_buy_amt`, `max_buy_qty`, `cma_evlu_amt`, `ovrs_re_use_amt_wcrc`, `ord_psbl_frcr_amt_wcrc`. The header `tr_cont` is `E` | Measured (paper) | 2026-12-22 |
+| Meaning of the fields | `nrcvb_buy_amt` and `nrcvb_buy_qty`: what can be bought without margin buying (미수). `max_buy_amt` and `max_buy_qty`: the most that can be bought with it | Official example | 2026-12-22 |
+| The price the quantity is worked out with | `psbl_qty_calc_unpr`. For a limit order it equals `ORD_UNPR`. For a market order it is the upper price limit (`241000` for `005930`), whether `ORD_UNPR` is `0` or empty | Measured (paper) | 2026-12-22 |
+| A limit order with a price of 0 | Answered with a price of KIS's own choosing (`184000`, which was neither the last price, the open nor a price limit) | Measured (paper) | 2026-12-22 |
+| The quantities | `nrcvb_buy_qty` 40 at `241000` with `nrcvb_buy_amt` `9818546`: the amount divided by the price, rounded down. `max_buy_qty` was 206, about five times as many. For the ETF `069500` the amounts themselves differed slightly (`9818486`, `33207183`), so the amounts depend on the symbol | Measured (paper) | 2026-12-22 |
+| `nrcvb_buy_amt` and `ord_psbl_cash` | `nrcvb_buy_amt` (`9818546`) was larger than `ord_psbl_cash` (`9770836`); `ruse_psbl_amt` was `83295`. How they relate was not worked out | Measured (paper) | 2026-12-22 |
+| No symbol, or a symbol that does not exist | `PDNO` empty or `000000`: `rt_cd` `0`, the amounts as usual, and `psbl_qty_calc_unpr`, `nrcvb_buy_qty` and `max_buy_qty` all `0`. `max_buy_amt` was half its value for `005930` | Measured (paper) | 2026-12-22 |
+| Outside market hours; a halted symbol; the live server | | Unverified | |
+
 ## Rate limits
 
 | Fact | Value | Confidence | Verified on | Source |
@@ -232,6 +249,21 @@ The source for the request format is `examples_llm/domestic_stock/inquire_daily_
 | Page size | 15 rows | Measured (paper) | 2026-12-21 |
 | Continuation | With 18 orders, the first page has 15 rows, `tr_cont` `F`, `msg_cd` `20312000`. `ctx_area_nk100` is 15 characters padded with spaces to 100, and `ctx_area_fk100` is 100 spaces. Requesting again with the request header `tr_cont: N` and the two position values returns the remaining 3 rows and `tr_cont` `D`. The result is the same when the spaces are trimmed from the position values, and when only the position values are sent without the `tr_cont` header | Measured (paper) | 2026-12-21 |
 | Query timeout | In one of some 20 queries, no response arrived within 10 seconds | Measured (paper) | 2026-12-21 |
+
+## Market calendar
+
+Measured on the live server on 2026-12-22 with three requests. KIS asks for this query to be called about once a day, since the calendar rarely changes (Official).
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Request | `GET /uapi/domestic-stock/v1/quotations/chk-holiday`, `tr_id` `CTCA0903R`. Query: `BASS_DT` (`YYYYMMDD`), `CTX_AREA_NK`, `CTX_AREA_FK` | Official example, Measured (live) | 2026-12-22 |
+| Paper server | Not supported: HTTP 500, `rt_cd` `1`, `EGW02006` "모의투자 TR 이 아닙니다." (not a paper trading TR) | Measured (paper) | 2026-12-22 |
+| Response | `output` is an array of 24 objects, one per calendar day, starting at `BASS_DT` and going forward, weekends included. A past `BASS_DT` (`20260101`) works the same way | Measured (live) | 2026-12-22 |
+| Fields of a day | `bass_dt` (`YYYYMMDD`); `wday_dvsn_cd` (`01` Sunday to `07` Saturday); `bzdy_yn`, `tr_day_yn`, `opnd_yn`, `sttl_day_yn`, each `Y` or `N` | Measured (live) | 2026-12-22 |
+| Meaning of the flags | `bzdy_yn` business day, `tr_day_yn` trading day, `opnd_yn` the market opens (orders can be placed), `sttl_day_yn` settlement day. To know whether orders can be placed, read `opnd_yn` | Official | 2026-12-22 |
+| What the flags looked like | Weekends and public holidays (2026-12-25, 2027-01-01): `bzdy_yn`, `opnd_yn` and `sttl_day_yn` `N`. 2026-12-31, the year-end closing day: `bzdy_yn` `Y` but `opnd_yn` and `sttl_day_yn` `N`. `tr_day_yn` was `Y` on every one of the 72 days seen, weekends included | Measured (live) | 2026-12-22 |
+| Continuation | Every response had the header `tr_cont` `M` and the message `KIOK0500` (more to come). `ctx_area_fk` is the `BASS_DT` asked for and `ctx_area_nk` the last date of the page, each padded with spaces to 20 characters. Sending them back with the request header `tr_cont` `N` returned the next 24 days. There is no last page: the calendar goes on | Measured (live) | 2026-12-22 |
+| How far ahead the calendar is filled in correctly | | Unverified | |
 
 ## Quote
 

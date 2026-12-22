@@ -16,6 +16,8 @@ Type names here are a direction and are settled when the spec is written. Update
 | 체결 통보 | Order update: the realtime notice that my order was accepted, filled, amended, cancelled or rejected | `OrderUpdate` |
 | 잔고 | Balance: the account's cash and valuation | `Balance` |
 | 잔고 | Position: a holding (broker screens often call this 잔고 too) | `Position` |
+| 매수 가능 | Buying power: how much of a symbol an account can buy now, as an amount and a quantity | `BuyingPower` |
+| 미수 | Margin buying: buying more than the cash covers. The rest must be paid by the settlement date. Not the same as a credit loan (신용) | `BuyingPower::margin_amount`, `margin_quantity` |
 | 포트폴리오 | Portfolio: one account's balance and positions seen at the same moment | `Portfolio` |
 | 시장 | Market: the country-level market a symbol belongs to | `Market` |
 | 시장 | Venue: the exchange where an order is executed | `Venue` |

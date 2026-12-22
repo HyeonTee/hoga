@@ -10,7 +10,7 @@
 | Status | Requirements |
 |---|---|
 | Implemented | KIS-PORTFOLIO-1~9, 10~17, 20~22 |
-| Not implemented | Orderable amount query, order history and fill history queries, KIS-specific details (the remaining response fields) |
+| Not implemented | Fill history query, KIS-specific details (the remaining response fields) |
 
 ## Scope
 
@@ -20,7 +20,7 @@ Covers:
 
 Does not cover:
 
-- Orderable amount, order history, fill history. Each has its own spec.
+- Buying power ([kis-buying-power](kis-buying-power.md)), order history ([kis-order](kis-order.md)), fill history. Each has its own spec.
 - The remaining response fields (previous-day and same-day traded amounts, loans, stock lending, margin rate and so on). These are left for a separate KIS-specific query.
 - Overseas stocks, futures and options, and the dedicated queries for pension accounts.
 

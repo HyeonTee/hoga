@@ -24,6 +24,7 @@
     )
 )]
 
+mod buying_power;
 mod candle;
 mod client;
 mod credentials;
@@ -41,6 +42,7 @@ mod test_log;
 mod tokens;
 mod wire;
 
+pub use buying_power::BuyingPower;
 pub use candle::{Candle, CandlePeriod, MinuteCandle};
 pub use client::{Kis, KisBuilder};
 pub use credentials::Credentials;

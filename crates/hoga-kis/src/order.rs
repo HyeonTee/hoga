@@ -515,7 +515,7 @@ fn place_request(site: Site, account: &AccountId, order: &Order) -> Result<Reque
 ///
 /// A value keeps the scale it was written with, so a price read from the balance query as
 /// `178500.0000` would otherwise be sent with the four zeros.
-fn plain(value: Decimal) -> String {
+pub(crate) fn plain(value: Decimal) -> String {
     value.normalize().to_string()
 }
 
