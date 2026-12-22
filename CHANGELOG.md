@@ -2,7 +2,7 @@
 
 Notable changes to the crates of this repository. The crates share one version number and follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change the public API.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-22)
 
 The first release: `hoga-kis`, a client for the Open API of Korea Investment & Securities (KIS), and `hoga-core`, the foundation types it is built on.
 
