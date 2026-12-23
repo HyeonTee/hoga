@@ -71,6 +71,8 @@ struct Inner {
     tokens: Tokens,
     token_key: TokenKey,
     base_url: BaseUrl,
+    /// What the realtime connection needs from this client.
+    realtime: Arc<crate::realtime::Seed>,
 }
 
 impl Kiwoom<Paper> {
@@ -153,6 +155,11 @@ impl Kiwoom<LiveTrading> {
 }
 
 impl<M: Mode> Kiwoom<M> {
+    /// What the realtime connection needs from this client.
+    pub(crate) fn realtime_seed(&self) -> Arc<crate::realtime::Seed> {
+        Arc::clone(&self.inner.realtime)
+    }
+
     /// Sends a query. The modules that implement features use it.
     pub(crate) async fn query(&self, request: Request<Query>) -> Result<Raw> {
         self.inner.transport.query_raw(request).await
@@ -645,6 +652,7 @@ impl<M: Mode> KiwoomBuilder<M, HasCredentials, HasTokenStore> {
         // request can go out without a token.
 
         let issuer = HttpIssuer::new(&config, keys.clone(), Arc::clone(&clock))?;
+        let realtime_clock = Arc::clone(&clock);
         let tokens = Tokens::shared(
             &shared_key,
             &keys,
@@ -658,6 +666,13 @@ impl<M: Mode> KiwoomBuilder<M, HasCredentials, HasTokenStore> {
             },
         )?;
         let transport = Transport::new(&config, Arc::new(tokens.clone()), Arc::new(limiter))?;
+        let realtime = Arc::new(crate::realtime::Seed {
+            connect_timeout: config.connect_timeout,
+            tokens: Arc::new(tokens.clone()),
+            clock: realtime_clock,
+            site,
+            token_key: token_key.clone(),
+        });
 
         Ok(Kiwoom {
             inner: Arc::new(Inner {
@@ -665,6 +680,7 @@ impl<M: Mode> KiwoomBuilder<M, HasCredentials, HasTokenStore> {
                 tokens,
                 token_key,
                 base_url,
+                realtime,
             }),
             mode: PhantomData,
         })

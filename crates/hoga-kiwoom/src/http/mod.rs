@@ -730,7 +730,7 @@ pub(crate) fn client_builder(config: &HttpConfig) -> Result<reqwest::ClientBuild
 
 /// The rustls configuration. The crypto provider is `ring` and the trusted certificates are
 /// the bundled list (ADR-0012).
-fn tls_config() -> Result<rustls::ClientConfig> {
+pub(crate) fn tls_config() -> Result<rustls::ClientConfig> {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };

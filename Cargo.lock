@@ -422,6 +422,8 @@ dependencies = [
 name = "hoga-kiwoom"
 version = "0.1.1"
 dependencies = [
+ "futures-core",
+ "futures-util",
  "hoga-core",
  "jiff",
  "reqwest",
@@ -430,6 +432,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
  "url",

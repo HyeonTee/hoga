@@ -69,6 +69,22 @@ pub(crate) fn on(date: Date, time: &str) -> Option<Timestamp> {
     KST.to_timestamp(date.to_datetime(time)).ok()
 }
 
+/// Reads `HHmmss` as the instant at that time on the given Korean date. Returns `None` when
+/// the text is not six digits or the time does not exist.
+pub(crate) fn at(date: Date, time: &str) -> Option<Timestamp> {
+    if !digits(time, 6) {
+        return None;
+    }
+    let time = Time::new(
+        time.get(0..2)?.parse().ok()?,
+        time.get(2..4)?.parse().ok()?,
+        time.get(4..6)?.parse().ok()?,
+        0,
+    )
+    .ok()?;
+    KST.to_timestamp(date.to_datetime(time)).ok()
+}
+
 /// Whether the text is exactly `length` ASCII digits.
 fn digits(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit())
@@ -123,6 +139,21 @@ mod tests {
             "09:37:3x",
         ] {
             assert_eq!(on(day, bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_compact_time_of_day_is_read_on_a_korean_date() {
+        let date = Date::new(2026, 12, 23).unwrap();
+        // 17:06:41 in Korea is 08:06:41 UTC.
+        assert_eq!(
+            at(date, "170641").unwrap().to_string(),
+            "2026-12-23T08:06:41Z"
+        );
+        for wrong in [
+            "", "17064", "1706411", "17:06:41", "250000", "126000", "12006a",
+        ] {
+            assert!(at(date, wrong).is_none(), "{wrong}");
         }
     }
 

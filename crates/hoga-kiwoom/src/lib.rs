@@ -1,4 +1,4 @@
-//! Client for the Kiwoom Securities REST API.
+//! Client for the Kiwoom Securities REST and realtime APIs.
 //!
 //! [`Kiwoom`] is the client; create one with [`Kiwoom::builder`]. An app key of Kiwoom
 //! Securities belongs to one account, so the account methods take no account argument;
@@ -8,7 +8,8 @@
 //! ([`Kiwoom::buying_power`]), the balance and positions ([`Kiwoom::portfolio`]), the list
 //! of listed symbols ([`Kiwoom::symbols`]), and orders: placing, amending and cancelling
 //! ([`Kiwoom::place`], [`Kiwoom::amend`], [`Kiwoom::cancel`]) and today's orders
-//! ([`Kiwoom::orders`], [`Kiwoom::find_orders`]).
+//! ([`Kiwoom::orders`], [`Kiwoom::find_orders`]). Realtime trades and order books come over
+//! one WebSocket connection ([`Kiwoom::realtime`]).
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
 //! re-exported here. Depending on this crate alone is enough.
@@ -16,8 +17,9 @@
 //! The behaviour is defined by the specs in the repository's `docs/spec/`: `kiwoom-client.md`,
 //! `kiwoom-auth.md`, `kiwoom-http.md`, `kiwoom-account.md`, `kiwoom-quote.md`,
 //! `kiwoom-order-book.md`, `kiwoom-candle.md`, `kiwoom-buying-power.md`,
-//! `kiwoom-portfolio.md`, `kiwoom-symbols.md` and `kiwoom-order.md`. A test named `kiwoom_quote_N` refers to requirement `KIWOOM-QUOTE-N` of the spec, and the other specs
-//! follow the same scheme.
+//! `kiwoom-portfolio.md`, `kiwoom-symbols.md`, `kiwoom-order.md` and `kiwoom-realtime.md`. A
+//! test named `kiwoom_quote_N` refers to requirement `KIWOOM-QUOTE-N` of the spec, and the
+//! other specs follow the same scheme.
 
 #![cfg_attr(
     test,
@@ -42,6 +44,7 @@ mod order;
 mod order_book;
 mod portfolio;
 mod quote;
+mod realtime;
 mod symbols;
 #[cfg(test)]
 mod test_log;
@@ -62,6 +65,7 @@ pub use order::{Order, OrderBuilder, OrderKind, OrderRecord, OrderRef, OrderType
 pub use order_book::{Level, OrderBook};
 pub use portfolio::{Balance, Portfolio, Position};
 pub use quote::Quote;
+pub use realtime::{Gap, Realtime, RealtimeBuilder, Subscription, Trade, Update, WhenFull};
 pub use symbols::{ListedSymbol, Listing, SecurityKind, TradingWarning};
 
 /// Types that represent the state of the builder.

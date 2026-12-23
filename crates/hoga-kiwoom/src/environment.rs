@@ -48,6 +48,22 @@ impl Site {
         }
     }
 
+    /// The official address of the realtime connection (KIWOOM-RT-3).
+    pub(crate) const fn realtime_url(self) -> &'static str {
+        match self {
+            Self::Paper => "wss://mockapi.kiwoom.com:10000/api/dostk/websocket",
+            Self::Live => "wss://api.kiwoom.com:10000/api/dostk/websocket",
+        }
+    }
+
+    /// The host of the official realtime address.
+    pub(crate) const fn realtime_host(self) -> &'static str {
+        match self {
+            Self::Paper => "mockapi.kiwoom.com",
+            Self::Live => "api.kiwoom.com",
+        }
+    }
+
     /// The other environment.
     pub(crate) const fn other(self) -> Self {
         match self {

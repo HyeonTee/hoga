@@ -14,7 +14,7 @@ use crate::http::test_server::{FakeServer, Reply};
 use crate::test_log::capture_log;
 
 pub(crate) const APP_SECRET: &str = "app-secret-that-must-never-be-logged";
-const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature";
+pub(crate) const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.token-body.signature";
 
 const BAD_SECRET: &str = r#"{"return_msg":"인증에 실패했습니다[8001:App Key와 Secret Key 검증에 실패했습니다]","return_code":3}"#;
 const ISSUE_LIMITED: &str = r#"{"return_msg":"허용된 요청 개수를 초과하였습니다[1700:허용된 API 요청 개수를 초과하였습니다. 유량=au10001, API ID={1}]","return_code":"5"}"#;
