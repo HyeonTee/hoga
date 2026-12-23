@@ -5,8 +5,10 @@
 //! [`Kiwoom::account`] reports which account the key belongs to. This version offers the quote
 //! ([`Kiwoom::quote`]), the order book ([`Kiwoom::order_book`]), candles
 //! ([`Kiwoom::candles`], [`Kiwoom::minute_candles`]), buying power
-//! ([`Kiwoom::buying_power`]), the balance and positions ([`Kiwoom::portfolio`]) and the list
-//! of listed symbols ([`Kiwoom::symbols`]).
+//! ([`Kiwoom::buying_power`]), the balance and positions ([`Kiwoom::portfolio`]), the list
+//! of listed symbols ([`Kiwoom::symbols`]), and orders: placing, amending and cancelling
+//! ([`Kiwoom::place`], [`Kiwoom::amend`], [`Kiwoom::cancel`]) and today's orders
+//! ([`Kiwoom::orders`], [`Kiwoom::find_orders`]).
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
 //! re-exported here. Depending on this crate alone is enough.
@@ -14,7 +16,7 @@
 //! The behaviour is defined by the specs in the repository's `docs/spec/`: `kiwoom-client.md`,
 //! `kiwoom-auth.md`, `kiwoom-http.md`, `kiwoom-account.md`, `kiwoom-quote.md`,
 //! `kiwoom-order-book.md`, `kiwoom-candle.md`, `kiwoom-buying-power.md`,
-//! `kiwoom-portfolio.md` and `kiwoom-symbols.md`. A test named `kiwoom_quote_N` refers to requirement `KIWOOM-QUOTE-N` of the spec, and the other specs
+//! `kiwoom-portfolio.md`, `kiwoom-symbols.md` and `kiwoom-order.md`. A test named `kiwoom_quote_N` refers to requirement `KIWOOM-QUOTE-N` of the spec, and the other specs
 //! follow the same scheme.
 
 #![cfg_attr(
@@ -56,7 +58,7 @@ pub use hoga_core::{
     Priority, Quantity, QuoteSource, RateLimit, RateLimiter, Result, RetryPolicy, Routing, Secret,
     StoredToken, Symbol, TokenKey, TokenStore, Venue, WhenLimited, jiff, mode, rust_decimal,
 };
-pub use order::OrderType;
+pub use order::{Order, OrderBuilder, OrderKind, OrderRecord, OrderRef, OrderType, Side};
 pub use order_book::{Level, OrderBook};
 pub use portfolio::{Balance, Portfolio, Position};
 pub use quote::Quote;

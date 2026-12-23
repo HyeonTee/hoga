@@ -52,6 +52,23 @@ pub(crate) fn instant(text: &str) -> Option<(Date, Timestamp)> {
     Some((date, at))
 }
 
+/// The Korean date at the given instant.
+pub(crate) fn today(now: Timestamp) -> Date {
+    KST.to_datetime(now).date()
+}
+
+/// Reads `HH:mm:ss` as the instant at that time on the given Korean date. Returns `None` when
+/// the text has another shape or the time does not exist.
+pub(crate) fn on(date: Date, time: &str) -> Option<Timestamp> {
+    let mut parts = time.split(':');
+    let mut part = || parts.next().filter(|part| digits(part, 2))?.parse().ok();
+    let time = Time::new(part()?, part()?, part()?, 0).ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    KST.to_timestamp(date.to_datetime(time)).ok()
+}
+
 /// Whether the text is exactly `length` ASCII digits.
 fn digits(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit())
@@ -79,6 +96,33 @@ mod tests {
             "+0261221",
         ] {
             assert_eq!(date(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_time_of_day_is_read_on_a_korean_date() {
+        let day = Date::new(2026, 12, 23).unwrap();
+        let at = on(day, "09:37:37").unwrap();
+
+        assert_eq!(at.to_string(), "2026-12-23T00:37:37Z");
+        assert_eq!(today(at), day);
+        // Early in the Korean morning it is still the day before in UTC.
+        assert_eq!(today("2026-12-22T15:00:00Z".parse().unwrap()), day);
+        assert_eq!(
+            today("2026-12-22T14:59:59Z".parse().unwrap()),
+            Date::new(2026, 12, 22).unwrap()
+        );
+        for bad in [
+            "",
+            "093737",
+            "09:37",
+            "09:37:37:00",
+            "24:00:00",
+            "09:60:00",
+            "9:37:37",
+            "09:37:3x",
+        ] {
+            assert_eq!(on(day, bad), None, "{bad}");
         }
     }
 

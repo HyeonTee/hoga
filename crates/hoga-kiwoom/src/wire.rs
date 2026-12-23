@@ -10,7 +10,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::str::FromStr;
 
-use hoga_core::{Error, ErrorKind, Price};
+use hoga_core::{Error, ErrorKind, Price, Symbol};
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
@@ -235,6 +235,16 @@ impl Fields {
 /// The value of a field, if it was a string.
 pub(crate) fn text<'a>(value: &'a Option<Text<'_>>) -> Option<&'a str> {
     value.as_ref().and_then(Text::as_str)
+}
+
+/// Reads a symbol code that comes behind a one-letter prefix, as in `A005930`: an uppercase
+/// letter and then the six-character code. Account responses write symbols this way. Returns
+/// `None` for any other shape, so that where the code starts is never guessed.
+pub(crate) fn prefixed_symbol(value: &str) -> Option<Symbol> {
+    let code = value
+        .strip_prefix(|prefix: char| prefix.is_ascii_uppercase())
+        .filter(|code| code.len() == 6)?;
+    Symbol::kr(code).ok()
 }
 
 /// Whether the text begins with a digit, which rules out a second sign and blanks.

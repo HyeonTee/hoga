@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::client::Kiwoom;
 use crate::http::{NextKey, Request};
-use crate::wire::{Fields, Object, Text, text};
+use crate::wire::{Fields, Object, Text, prefixed_symbol, text};
 
 const PATH: &str = "/api/dostk/acnt";
 /// The positions and the totals.
@@ -278,13 +278,9 @@ impl Row<'_> {
 
     /// The code comes behind a one-letter prefix such as `A` (KIWOOM-PORTFOLIO-23).
     fn symbol(&self) -> Result<Symbol> {
-        let unreadable = || HOLDINGS.unreadable("stk_cd");
-        let value = text(&self.stk_cd).ok_or_else(unreadable)?;
-        let code = value
-            .strip_prefix(|prefix: char| prefix.is_ascii_uppercase())
-            .filter(|code| code.len() == 6)
-            .ok_or_else(unreadable)?;
-        Symbol::kr(code).map_err(|_| unreadable())
+        text(&self.stk_cd)
+            .and_then(prefixed_symbol)
+            .ok_or_else(|| HOLDINGS.unreadable("stk_cd"))
     }
 }
 

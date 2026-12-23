@@ -162,13 +162,6 @@ impl<M: Mode> Kiwoom<M> {
 impl<M: OrdersAllowed> Kiwoom<M> {
     /// Sends an order, amend or cancel request. It exists only in modes that allow orders, so
     /// code that calls it on a query-only client does not compile.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "orders are not wired in yet, so only tests use it"
-        )
-    )]
     pub(crate) async fn mutate<T: DeserializeOwned>(
         &self,
         request: Request<Mutation>,

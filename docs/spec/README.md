@@ -78,6 +78,7 @@ What must be answered before implementation. This section must be empty when the
 | [kiwoom-candle.md](kiwoom-candle.md) | Draft |
 | [kiwoom-buying-power.md](kiwoom-buying-power.md) | Draft |
 | [kiwoom-portfolio.md](kiwoom-portfolio.md) | Draft |
+| [kiwoom-order.md](kiwoom-order.md) | Draft |
 | [kiwoom-symbols.md](kiwoom-symbols.md) | Draft |
 | [core-token-store.md](core-token-store.md) | Implemented |
 | [core-mode.md](core-mode.md) | Implemented |
