@@ -124,7 +124,12 @@ Nothing in this document has been measured on the live server yet.
 | Buying power for an unknown symbol | `999999`, `AAPL` and `005930_NX`: HTTP 200, `return_code` `20`, `return_msg` `[2000](RC7006:모의투자 조회실패)`. The message does not have the `[NNNN:text]` shape. `A005930` was accepted | Measured (paper) | 2026-12-22 |
 | `kt00010` | Failed with the same `return_code` `20` message for every input tried, valid ones included | Measured (paper) | 2026-12-22 |
 | Balance queries with nothing held | `kt00018` (`qry_tp` `1` or `2`, `dmst_stex_tp` `KRX` or `NXT`, both required; `SOR` is refused with `1517`): totals and an empty `acnt_evlt_remn_indv_tot`, `return_msg` `모의투자 해당조회내역이 없습니다.` with `return_code` `0`. It has no deposit field. `kt00004` has `entr`, `d2_entra`, `aset_evlt_amt` and an empty `stk_acnt_evlt_prst`. `kt00001` has the deposit in detail | Measured (paper) | 2026-12-22 |
-| Rows of a balance response | | Unverified | |
+| Rows of a balance response | After one share of `005930` was bought at 185,250: `kt00018` had one row in `acnt_evlt_remn_indv_tot` with `stk_cd` `A005930`, `stk_nm`, `rmnd_qty` and `trde_able_qty` `000000000000001`, `pur_pric` and `pur_amt` `000000000185250`, `cur_prc` `000000185200` (12 digits), `evlt_amt`, `evltv_prft` `-00000000001699`, `prft_rt` `-00000000.92`, `pur_cmsn` and `sell_cmsn` `640` each, `tax` `369`, `sum_cmsn` `1280`, `tdy_buyq` `1`, `poss_rt` `000000100.00`, `crd_tp` `00`. `qry_tp` `1` and `2` gave the same row, and so did `KRX` and `NXT` apart from the price moving between calls | Measured (paper) | 2026-12-23 |
+| Negative amounts | `-` in place of the first zero, the width unchanged: `-00000000001699`, and `-00000000.92` for a rate | Measured (paper) | 2026-12-23 |
+| What the balance figures include | `evlt_amt` in `kt00018` is quantity times price. `evltv_prft` is that less the purchase amount, both fees and the tax (185,200 - 185,250 - 1,280 - 369). `prsm_dpst_aset_amt` (9,998,299) is likewise after the costs of selling. `tot_evlt_pl` (-1,701) differed from the one row by 2 won in one answer and matched it in a later one | Measured (paper) | 2026-12-23 |
+| Deposit after a purchase | `entr` stayed 10,000,000 in `kt00004`, `kt00001` and `kt00011`. `d2_entra` became 9,814,110 (less the purchase and its fee of 640), and `d1_entra` stayed 10,000,000. In `kt00001`, `profa_ch` was 37,050 (20% of the purchase), `ord_alow_amt` 9,814,110, `d2_buy_exct_amt` 185,890 and `d2_slby_exct_amt` `-00000000185890` | Measured (paper) | 2026-12-23 |
+| `kt00004` after a purchase | `tot_est_amt` 185,200 (quantity times price), `aset_evlt_amt` 9,814,110 (equal to `d2_entra`, without the position), `prsm_dpst_aset_amt` as in `kt00018`. Its row has `avg_prc`, `evlt_amt` 183,551 (after fees and tax, unlike `kt00018`), `pl_amt`, `pl_rt` `-0.9171` (four decimals) and no orderable quantity. `acnt_nm` and `brch_nm` were empty | Measured (paper) | 2026-12-23 |
+| Paging of the balance | Every answer had `cont-yn` `N` and an empty `next-key`. The account held one position, so the size of a page is not known | Measured (paper) | 2026-12-23 |
 
 ## Venues and orders
 
@@ -135,7 +140,7 @@ Nothing in this document has been measured on the live server yet.
 | Venue in an order query | `stex_tp`: `0` consolidated, `1` KRX, `2` NXT | Official | 2026-12-22 |
 | Buy and sell | `kt10000` and `kt10001` at `/api/dostk/ordr`: `dmst_stex_tp`, `stk_cd`, `ord_qty`, `ord_uv` (price, empty for market), `trde_tp`, `cond_uv` | Official | 2026-12-22 |
 | Order types (`trde_tp`) | `0` limit, `3` market, `5` conditional limit, `6` best limit, `7` first limit, `10`/`13`/`16` IOC, `20`/`23`/`26` FOK, `28` stop limit, `29` to `31` mid-price, `61` pre-market after-hours, `62` after-hours single price, `81` post-market after-hours | Official | 2026-12-22 |
-| Order response | `ord_no` (7 digits) and `dmst_stex_tp` | Official | 2026-12-22 |
+| Order response | `ord_no` (7 digits) and `dmst_stex_tp`. A market buy of one share on KRX answered in 0.09 s with `ord_no` `0057751`, `dmst_stex_tp` `KRX`, `return_code` `0` and `return_msg` `모의투자 매수주문완료`, with `cont-yn` `N` and an empty `next-key` in the headers | Official, Measured (paper) | 2026-12-23 |
 | Amend | `kt10002`: `orig_ord_no`, `stk_cd`, `mdfy_qty` (`0` means all that remains), `mdfy_uv`, `mdfy_cond_uv`. Returns the new `ord_no` and `base_orig_ord_no` | Official | 2026-12-22 |
 | Cancel | `kt10003`: `orig_ord_no`, `stk_cd`, `cncl_qty` (`0` means all that remains). Returns the new `ord_no` and `base_orig_ord_no` | Official | 2026-12-22 |
 | A client-chosen order identifier | None in the request. An order can only be found afterwards by symbol, side, quantity, price and time | Official | 2026-12-22 |
@@ -143,7 +148,7 @@ Nothing in this document has been measured on the live server yet.
 | Filled orders | `ka10076`. With `ord_no` set, returns fills older than that order | Official | 2026-12-22 |
 | Order history with detail | `kt00007` and `kt00009` | Official (names only) | 2026-12-22 |
 | Order status and side | Korean text, not codes: status `접수`, `체결`, `확인`, `취소`, `거부`; side such as `+매수`, `-매도`, `매수정정`, `매도취소` | Official | 2026-12-22 |
-| Behaviour of orders on the paper server | | Unverified | |
+| Behaviour of orders on the paper server | A market buy at 09:37 was in the balance 3 seconds later, bought at 185,250 while the last price was 185,200. Amend, cancel, sell, limit orders and refusals have not been tried | Measured (paper) | 2026-12-23 |
 
 ## Quote and order book
 
@@ -260,3 +265,4 @@ Nothing in this document has been measured on the live server yet.
 - Daily turnover loses its last six digits. The common `Candle` has to say that turnover can be coarser than one won.
 - Kiwoom works a buying quantity out only for a price, so for a market order `hoga-kiwoom` asks for the quote and sends the upper price limit ([kiwoom-buying-power](../spec/kiwoom-buying-power.md)).
 - The symbol list has no standard code and tells fewer kinds apart than the files of KIS, and it carries the state of each symbol, which those files as read so far do not. The common `ListedSymbol` can hold only what both give; the rest stays with each broker ([kiwoom-symbols](../spec/kiwoom-symbols.md)).
+- No single API holds a whole balance: `kt00018` has the positions and totals but no deposit, and `kt00004` has the deposit. `Kiwoom::portfolio` asks both ([kiwoom-portfolio](../spec/kiwoom-portfolio.md)). Kiwoom has no total valuation or net assets in the sense of KIS, and its profit and loss is after the costs of selling, so the common `Balance` cannot simply take the fields of KIS.

@@ -18,6 +18,9 @@ Type names here are a direction and are settled when the spec is written. Update
 | 잔고 | Position: a holding (broker screens often call this 잔고 too) | `Position` |
 | 매수 가능 | Buying power: how much of a symbol an account can buy now, as an amount and a quantity | `BuyingPower` |
 | 미수 | Margin buying: buying more than the cash covers. The rest must be paid by the settlement date. Not the same as a credit loan (신용) | `BuyingPower::margin_amount`, `margin_quantity` |
+| 예수금 | Deposit: the cash in an account. A purchase lowers it only when it is settled, two business days later | `Balance::deposit` |
+| D+2 추정예수금 | Deposit after settlement: what the deposit will be once the trades made so far are settled | `Balance::settled_deposit` (Kiwoom) |
+| 추정예탁자산 | Estimated assets: what Kiwoom Securities estimates an account is worth, cash and positions together, after the fees and the tax that selling the positions would cost | `Balance::estimated_assets` (Kiwoom) |
 | 포트폴리오 | Portfolio: one account's balance and positions seen at the same moment | `Portfolio` |
 | 시장 | Market: the country-level market a symbol belongs to | `Market` |
 | 시장 | Venue: the exchange where an order is executed | `Venue` |
