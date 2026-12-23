@@ -109,7 +109,7 @@ pub struct Position {
 - **KIWOOM-PORTFOLIO-24**: Numbers come padded with zeros on the left, and a negative one has `-` in place of the first zero (`-00000000001699`). A `-` on a field the tables mark as carrying no sign is a `Decode` error.
 - **KIWOOM-PORTFOLIO-12**: If a field in the tables above is missing, is not a string, or cannot be parsed as its type, the result is a `Decode` error. The error names the response and the field, and carries no value. A partially filled result is not returned.
 - **KIWOOM-PORTFOLIO-13**: Numbers are converted to decimal types without passing through floating point (ADR-0005).
-- **KIWOOM-PORTFOLIO-14**: An entry with a held quantity of 0 is returned as is. Filtering is the caller's choice.
+- **KIWOOM-PORTFOLIO-14**: An entry with a held quantity of 0 is returned as is. Filtering is the caller's choice. On the paper server a symbol sold in full left the list at once, so none was seen.
 - **KIWOOM-PORTFOLIO-15**: Fields not in the tables and unknown fields are ignored, whatever their shape. That includes the positions listed by `kt00004`. Added fields do not cause a failure.
 - **KIWOOM-PORTFOLIO-17**: The symbol name is stored as received, with leading and trailing whitespace trimmed.
 
@@ -134,6 +134,5 @@ The two responses are two requests, so a fill that happens in between can make `
 ## Open questions
 
 - Whether `kt00018` ever needs a second page, and how many positions a page holds. One position was the most the measured account held.
-- Whether a symbol sold in full stays in the list with a quantity of 0, as it does at KIS.
 - The live server. Every measurement was on the paper server.
 - Whether the fees and the tax in `profit_loss` are the same on the live server, where the fee depends on the account.

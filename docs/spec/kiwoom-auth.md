@@ -206,8 +206,8 @@ KIWOOM-AUTH-48 is checked with a `compile_fail` example in the public documentat
 
 ## Open questions
 
-- Whether an issuance request close to the expiry time returns a new token or the same one. Twenty-five minutes after issuance it returned the same token with the same expiry. If the same token comes back until it expires, the refresh of KIWOOM-AUTH-30 yields nothing (KIWOOM-AUTH-35 keeps that harmless) and the first request after expiry waits for issuance (KIWOOM-AUTH-31).
-- Whether a token is accepted right up to its stated expiry time, and how the server answers after it.
+- From when before the expiry time an issuance request returns a new token. Twenty-five minutes after issuance it returned the same token; five minutes before the expiry it returned a new one, and the old token was refused with `8005` from then on although its expiry time had not passed (measured on the paper server on 2026-12-23). So a refresh (KIWOOM-AUTH-30) that comes too early yields nothing (KIWOOM-AUTH-35 keeps that harmless), and one that succeeds ends the old token at once: a request that is on its way with the old token, or another process that shares the key, gets a token rejection and recovers through KIWOOM-AUTH-50~52. An order caught by this is not resent (KIWOOM-AUTH-52).
+- How the server answers a token that reaches its expiry time without having been replaced. The measured token was replaced five minutes before.
 - The window of the issuance limit. A second request sent immediately was refused; the guide lists 5 calls per second.
 - Whether `8103` should count as a token rejection (see the open questions of [kiwoom-http](kiwoom-http.md)).
 - Whether the behaviour above is the same in the live environment. To be verified with a live key.
