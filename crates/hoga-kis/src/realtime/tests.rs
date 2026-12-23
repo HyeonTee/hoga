@@ -772,6 +772,8 @@ async fn kis_rt_20_a_message_that_does_not_divide_into_records_is_unreadable() {
         fixture.conn.send(&broken).await;
     }
     fixture.conn.send(&data(TRADES, &[good])).await;
+    // The four are counted as one gap only once all of them have been taken in.
+    flush(&mut fixture.conn).await;
 
     assert_eq!(
         next(&mut trades).await,
