@@ -10,16 +10,19 @@ use std::time::{Duration, Instant};
 
 use hoga_core::broker::ErrorExt;
 use hoga_core::{BoxFuture, Error, ErrorKind, Result, StoredToken};
-pub(crate) use parse::latest_expiry;
 use parse::parse_issue_response;
 use reqwest::header;
 use serde::Serialize;
 
 use crate::credentials::Keys;
 use crate::http::{self, HttpConfig, Judgement};
-use crate::tokens::{Clock, Issuer};
+use hoga_transport::tokens::{Clock, Issuer};
 
 const ISSUE_PATH: &str = "/oauth2/tokenP";
+
+/// The name the rate limiter is given for an issuance request. KIS counts every API together,
+/// so the name tells nothing apart.
+pub(crate) const ISSUE_API: &str = "tokenP";
 
 /// The code Korea Investment & Securities (KIS) rejects with when issuance is rate limited.
 pub(crate) const ISSUE_LIMITED: &str = "EGW00133";

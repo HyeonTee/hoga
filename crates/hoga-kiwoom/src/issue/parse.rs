@@ -3,9 +3,8 @@
 //! This module only parses a body it is given; it sends no requests. Rejections are classified
 //! with the same table as other requests (`http::judge`).
 
-use std::time::Duration;
-
 use hoga_core::{Error, ErrorKind, Result, Secret, StoredToken};
+use hoga_transport::tokens::latest_expiry;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz;
@@ -14,11 +13,6 @@ use serde::Deserialize;
 /// The offset of Korean time (KST) from UTC, in hours. Korea does not observe daylight saving
 /// time.
 const KST_OFFSET_HOURS: i8 = 9;
-
-/// The furthest expiry that is trusted for a token. Kiwoom Securities tokens
-/// are valid for 24 hours; one more hour allows for clock differences (KIWOOM-AUTH-54,
-/// KIWOOM-AUTH-55).
-pub(crate) const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(25 * 60 * 60);
 
 /// The fields read from an issuance response (KIWOOM-AUTH-11).
 #[derive(Deserialize)]
@@ -59,14 +53,6 @@ pub(crate) fn parse_issue_response(body: &[u8], now: Timestamp) -> Result<Stored
     StoredToken::from_secret(token, expires_at).map_err(|_| {
         decode_error("token issuance response: token cannot be used in an HTTP header")
     })
-}
-
-/// The furthest expiry that is trusted for a token received now.
-pub(crate) fn latest_expiry(now: Timestamp) -> Timestamp {
-    jiff::SignedDuration::try_from(MAX_TOKEN_LIFETIME)
-        .ok()
-        .and_then(|lifetime| now.checked_add(lifetime).ok())
-        .unwrap_or(Timestamp::MAX)
 }
 
 fn decode_error(message: impl Into<String>) -> Error {

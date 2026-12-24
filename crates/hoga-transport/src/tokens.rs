@@ -1,4 +1,4 @@
-//! Obtains and refreshes tokens (KIS-AUTH-15, 20 to 26, 30 to 39, 50, 53 to 58, ADR-0008).
+//! Obtains and refreshes tokens (TRANSPORT-AUTH-15, 20 to 26, 30 to 39, 50, 53 to 58, ADR-0008).
 //!
 //! A token is looked for in memory, then in the token store, then by issuance. Reading the
 //! store and requesting issuance happen in a separate task, so they run to completion even if
@@ -18,35 +18,80 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-use crate::credentials::Keys;
-use crate::http::{self, Limiter, RequestClass, TokenSource};
-use crate::issue::{ISSUE_LIMITED, latest_expiry};
+use crate::limit::{Limiter, RequestClass};
 
-/// The interval kept between issuance requests (KIS-AUTH-15). Korea Investment & Securities
-/// (KIS) limits issuance to once per minute.
-pub(crate) const ISSUE_INTERVAL: Duration = Duration::from_secs(61);
+/// The interval kept between issuance requests (TRANSPORT-AUTH-15). Some brokers refuse a
+/// second request within a minute; others return the same token again while it is valid, so
+/// asking sooner gains nothing. Either way a request that keeps failing (wrong keys, say) is
+/// not repeated every time a caller needs a token.
+pub const ISSUE_INTERVAL: Duration = Duration::from_secs(61);
 
-/// The default refresh margin (KIS-AUTH-21).
-pub(crate) const DEFAULT_REFRESH_MARGIN: Duration = Duration::from_secs(10 * 60);
+/// The default refresh margin (TRANSPORT-AUTH-21).
+pub const DEFAULT_REFRESH_MARGIN: Duration = Duration::from_secs(10 * 60);
 
-/// The time allowed for one read or write of the token store (KIS-AUTH-53).
-pub(crate) const STORE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The time allowed for one read or write of the token store (TRANSPORT-AUTH-53).
+pub const STORE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The furthest expiry that is trusted for a token: the 24 hours brokers issue tokens for, and
+/// one more hour for clock differences (TRANSPORT-AUTH-55).
+pub const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(25 * 60 * 60);
+
+/// The furthest expiry that is trusted for a token received now.
+#[must_use]
+pub fn latest_expiry(now: Timestamp) -> Timestamp {
+    jiff::SignedDuration::try_from(MAX_TOKEN_LIFETIME)
+        .ok()
+        .and_then(|lifetime| now.checked_add(lifetime).ok())
+        .unwrap_or(Timestamp::MAX)
+}
+
+/// Supplies the access token to attach to a request.
+///
+/// It is called for every request, so it accepts dynamic dispatch and the allocation of one
+/// future. That lets tests replace the source of tokens, and the cost is negligible next to
+/// the round trip of one request (tens of milliseconds).
+pub trait TokenSource: Send + Sync + 'static {
+    /// The `Authorization` header value built from a token that is usable now. It is redacted
+    /// in debug output.
+    fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>>;
+
+    /// Reports that the broker rejected the token in this header value (TRANSPORT-AUTH-50), so
+    /// that the token is not handed out again.
+    fn rejected<'a>(&'a self, authorization: &'a HeaderValue) -> BoxFuture<'a, ()>;
+}
+
+/// Builds the `Authorization` header value from an access token. It is redacted in debug
+/// output.
+///
+/// # Errors
+///
+/// Returns [`ErrorKind::Decode`] if the token has a character that an HTTP header cannot carry.
+pub fn bearer(token: &str) -> Result<HeaderValue> {
+    let mut value = HeaderValue::try_from(format!("Bearer {token}")).map_err(|_| {
+        Error::new(
+            ErrorKind::Decode,
+            "the access token has a character that is not allowed in an HTTP header",
+        )
+    })?;
+    value.set_sensitive(true);
+    Ok(value)
+}
 
 /// Issues tokens. It sends one issuance request.
-pub(crate) trait Issuer: Send + Sync + 'static {
-    /// Has a new token issued. A failed request is not resent (KIS-AUTH-14).
+pub trait Issuer: Send + Sync + 'static {
+    /// Has a new token issued. A failed request is not resent (TRANSPORT-AUTH-14).
     fn issue(&self) -> BoxFuture<'_, Result<StoredToken>>;
 }
 
 /// The clock used to judge expiry. Tests inject the time through it (ADR-0015).
-pub(crate) trait Clock: Send + Sync + 'static {
+pub trait Clock: Send + Sync + 'static {
     /// The current time.
     fn now(&self) -> Timestamp;
 }
 
 /// The system clock.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SystemClock;
+pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> Timestamp {
@@ -55,16 +100,22 @@ impl Clock for SystemClock {
 }
 
 /// What is needed to obtain a token. Each client has its own.
-pub(crate) struct Sources {
-    pub(crate) key: TokenKey,
-    pub(crate) store: Arc<dyn TokenStore>,
-    pub(crate) issuer: Arc<dyn Issuer>,
+pub struct Sources {
+    /// The key the token is stored under.
+    pub key: TokenKey,
+    /// Where the token is kept between runs.
+    pub store: Arc<dyn TokenStore>,
+    /// Sends the issuance request.
+    pub issuer: Arc<dyn Issuer>,
     /// The rate limiter issuance requests go through. It must be a handle that waits for its
     /// turn.
-    pub(crate) limiter: Arc<dyn Limiter>,
-    pub(crate) clock: Arc<dyn Clock>,
+    pub limiter: Arc<dyn Limiter>,
+    /// The name of the issuance API, as the rate limiter knows it.
+    pub issue_api: &'static str,
+    /// The clock that expiry is judged by.
+    pub clock: Arc<dyn Clock>,
     /// A refresh starts when less than this remains until expiry.
-    pub(crate) refresh_margin: Duration,
+    pub refresh_margin: Duration,
 }
 
 /// Hands out a token that is usable now.
@@ -72,25 +123,24 @@ pub(crate) struct Sources {
 /// Clones share state. One created with [`shared`](Self::shared) also shares state with others
 /// created under the same name.
 #[derive(Clone)]
-pub(crate) struct Tokens {
+pub struct Tokens {
     state: Arc<Registered<IssueState>>,
     sources: Arc<Sources>,
 }
 
 impl Tokens {
-    /// Shares issuance state with others created under the same name (KIS-AUTH-15,
-    /// KIS-AUTH-32).
+    /// Shares issuance state with others created under the same name (TRANSPORT-AUTH-15,
+    /// TRANSPORT-AUTH-32).
     ///
     /// # Errors
     ///
     /// Returns [`ErrorKind::Configuration`] if a client that created the state of the same name
-    /// with a different app secret is still alive (KIS-AUTH-58). If the two were mixed, every
+    /// with a different app secret is still alive (TRANSPORT-AUTH-58). If the two were mixed, every
     /// request of one side would be rejected, and that side's issuance failures would block the
     /// other side's issuance for a minute.
-    pub(crate) fn shared(key: &SharedKey, keys: &Keys, sources: Sources) -> Result<Self> {
-        let state =
-            REGISTRY.get_or_insert_with(key, || IssueState::resumed(key, keys.app_secret()));
-        if state.app_secret.expose() != keys.app_secret() {
+    pub fn shared(key: &SharedKey, app_secret: &str, sources: Sources) -> Result<Self> {
+        let state = REGISTRY.get_or_insert_with(key, || IssueState::resumed(key, app_secret));
+        if state.app_secret.expose() != app_secret {
             return Err(Error::new(
                 ErrorKind::Configuration,
                 "a client already uses the same app key with a different app secret; check the app secret",
@@ -102,9 +152,9 @@ impl Tokens {
         })
     }
 
-    /// Shares state with nobody.
-    #[cfg(test)]
-    pub(crate) fn isolated(sources: Sources) -> Self {
+    /// Shares state with nobody. Tests use it to stay apart from each other.
+    #[must_use]
+    pub fn isolated(sources: Sources) -> Self {
         Self {
             state: Registered::unregistered(IssueState::new("")),
             sources: Arc::new(sources),
@@ -112,11 +162,11 @@ impl Tokens {
     }
 
     /// The `Authorization` header value of a token that is usable now. If there is none, waits
-    /// until one is obtained (KIS-AUTH-20, 31).
+    /// until one is obtained (TRANSPORT-AUTH-20, 31).
     ///
     /// If the token expires soon, a refresh is started, but the existing token is returned
-    /// without waiting (KIS-AUTH-30).
-    pub(crate) async fn authorization(&self) -> Result<HeaderValue> {
+    /// without waiting (TRANSPORT-AUTH-30).
+    pub async fn authorization(&self) -> Result<HeaderValue> {
         let mut done = match self.look()? {
             Look::Usable(header) => return Ok(header),
             Look::Wait(done) => done,
@@ -136,11 +186,11 @@ impl Tokens {
             })
     }
 
-    /// Removes a token the broker rejected from memory and from the token store (KIS-AUTH-50).
+    /// Removes a token the broker rejected from memory and from the token store (TRANSPORT-AUTH-50).
     ///
     /// Only the very token that was rejected is removed. If another token has arrived in the
     /// meantime, it is left alone.
-    pub(crate) async fn rejected(&self, authorization: &HeaderValue) {
+    pub async fn rejected(&self, authorization: &HeaderValue) {
         {
             let mut state = self.state.lock();
             if state
@@ -151,15 +201,15 @@ impl Tokens {
                 state.token = None;
             }
             // A refresh that reads the store before the removal below lands must not take the
-            // token back (KIS-AUTH-60).
+            // token back (TRANSPORT-AUTH-60).
             state.rejected = Some(authorization.clone());
         }
         // If it stayed in the store, the next request would read that token back.
         let sources = &self.sources;
         match load(sources).await {
             Ok(Some(stored)) => {
-                let same = http::bearer(stored.expose_token())
-                    .is_ok_and(|header| header == *authorization);
+                let same =
+                    bearer(stored.expose_token()).is_ok_and(|header| header == *authorization);
                 if same {
                     remove(sources).await;
                 }
@@ -192,14 +242,14 @@ impl Tokens {
         }
         let done = match &state.refresh {
             Some(running) if !running.abort.is_finished() => running.done.clone(),
-            // There is no task, or it vanished without reporting a result (KIS-AUTH-56).
+            // There is no task, or it vanished without reporting a result (TRANSPORT-AUTH-56).
             Some(_) | None => self.start_refresh(&mut state)?,
         };
         Ok(Look::Wait(done))
     }
 
     /// Spawns the task that obtains a token. The task continues even if its spawner is dropped
-    /// (KIS-AUTH-34).
+    /// (TRANSPORT-AUTH-34).
     fn start_refresh(&self, state: &mut State) -> Result<watch::Receiver<Outcome>> {
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
             Error::new(
@@ -211,7 +261,7 @@ impl Tokens {
         let id = state.next_id;
         state.next_id = state.next_id.wrapping_add(1);
         // The task holds the state only weakly. When every client has been dropped the state is
-        // dropped, and dropping the state aborts this task (KIS-AUTH-39).
+        // dropped, and dropping the state aborts this task (TRANSPORT-AUTH-39).
         let slot = Slot {
             state: Arc::downgrade(&self.state),
             id,
@@ -265,7 +315,7 @@ enum Look {
 /// The registry that maps names to issuance state (ADR-0009).
 static REGISTRY: LazyLock<SharedRegistry<IssueState>> = LazyLock::new(SharedRegistry::new);
 
-/// The most recent issuance request of each name whose state has been dropped (KIS-AUTH-59).
+/// The most recent issuance request of each name whose state has been dropped (TRANSPORT-AUTH-59).
 ///
 /// The issuance interval belongs to the key, not to the clients that happen to be alive. Without
 /// this, a `build()` that fails and is called again would send an issuance request every time.
@@ -287,7 +337,7 @@ fn recent_issues() -> MutexGuard<'static, HashMap<SharedKey, LastIssue>> {
 /// The state shared by clients that use the same key.
 struct IssueState {
     state: Mutex<State>,
-    /// The app secret of the client that first created this state (KIS-AUTH-58).
+    /// The app secret of the client that first created this state (TRANSPORT-AUTH-58).
     app_secret: Secret,
     /// The name this state is shared under. `None` for a state shared with nobody.
     name: Option<SharedKey>,
@@ -299,9 +349,9 @@ struct State {
     /// The most recent issuance request.
     last_issue: Option<LastIssue>,
     /// When the last refresh failed, for whatever reason. Cleared by a refresh that succeeds
-    /// (KIS-AUTH-61).
+    /// (TRANSPORT-AUTH-61).
     refresh_failed: Option<Instant>,
-    /// The header of the token the broker rejected most recently (KIS-AUTH-60).
+    /// The header of the token the broker rejected most recently (TRANSPORT-AUTH-60).
     rejected: Option<HeaderValue>,
     /// The task in progress.
     refresh: Option<Running>,
@@ -319,7 +369,7 @@ struct Current {
 
 impl Current {
     fn new(stored: StoredToken) -> Result<Self> {
-        let header = http::bearer(stored.expose_token())?;
+        let header = bearer(stored.expose_token())?;
         Ok(Self { stored, header })
     }
 }
@@ -338,7 +388,7 @@ struct Running {
 }
 
 impl LastIssue {
-    /// Whether the issuance interval has not passed yet (KIS-AUTH-15).
+    /// Whether the issuance interval has not passed yet (TRANSPORT-AUTH-15).
     fn blocks(&self) -> bool {
         self.at.elapsed() < ISSUE_INTERVAL
     }
@@ -361,7 +411,7 @@ impl IssueState {
     }
 
     /// The state of a name, continuing the issuance interval of the state that had this name
-    /// before (KIS-AUTH-59).
+    /// before (TRANSPORT-AUTH-59).
     fn resumed(name: &SharedKey, app_secret: &str) -> Self {
         let mut fresh = Self::new(app_secret);
         let last_issue = {
@@ -398,7 +448,7 @@ impl Drop for IssueState {
         if let Some(running) = state.refresh.take() {
             running.abort.abort();
         }
-        // The issuance interval outlives the clients (KIS-AUTH-59).
+        // The issuance interval outlives the clients (TRANSPORT-AUTH-59).
         if let Some(name) = self.name.take()
             && let Some(last) = state.last_issue.take()
             && last.blocks()
@@ -414,7 +464,7 @@ impl Drop for IssueState {
 }
 
 impl State {
-    /// The token in memory, if it is usable (KIS-AUTH-21).
+    /// The token in memory, if it is usable (TRANSPORT-AUTH-21).
     fn usable(&self, now: Timestamp) -> Option<&Current> {
         self.token
             .as_ref()
@@ -428,19 +478,19 @@ impl State {
             .is_some_and(|running| !running.abort.is_finished())
     }
 
-    /// Whether an issuance request may be sent now (KIS-AUTH-15).
+    /// Whether an issuance request may be sent now (TRANSPORT-AUTH-15).
     fn issue_allowed(&self) -> bool {
         self.last_issue.as_ref().is_none_or(|last| !last.blocks())
     }
 
     /// Whether enough time has passed since a failed refresh to try one in the background
-    /// again (KIS-AUTH-61).
+    /// again (TRANSPORT-AUTH-61).
     fn retry_allowed(&self) -> bool {
         self.refresh_failed
             .is_none_or(|at| at.elapsed() >= ISSUE_INTERVAL)
     }
 
-    /// The reason, if an issuance request may not be sent now (KIS-AUTH-15, KIS-AUTH-37).
+    /// The reason, if an issuance request may not be sent now (TRANSPORT-AUTH-15, TRANSPORT-AUTH-37).
     fn issue_blocked(&self) -> Option<Error> {
         if self.issue_allowed() {
             return None;
@@ -449,14 +499,14 @@ impl State {
         Some(last.error.clone().unwrap_or_else(|| {
             Error::new(
                 ErrorKind::RateLimited,
-                "token issuance is limited to once per minute; the last request was under a minute ago",
+                "a token issuance request was sent under a minute ago; the next one waits for the interval",
             )
         }))
     }
 }
 
 /// The slot of the task in progress. However the task ends (including a panic or runtime
-/// shutdown), the slot is vacated when this value is dropped (KIS-AUTH-56).
+/// shutdown), the slot is vacated when this value is dropped (TRANSPORT-AUTH-56).
 ///
 /// It is passed to the task as an argument, so it is dropped with the task even if the task is
 /// discarded without ever running.
@@ -506,7 +556,7 @@ fn is_usable(token: &StoredToken, now: Timestamp) -> bool {
     token.expires_at() > now
 }
 
-/// Whether the time left until expiry is shorter than the refresh margin (KIS-AUTH-21).
+/// Whether the time left until expiry is shorter than the refresh margin (TRANSPORT-AUTH-21).
 fn needs_refresh(token: &StoredToken, now: Timestamp, margin: Duration) -> bool {
     let remaining = token
         .expires_at()
@@ -539,7 +589,7 @@ async fn run(slot: Slot, sources: Arc<Sources>, sender: watch::Sender<Outcome>) 
         && let Some(shared) = slot.state.upgrade()
         && shared.lock().usable(sources.clock.now()).is_some()
     {
-        // Requests keep going out with the existing token (KIS-AUTH-36).
+        // Requests keep going out with the existing token (TRANSPORT-AUTH-36).
         tracing::warn!(
             key = %sources.key,
             kind = ?error.kind(),
@@ -550,7 +600,7 @@ async fn run(slot: Slot, sources: Arc<Sources>, sender: watch::Sender<Outcome>) 
         Ok(to_save) => {
             // Report only after saving, so that the token survives even if the process exits
             // right after the report. A slow save is waited for only up to the timeout
-            // (KIS-AUTH-53).
+            // (TRANSPORT-AUTH-53).
             if let Some(token) = to_save {
                 save(&sources, &token).await;
             }
@@ -563,8 +613,8 @@ async fn run(slot: Slot, sources: Arc<Sources>, sender: watch::Sender<Outcome>) 
     let _ = sender.send(Some(outcome));
 }
 
-/// Reads the token store and, if that yields no token, requests issuance (KIS-AUTH-20,
-/// KIS-AUTH-33).
+/// Reads the token store and, if that yields no token, requests issuance (TRANSPORT-AUTH-20,
+/// TRANSPORT-AUTH-33).
 ///
 /// Returns the token if one was newly issued and put in memory. That is the token to save to
 /// the store.
@@ -579,7 +629,7 @@ async fn refresh(
             }
         }
         Ok(None) => {}
-        // A token file with permissions that are too broad is not skipped over (KIS-AUTH-43).
+        // A token file with permissions that are too broad is not skipped over (TRANSPORT-AUTH-24).
         Err(error) if error.kind() == ErrorKind::Configuration => return Err(error),
         Err(error) => {
             tracing::warn!(
@@ -594,8 +644,11 @@ async fn refresh(
     if let Some(error) = upgrade(state)?.lock().issue_blocked() {
         return Err(error);
     }
-    // Issuance requests go through the rate limiter too (ADR-0009, KIS-AUTH-16).
-    sources.limiter.acquire(RequestClass::Issue).await?;
+    // Issuance requests go through the rate limiter too (ADR-0009, TRANSPORT-AUTH-16).
+    sources
+        .limiter
+        .acquire(RequestClass::Issue, sources.issue_api)
+        .await?;
     {
         let shared = upgrade(state)?;
         let mut state = shared.lock();
@@ -603,7 +656,7 @@ async fn refresh(
             return Err(error);
         }
         // Record the time after getting a turn, right before sending, whether or not the
-        // request succeeds (KIS-AUTH-15, KIS-AUTH-16).
+        // request succeeds (TRANSPORT-AUTH-15, TRANSPORT-AUTH-16).
         state.last_issue = Some(LastIssue {
             at: Instant::now(),
             error: None,
@@ -618,7 +671,7 @@ async fn refresh(
             let same_or_older = state
                 .usable(sources.clock.now())
                 .is_some_and(|held| current.stored.expires_at() <= held.stored.expires_at());
-            // If the same token came back, the store is left alone too (KIS-AUTH-35).
+            // If the same token came back, the store is left alone too (TRANSPORT-AUTH-35).
             if same_or_older {
                 return Ok(None);
             }
@@ -632,13 +685,13 @@ async fn refresh(
                 let mut state = shared.lock();
                 if error.is_connect() {
                     // No connection was made, so nothing was sent and the interval does not
-                    // start (KIS-AUTH-62).
+                    // start (TRANSPORT-AUTH-62).
                     state.last_issue = None;
                 } else if let Some(last) = state.last_issue.as_mut() {
                     last.error = Some(error.clone());
                 }
             }
-            // Another process using the same key may have just had one issued (KIS-AUTH-38).
+            // Another process using the same key may have just had one issued (TRANSPORT-AUTH-38).
             if is_issue_limited(&error)
                 && let Ok(Some(stored)) = load(sources).await
                 && adopt(state, sources, stored)?
@@ -650,7 +703,7 @@ async fn refresh(
     }
 }
 
-/// Reads from the token store. Exceeding the timeout is a `Storage` error (KIS-AUTH-53).
+/// Reads from the token store. Exceeding the timeout is a `Storage` error (TRANSPORT-AUTH-53).
 async fn load(sources: &Sources) -> Result<Option<StoredToken>> {
     tokio::time::timeout(STORE_TIMEOUT, sources.store.load(&sources.key))
         .await
@@ -658,7 +711,7 @@ async fn load(sources: &Sources) -> Result<Option<StoredToken>> {
 }
 
 /// Writes to the token store. On failure, work continues with the token in memory
-/// (KIS-AUTH-26, KIS-AUTH-53).
+/// (TRANSPORT-AUTH-26, TRANSPORT-AUTH-53).
 async fn save(sources: &Sources, token: &StoredToken) {
     let result = tokio::time::timeout(STORE_TIMEOUT, sources.store.save(&sources.key, token))
         .await
@@ -672,7 +725,7 @@ async fn save(sources: &Sources, token: &StoredToken) {
     }
 }
 
-/// Removes from the token store. On failure, work continues (KIS-AUTH-50, KIS-AUTH-53).
+/// Removes from the token store. On failure, work continues (TRANSPORT-AUTH-50, TRANSPORT-AUTH-53).
 async fn remove(sources: &Sources) {
     let result = tokio::time::timeout(STORE_TIMEOUT, sources.store.remove(&sources.key))
         .await
@@ -696,9 +749,9 @@ fn store_timed_out() -> Error {
 /// Decides whether to put a token read from the store into memory, and returns true if it did.
 ///
 /// If memory has no usable token, any usable token is taken. If it has one, only a token that
-/// expires later and has more than the refresh margin left is taken (KIS-AUTH-33). A token
-/// with an absurdly distant expiry is not taken (KIS-AUTH-55), and neither is the token the
-/// broker rejected most recently (KIS-AUTH-60).
+/// expires later and has more than the refresh margin left is taken (TRANSPORT-AUTH-33). A token
+/// with an absurdly distant expiry is not taken (TRANSPORT-AUTH-55), and neither is the token the
+/// broker rejected most recently (TRANSPORT-AUTH-60).
 fn adopt(
     state: &Weak<Registered<IssueState>>,
     sources: &Sources,
@@ -721,7 +774,7 @@ fn adopt(
     };
     let shared = upgrade(state)?;
     let mut state = shared.lock();
-    // The store may still hold a token the broker has rejected (KIS-AUTH-60).
+    // The store may still hold a token the broker has rejected (TRANSPORT-AUTH-60).
     if state.rejected.as_ref() == Some(&current.header) {
         return Ok(false);
     }
@@ -747,10 +800,9 @@ fn upgrade(state: &Weak<Registered<IssueState>>) -> Result<Arc<Registered<IssueS
     })
 }
 
+/// Whether the broker refused issuance because of its rate limit (TRANSPORT-AUTH-38).
 fn is_issue_limited(error: &Error) -> bool {
-    error
-        .broker()
-        .is_some_and(|broker| broker.code() == ISSUE_LIMITED)
+    error.kind() == ErrorKind::RateLimited && error.broker().is_some()
 }
 
 #[cfg(test)]

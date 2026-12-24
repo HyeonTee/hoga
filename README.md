@@ -26,9 +26,10 @@ These are the things that must be true when hoga reaches 1.0.
 
 - The common interface is split into traits by capability.
   - `MarketData`: quotes, candles, symbol information
-  - `Account`: balance and positions
-  - `Trading`: place, amend and cancel orders; query order status and fills
-  - `Realtime`: realtime trades, order book, order updates
+  - `Account`: balance, positions, order history and fills
+  - `Trading`: place, amend and cancel orders
+  - `RealtimeMarketData`: realtime trades and order book
+  - `RealtimeOrders`: realtime updates on your own orders
 - Each broker client implements only the traits it supports. Strategy code asks only for the traits it needs.
 - Symbols, venues, prices, quantities, order types and order statuses are common types that do not depend on the broker.
 - Symbol and venue are separate. A `Symbol` identifies the symbol only. The venue an order goes to (KRX, NXT (Nextrade), or the broker's smart order routing) is given separately on the order. Quote and trade events carry the venue they came from.
@@ -48,7 +49,7 @@ These are the things that must be true when hoga reaches 1.0.
 - Prices and amounts are decimal types, not floating point.
 - Side, order type and market are enums, not string codes.
 - Each broker's error codes are classified into a common error type (authentication failure, rate limit, order rejected, outside market hours and so on). The original code and message are kept alongside.
-- A feature the broker does not support shows up at compile time. The client of a broker with no realtime data does not implement `Realtime`, so subscription code does not compile.
+- A feature the broker does not support shows up at compile time. A broker with no realtime data has nothing that implements `RealtimeMarketData`, so subscription code does not compile.
 - When only part of a trait is missing (a particular order type, a particular venue and so on), the request is refused with an `Unsupported` error before it is sent.
 
 ### 4. Safeguards that fit code handling real money
@@ -167,13 +168,17 @@ AI coding agents can read [`llms.txt`](llms.txt) for the rules that matter when 
 Not implemented yet, and subject to change: the same strategy code running against any broker through the common traits.
 
 ```rust,ignore
-use hoga::{MarketData, Realtime, Symbol};
+use hoga::{MarketData, RealtimeMarketData, Symbol};
 
-async fn watch(broker: &(impl MarketData + Realtime), symbol: Symbol) -> hoga::Result<()> {
+async fn watch(
+    broker: &impl MarketData,
+    realtime: &impl RealtimeMarketData,
+    symbol: Symbol,
+) -> hoga::Result<()> {
     let quote = broker.quote(symbol).await?;
     println!("{symbol} last price {}", quote.price);
 
-    let mut trades = broker.trades(&[symbol]).await?;
+    let mut trades = realtime.trades(&[symbol]).await?;
     while let Some(update) = trades.next().await {
         println!("{:?}", update?);
     }
@@ -188,6 +193,7 @@ hoga is a Cargo workspace. The table shows the final shape; crates appear in roa
 | Crate | Role | Appears in |
 |---|---|---|
 | `hoga-core` | Foundation types (errors, secrets, price and quantity, symbol and venue, token store, rate limiter). From v0.2, the capability traits and response types | v0.1 |
+| `hoga-transport` | What broker implementations share below the public API (HTTP transport, token refresh, realtime plumbing). Not for use by programs; no stability promise | v0.2 |
 | `hoga-kis` | Korea Investment & Securities implementation | v0.1 |
 | `hoga-kiwoom` | Kiwoom Securities implementation | v0.2 |
 | `hoga` | Entry point that selects broker crates by feature and re-exports them | v0.2 |

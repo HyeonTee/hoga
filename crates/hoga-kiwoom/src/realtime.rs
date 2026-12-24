@@ -30,7 +30,7 @@ use crate::http::TokenSource;
 use crate::order::{OrderKind, Side};
 use crate::order_book::OrderBook;
 use crate::quote::wire_code;
-use crate::tokens::Clock;
+use hoga_transport::tokens::Clock;
 
 /// The default number of items a subscription buffers (KIWOOM-RT-30).
 const DEFAULT_BUFFER: NonZeroUsize = NonZeroUsize::new(1024).unwrap();

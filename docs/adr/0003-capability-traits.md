@@ -9,20 +9,25 @@ Brokers differ in the features they offer. Some provide no realtime data, or its
 
 ## Decision
 
-The common interface is split into four traits.
+The common interface is split into five traits.
 
 | Trait | Contents |
 |---|---|
 | `MarketData` | Quote, order book, candle and symbol information queries |
 | `Account` | Balance, position, order history and fill history queries |
 | `Trading` | Place, amend and cancel orders |
-| `Realtime` | Realtime trades, order book, and updates on your own orders |
+| `RealtimeMarketData` | Realtime trades and order book |
+| `RealtimeOrders` | Realtime updates on your own orders |
 
 - `Trading` holds only requests that change the state of the account. Order history and fill history are queries, so they go in `Account`. A client that does not implement `Trading` (live read-only, ADR-0006) can therefore still see its own orders and fills, and the trait boundary coincides with the boundary of "requests that must not be resent" (ADR-0007).
 - A broker client implements only the traits it supports. Code that uses an unsupported feature does not compile.
+- The methods of `Account`, `Trading` and `RealtimeOrders` take no account argument: the value that implements the trait already stands for one account. Where a broker's keys are tied to one account, the client implements the traits itself. Where one set of keys reaches several accounts, the client hands out a value bound to one account, and that value implements them. The broker crate then has no methods that take an account on each call, so there is one way to do each thing.
+- Realtime is two traits because the two streams do not need the same things. At KIS the updates on your own orders need an identifier that market data does not (the HTS ID), so the value that implements `RealtimeOrders` is obtained by giving that identifier, and code that leaves it out does not compile.
+- The traits return the response types of `hoga-core`, one type per kind of response for every broker. They have no associated types for responses. A field that not every broker supplies is an `Option`. Where brokers define a field of the same meaning differently (for example profit and loss before or after selling costs), the field is shared and each broker crate documents its definition.
+- An order is referred to by one common type that carries the symbol, the order number and the routing, plus the branch that only some brokers need. A broker that needs a part that is missing answers with an error before any request is sent.
 - When only part of a trait is unsupported (a particular order type, a particular venue, a feature missing from paper trading), the call returns an `Unsupported` error before any network request is sent.
 - So that callers can know what is `Unsupported` before calling, each client provides a way to query its supported scope as a value. This is built in v0.2, when the traits are extracted (ADR-0002).
-- There is a convenience trait, `Broker`, for types that implement all four traits. `Broker` adds no methods.
+- There is a convenience trait, `Broker`, for types that implement `MarketData`, `Account` and `Trading`. `Broker` adds no methods. The realtime traits are not part of it, because they are implemented by a realtime connection and not by the client.
 - Trait methods are declared as `async fn`, and static dispatch is the default. The returned futures are `Send`.
 - For callers that choose a broker at run time, each trait has a companion trait that can be used as `dyn` (for example `DynTrading`). The companion trait returns boxed futures and is implemented automatically for every type that implements the original trait. Only users of `dyn` pay the boxing cost.
 - The traits are not sealed. Third parties can implement other brokers.
@@ -34,6 +39,10 @@ The common interface is split into four traits.
 - **One trait and a capability query method**: callers can check before calling, but nothing forces them to. This approach is used only as a supplement, for the finer differences within a trait.
 - **Putting the order history query in `Trading`**: placing an order and checking its result sit in one trait, but a client without order permission cannot see its own orders, and `Trading` ends up mixing requests that may be retried with requests that may not.
 - **One trait per method**: precise, but the bounds in strategy code grow long.
+- **Trait methods that take an account**: one client value serves every account, but a broker whose keys are tied to one account gets an argument it can only compare with its own, and a mismatch is a run-time error.
+- **A default account set on the builder**: the client implements every trait, but calling an account method without having set the account fails at run time.
+- **Associated types for responses**: no broker loses a field, but code that is generic over brokers has to be generic over every response type too, and the companion traits for `dyn` cannot name them.
+- **One realtime trait, with the identifier given to the realtime builder or the credentials**: one trait fewer, but a missing identifier shows up only when the subscription is made.
 - **Every method returns a boxed future**: one trait covers `dyn` as well, but users for whom static dispatch is enough pay an allocation on every call.
 - **Sealing the traits**: methods can be added freely, but third parties cannot implement brokers that hoga does not cover.
 
@@ -41,8 +50,7 @@ The common interface is split into four traits.
 
 - Strategy code asks only for the traits it needs, so a program that only queries also works with a broker that has no realtime data.
 - When a feature spans two traits, someone has to judge where it belongs. The test is "if a broker did not support this feature, what else would be missing along with it?".
+- A caller with several accounts at one broker holds one account-bound value for each.
+- A value that one broker does not supply is `None`, so code that runs against any broker has to handle its absence.
 - Adding a method to a trait breaks external implementations. Added methods get a default implementation (returning `Unsupported`).
 
-## Open questions
-
-- **Splitting `Realtime` further**: the market data stream and the updates on your own orders may differ in authentication and connection. If a broker is found to offer only one of the two, the trait is split.

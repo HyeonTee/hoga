@@ -25,7 +25,7 @@ Common types are divided into two groups and handled differently.
 
 **Trait signatures and response types are extracted after two brokers are implemented.** These are the things whose shape cannot be settled from a single broker.
 
-- The capability traits (`MarketData`, `Account`, `Trading`, `Realtime`; ADR-0003)
+- The capability traits (`MarketData`, `Account`, `Trading`, `RealtimeMarketData`, `RealtimeOrders`; ADR-0003)
 - Response types (`Quote`, `Order`, `Balance`, candles, trades and so on) and order request types
 
 1. v0.1 releases `hoga-core` and `hoga-kis`. Response types and methods live inside `hoga-kis`.
@@ -43,7 +43,7 @@ The crate layout and how users depend on the crates are decided in ADR-0016.
 
 ## Consequences
 
-- Going from v0.1 to v0.2, what changes is the path of the response types and how methods are called (from inherent methods to trait methods). The paths of the foundation types stay the same. This is before 1.0, so we accept it and provide a migration guide.
+- Going from v0.1 to v0.2, what changes is the path of the response types, the fields that become `Option` because not every broker supplies them, and how account methods of `hoga-kis` are called (on a value bound to an account, ADR-0003). Methods that the traits cover stay available as inherent methods too, so they can be called without importing a trait. The paths of the foundation types stay the same. This is before 1.0, so we accept it and provide a migration guide.
 - v0.1 users use a KIS-only API with no common traits.
 - The foundation types in `hoga-core` are subject to SemVer from v0.1. If the second broker reveals a part that does not fit, it is fixed together with the relevant ADR.
 - The exact trait signatures are not settled before v0.2. What is decided before then is the direction.

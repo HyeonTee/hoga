@@ -320,7 +320,7 @@ impl TokenSource for FakeTokens {
         Box::pin(async {
             let token = self.usable.lock().unwrap().front().cloned();
             match token {
-                Some(token) => crate::http::bearer(&token),
+                Some(token) => hoga_transport::tokens::bearer(&token),
                 None => Err(Error::new(ErrorKind::Auth, "no token can be issued")),
             }
         })

@@ -13,6 +13,9 @@ use crate::issue::rejection;
 
 const APPROVAL_PATH: &str = "/oauth2/Approval";
 
+/// The name the rate limiter is given for this request.
+const APPROVAL_API: &str = "Approval";
+
 /// The most bytes read from the body of a response. A measured response is about 60 bytes.
 const MAX_BODY_BYTES: usize = 16 * 1024;
 
@@ -69,7 +72,9 @@ impl Approver {
                 "cannot build the connection key request",
             )
         })?;
-        self.limiter.acquire(RequestClass::Issue).await?;
+        self.limiter
+            .acquire(RequestClass::Issue, APPROVAL_API)
+            .await?;
 
         let mut response = self
             .client

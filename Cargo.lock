@@ -403,6 +403,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "hoga-core",
+ "hoga-transport",
  "jiff",
  "miniz_oxide",
  "reqwest",
@@ -425,6 +426,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "hoga-core",
+ "hoga-transport",
  "jiff",
  "reqwest",
  "rustls",
@@ -438,6 +440,18 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "hoga-transport"
+version = "0.1.1"
+dependencies = [
+ "hoga-core",
+ "jiff",
+ "reqwest",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

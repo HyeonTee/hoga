@@ -121,7 +121,7 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 
 ### `build()`
 
-- **KIS-CLIENT-20**: `build()` returns the client after obtaining a usable token (KIS-AUTH-22). It looks in memory, then in the store, then issues one (KIS-AUTH-20).
+- **KIS-CLIENT-20**: `build()` returns the client after obtaining a usable token (TRANSPORT-AUTH-22). It looks in memory, then in the store, then issues one (TRANSPORT-AUTH-20).
 - **KIS-CLIENT-21**: If no token can be obtained, `build()` returns that error. Wrong credentials are `Auth`, the issuance limit is `RateLimited` (KIS-AUTH-26), and a transport failure is `Transport`.
 - **KIS-CLIENT-22**: Clients created in the same process with the same credentials, the same environment and the same base URL share the token issuance state and the rate limiter (ADR-0009). The second `build()` sends no issuance request.
 - **KIS-CLIENT-23**: When a `LiveTrading` client is created, `build()` records a `tracing` warning (ADR-0006). In other modes it does not.
@@ -130,7 +130,7 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 ### Client
 
 - **KIS-CLIENT-30**: The client can be cloned. A clone shares the connections, the token and the rate limiter with the original.
-- **KIS-CLIENT-31**: When the client and all of its clones are dropped, the connections are closed and a token refresh in progress ends (KIS-HTTP-13, KIS-AUTH-39). There is no separate cleanup function to call.
+- **KIS-CLIENT-31**: When the client and all of its clones are dropped, the connections are closed and a token refresh in progress ends (KIS-HTTP-13, TRANSPORT-AUTH-39). There is no separate cleanup function to call.
 - **KIS-CLIENT-32**: The client is `Send` and `Sync`.
 - **KIS-CLIENT-33**: hoga does not read the mode from an environment variable or a configuration file (ADR-0006).
 
@@ -151,7 +151,7 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 
 - **In-memory storage and restarts**: Restarting a program that chose `token_in_memory()` within 1 minute makes `build()` fail with `RateLimited` (KIS-AUTH-26). Every issuance also sends a KakaoTalk notification ([kis](../brokers/kis.md)).
 - **Same key, different settings**: When two clients created with the same key set different request intervals, both use the longer one (CORE-RATE-25). When they choose different token storage options, an issued token is saved only to the store of the client that performed the issuance.
-- **Dropping `build()` partway**: The task that obtains the token continues, and is then aborted because no client uses its state (KIS-AUTH-39). If the issuance request has already gone out, the next `build()` can hit the 61-second limit.
+- **Dropping `build()` partway**: The task that obtains the token continues, and is then aborted because no client uses its state (TRANSPORT-AUTH-39). If the issuance request has already gone out, the next `build()` can hit the 61-second limit.
 - **A changed base URL**: A different URL is treated as a different server, and the token issuance state and the rate limiter are not shared. The name used in the token store does not include the URL, so using the same store with only the URL changed loads another server's token. Tests use separate stores as well.
 
 ## Verification

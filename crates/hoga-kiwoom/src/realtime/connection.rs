@@ -32,7 +32,7 @@ use super::{Gap, OrderUpdate, Trade};
 use crate::http::{TokenSource, duration_millis};
 use crate::kst;
 use crate::order_book::OrderBook;
-use crate::tokens::Clock;
+use hoga_transport::tokens::Clock;
 
 /// The most items one connection carries (KIWOOM-RT-16).
 pub(crate) const MAX_ITEMS: usize = 200;

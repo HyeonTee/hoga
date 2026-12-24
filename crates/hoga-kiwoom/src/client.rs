@@ -20,7 +20,7 @@ use crate::http::{
     ApiLimiters, BaseUrl, HttpConfig, Mutation, Query, Raw, Request, Response, Transport,
 };
 use crate::issue::HttpIssuer;
-use crate::tokens::{Clock, DEFAULT_REFRESH_MARGIN, Sources, SystemClock, Tokens};
+use hoga_transport::tokens::{Clock, DEFAULT_REFRESH_MARGIN, Sources, SystemClock, Tokens};
 
 /// The upper bound of the refresh margin (KIWOOM-CLIENT-14). A token lives for 24 hours, and
 /// while one is valid Kiwoom Securities was measured to return the same token again, so a
@@ -655,12 +655,13 @@ impl<M: Mode> KiwoomBuilder<M, HasCredentials, HasTokenStore> {
         let realtime_clock = Arc::clone(&clock);
         let tokens = Tokens::shared(
             &shared_key,
-            &keys,
+            keys.app_secret(),
             Sources {
                 key: token_key.clone(),
                 store,
                 issuer: Arc::new(issuer),
                 limiter: Arc::new(issue_limiter),
+                issue_api: crate::issue::ISSUE_API_ID,
                 clock,
                 refresh_margin,
             },

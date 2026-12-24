@@ -11,7 +11,7 @@ use super::*;
 use crate::http::test_server::{FakeServer, Reply};
 use crate::http::{BaseUrl, Query, Request, Transport};
 use crate::test_log::capture_log;
-use crate::tokens::{Sources, Tokens};
+use hoga_transport::tokens::{Sources, Tokens};
 
 const APP_KEY: &str = "PSabcdefghijklmnopqrstuvwxyz01234567";
 const APP_SECRET: &str = "app-secret-that-must-never-be-logged";
@@ -283,8 +283,9 @@ async fn kiwoom_auth_25_a_request_carries_the_token_that_was_issued_for_it() {
         store: Arc::clone(&store) as Arc<dyn TokenStore>,
         issuer: Arc::new(HttpIssuer::new(&config, keys(), Arc::clone(&clock)).unwrap()),
         limiter: limiter.clone(),
+        issue_api: crate::issue::ISSUE_API_ID,
         clock,
-        refresh_margin: crate::tokens::DEFAULT_REFRESH_MARGIN,
+        refresh_margin: hoga_transport::tokens::DEFAULT_REFRESH_MARGIN,
     });
     let transport = Transport::new(&config, Arc::new(tokens), limiter).unwrap();
     let quote = || {

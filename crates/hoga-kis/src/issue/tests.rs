@@ -11,7 +11,7 @@ use super::*;
 use crate::http::test_server::{FakeServer, Reply};
 use crate::http::{BaseUrl, Query, Request, Transport};
 use crate::test_log::capture_log;
-use crate::tokens::{Sources, Tokens};
+use hoga_transport::tokens::{Sources, Tokens};
 
 const APP_KEY: &str = "PSabcdefghijklmnopqrstuvwxyz01234567";
 const APP_SECRET: &str = "app-secret-that-must-never-be-logged";
@@ -209,7 +209,18 @@ fn issue_errors_are_classified_by_the_common_table() {
         assert_eq!(broker.message(), description);
         assert_eq!(broker.http_status(), Some(403));
     }
-    let limited = rejection(403, br#"{"error_code":"EGW00133","error_description":"x"}"#);
+}
+
+#[test]
+fn kis_auth_26_an_issue_limit_error_says_once_a_minute() {
+    let limited = rejection(
+        403,
+        r#"{"error_description":"접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)","error_code":"EGW00133"}"#
+            .as_bytes(),
+    );
+
+    assert_eq!(limited.kind(), ErrorKind::RateLimited);
+    assert_eq!(limited.broker().unwrap().code(), "EGW00133");
     assert!(limited.to_string().contains("once per minute"), "{limited}");
 }
 
@@ -300,8 +311,9 @@ async fn kis_auth_25_a_request_carries_the_token_that_was_issued_for_it() {
         store: Arc::clone(&store) as Arc<dyn TokenStore>,
         issuer: Arc::new(HttpIssuer::new(&config, keys(), Arc::clone(&clock)).unwrap()),
         limiter: limiter.clone(),
+        issue_api: crate::issue::ISSUE_API,
         clock,
-        refresh_margin: crate::tokens::DEFAULT_REFRESH_MARGIN,
+        refresh_margin: hoga_transport::tokens::DEFAULT_REFRESH_MARGIN,
     });
     let transport = Transport::new(&config, keys(), Arc::new(tokens), limiter).unwrap();
     let quote = || Request::<Query>::get("/uapi/quote", "FHKST01010100");

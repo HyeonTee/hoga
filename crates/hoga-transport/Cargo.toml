@@ -1,0 +1,26 @@
+[package]
+name = "hoga-transport"
+version = "0.1.1"
+description = "What hoga's broker crates share below their public API: token refresh and the HTTP transport. Not meant for use by programs; it may break compatibility in any release."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+categories.workspace = true
+keywords = ["broker", "trading", "stock", "korea", "finance"]
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+hoga-core = { path = "../hoga-core", version = "0.1.1" }
+jiff = { version = "1", default-features = false, features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "test-util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt"] }

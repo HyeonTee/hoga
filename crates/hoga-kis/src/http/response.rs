@@ -322,4 +322,17 @@ mod tests {
 
         assert!(!format!("{error} {error:?}").contains("12345678"));
     }
+
+    #[test]
+    fn kis_auth_50_only_the_token_codes_count_as_a_rejected_token() {
+        for code in ["EGW00121", "EGW00123"] {
+            let body = format!(r#"{{"rt_cd":"1","msg_cd":"{code}","msg1":"x"}}"#);
+            assert!(is_token_rejected(&rejected_error(500, &body)), "{code}");
+        }
+        for code in ["EGW00205", "EGW00201", "EGW00105"] {
+            let body = format!(r#"{{"rt_cd":"1","msg_cd":"{code}","msg1":"x"}}"#);
+            assert!(!is_token_rejected(&rejected_error(500, &body)), "{code}");
+        }
+        assert!(!is_token_rejected(&unjudged_error(401, "")));
+    }
 }

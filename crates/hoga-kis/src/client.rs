@@ -18,7 +18,7 @@ use crate::credentials::{Credentials, Keys};
 use crate::environment::Site;
 use crate::http::{BaseUrl, HttpConfig, Mutation, Query, Raw, Request, Response, Transport};
 use crate::issue::HttpIssuer;
-use crate::tokens::{Clock, DEFAULT_REFRESH_MARGIN, Sources, SystemClock, Tokens};
+use hoga_transport::tokens::{Clock, DEFAULT_REFRESH_MARGIN, Sources, SystemClock, Tokens};
 
 /// The upper bound of the refresh margin (KIS-CLIENT-14). Within 6 hours of issuance, Korea
 /// Investment & Securities (KIS) returns the same token, so starting a refresh earlier than
@@ -638,12 +638,13 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
         let issuer = HttpIssuer::new(&config, keys.clone(), Arc::clone(&clock))?;
         let tokens = Tokens::shared(
             &shared_key,
-            &keys,
+            keys.app_secret(),
             Sources {
                 key: token_key.clone(),
                 store,
                 issuer: Arc::new(issuer),
                 limiter: issue_limiter,
+                issue_api: crate::issue::ISSUE_API,
                 clock,
                 refresh_margin,
             },

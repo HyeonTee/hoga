@@ -16,6 +16,7 @@ workspace = true
 
 [dependencies]
 hoga-core = { path = "../hoga-core", version = "0.1.1" }
+hoga-transport = { path = "../hoga-transport", version = "0.1.1" }
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

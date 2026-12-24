@@ -9,14 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hoga_core::{BoxFuture, Error, ErrorKind, Result, StoredToken};
-pub(crate) use parse::latest_expiry;
 use parse::parse_issue_response;
 use reqwest::header;
 use serde::Serialize;
 
 use crate::credentials::Keys;
 use crate::http::{self, HttpConfig, Judgement};
-use crate::tokens::{Clock, Issuer};
+use hoga_transport::tokens::{Clock, Issuer};
 
 const ISSUE_PATH: &str = "/oauth2/token";
 

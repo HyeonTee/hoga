@@ -1,4 +1,4 @@
-//! Tests for token management. `kis_auth_N` in a name refers to `KIS-AUTH-N` in the spec.
+//! Tests for token management. `transport_auth_N` in a name refers to `TRANSPORT-AUTH-N` in the spec.
 //!
 //! Time is measured with tokio's paused clock. The clock that judges expiry follows it too, so
 //! expiry and the 61-second limit are tested without actually waiting.
@@ -84,19 +84,19 @@ impl Step {
 
 fn issue_limited() -> Error {
     Error::new(ErrorKind::RateLimited, "token issuance was rejected").with_broker(BrokerError::new(
-        "kis",
-        "EGW00133",
-        "잠시 후",
-        Some(403),
+        "acme",
+        "1700",
+        "허용된 요청 개수를 초과하였습니다[1700:허용된 API 요청 개수를 초과하였습니다]",
+        Some(429),
     ))
 }
 
 fn bad_secret() -> Error {
     Error::new(ErrorKind::Auth, "token issuance was rejected").with_broker(BrokerError::new(
-        "kis",
-        "EGW00105",
-        "유효하지 않은 AppSecret입니다.",
-        Some(403),
+        "acme",
+        "8001",
+        "인증에 실패했습니다[8001:App Key와 Secret Key 검증에 실패했습니다]",
+        Some(200),
     ))
 }
 
@@ -240,21 +240,15 @@ impl TokenStore for FakeStore {
 }
 
 fn token_key() -> TokenKey {
-    TokenKey::new("kis", "paper", &Secret::new("app-key")).unwrap()
+    TokenKey::new("acme", "paper", &Secret::new("app-key")).unwrap()
 }
 
 fn stored(name: &str, expires_at: Timestamp) -> StoredToken {
     StoredToken::new(name, expires_at).unwrap()
 }
 
-fn keys(app_secret: &str) -> Keys {
-    crate::Credentials::paper("app-key", app_secret)
-        .unwrap()
-        .into_keys()
-}
-
 fn shared(key: &SharedKey, sources: Sources) -> Tokens {
-    Tokens::shared(key, &keys("app-secret"), sources).unwrap()
+    Tokens::shared(key, "app-secret", sources).unwrap()
 }
 
 fn sources(clock: &Arc<TestClock>, store: &Arc<FakeStore>, issuer: &Arc<FakeIssuer>) -> Sources {
@@ -263,6 +257,7 @@ fn sources(clock: &Arc<TestClock>, store: &Arc<FakeStore>, issuer: &Arc<FakeIssu
         store: Arc::clone(store) as Arc<dyn TokenStore>,
         issuer: Arc::clone(issuer) as Arc<dyn Issuer>,
         limiter: Arc::new(RateLimiter::unlimited()),
+        issue_api: "issue",
         clock: Arc::clone(clock) as Arc<dyn Clock>,
         refresh_margin: MARGIN,
     }
@@ -276,7 +271,7 @@ fn isolated(clock: &Arc<TestClock>, store: &Arc<FakeStore>, issuer: &Arc<FakeIss
 fn shared_key() -> SharedKey {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let unique = NEXT.fetch_add(1, Ordering::SeqCst);
-    let key = TokenKey::new("kis", "paper", &Secret::new(format!("tokens-{unique}"))).unwrap();
+    let key = TokenKey::new("acme", "paper", &Secret::new(format!("tokens-{unique}"))).unwrap();
     SharedKey::new(&key, "https://example.invalid")
 }
 
@@ -301,7 +296,7 @@ async fn settle() {
 // ---- The order in which a token is looked for ----
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_20_memory_comes_before_the_store_and_the_store_before_issuing() {
+async fn transport_auth_20_memory_comes_before_the_store_and_the_store_before_issuing() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
@@ -323,7 +318,7 @@ async fn kis_auth_20_memory_comes_before_the_store_and_the_store_before_issuing(
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_21_a_token_is_usable_until_the_instant_it_expires() {
+async fn transport_auth_21_a_token_is_usable_until_the_instant_it_expires() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("stored", clock.after(MINUTE)));
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
@@ -342,7 +337,7 @@ async fn kis_auth_21_a_token_is_usable_until_the_instant_it_expires() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_21_refresh_starts_when_less_than_the_margin_remains() {
+async fn transport_auth_21_refresh_starts_when_less_than_the_margin_remains() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored(
         "stored",
@@ -371,7 +366,7 @@ async fn kis_auth_21_refresh_starts_when_less_than_the_margin_remains() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_22_ensuring_a_token_reports_bad_credentials() {
+async fn transport_auth_22_ensuring_a_token_reports_bad_credentials() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret())]);
@@ -380,11 +375,11 @@ async fn kis_auth_22_ensuring_a_token_reports_bad_credentials() {
     let error = tokens.authorization().await.unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Auth);
-    assert_eq!(error.broker().unwrap().code(), "EGW00105");
+    assert_eq!(error.broker().unwrap().code(), "8001");
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_23_an_issued_token_is_kept_in_memory_and_saved() {
+async fn transport_auth_23_an_issued_token_is_kept_in_memory_and_saved() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
@@ -397,7 +392,7 @@ async fn kis_auth_23_an_issued_token_is_kept_in_memory_and_saved() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_23_a_token_that_cannot_be_saved_is_still_used() {
+async fn transport_auth_23_a_token_that_cannot_be_saved_is_still_used() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     store.fail_save.store(true, Ordering::SeqCst);
@@ -418,7 +413,7 @@ async fn kis_auth_23_a_token_that_cannot_be_saved_is_still_used() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_24_an_unreadable_store_counts_as_empty() {
+async fn transport_auth_24_an_unreadable_store_counts_as_empty() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("stored", clock.after(DAY)));
     *store.fail_load.lock().unwrap() = Some(ErrorKind::Storage);
@@ -436,7 +431,7 @@ async fn kis_auth_24_an_unreadable_store_counts_as_empty() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_24_a_permission_error_from_the_store_is_not_skipped() {
+async fn transport_auth_24_a_permission_error_from_the_store_is_not_skipped() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     *store.fail_load.lock().unwrap() = Some(ErrorKind::Configuration);
@@ -452,7 +447,7 @@ async fn kis_auth_24_a_permission_error_from_the_store_is_not_skipped() {
 // ---- The issuance interval ----
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_15_a_failed_issue_blocks_the_next_one_for_61_seconds() {
+async fn transport_auth_15_a_failed_issue_blocks_the_next_one_for_61_seconds() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret()), token("issued", DAY)]);
@@ -469,7 +464,7 @@ async fn kis_auth_15_a_failed_issue_blocks_the_next_one_for_61_seconds() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_15_a_successful_issue_blocks_the_next_one_too() {
+async fn transport_auth_15_a_successful_issue_blocks_the_next_one_too() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     // The lifetime is shorter than the refresh margin, so the token is due for refresh as soon
@@ -496,7 +491,7 @@ async fn kis_auth_15_a_successful_issue_blocks_the_next_one_too() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_15_clients_built_separately_share_the_issue_interval() {
+async fn transport_auth_15_clients_built_separately_share_the_issue_interval() {
     let clock = TestClock::new();
     let key = shared_key();
     let store = Arc::new(FakeStore::default());
@@ -507,7 +502,7 @@ async fn kis_auth_15_clients_built_separately_share_the_issue_interval() {
 
     first.authorization().await.unwrap_err();
     let error = second.authorization().await.unwrap_err();
-    assert_eq!(error.broker().unwrap().code(), "EGW00105");
+    assert_eq!(error.broker().unwrap().code(), "8001");
     assert_eq!(second_issuer.calls(), 0);
 
     tokio::time::advance(ISSUE_INTERVAL).await;
@@ -518,14 +513,10 @@ async fn kis_auth_15_clients_built_separately_share_the_issue_interval() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_26_an_issue_limit_error_says_once_a_minute_and_does_not_wait() {
+async fn transport_auth_26_an_issue_limit_error_is_returned_without_waiting() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
-    let rejected = crate::issue::rejection(
-        403,
-        r#"{"error_description":"접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)","error_code":"EGW00133"}"#
-            .as_bytes(),
-    );
+    let rejected = issue_limited();
     let issuer = FakeIssuer::new(&clock, [fail(rejected)]);
     let tokens = isolated(&clock, &store, &issuer);
     let started = Instant::now();
@@ -533,7 +524,7 @@ async fn kis_auth_26_an_issue_limit_error_says_once_a_minute_and_does_not_wait()
     let error = tokens.authorization().await.unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::RateLimited);
-    assert!(error.to_string().contains("once per minute"), "{error}");
+    assert_eq!(error.broker().unwrap().code(), "1700");
     assert_eq!(started.elapsed(), Duration::ZERO);
     assert_eq!(
         store.loads(),
@@ -545,7 +536,7 @@ async fn kis_auth_26_an_issue_limit_error_says_once_a_minute_and_does_not_wait()
 // ---- Refresh ----
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_30_requests_use_the_old_token_while_a_refresh_is_running() {
+async fn transport_auth_30_requests_use_the_old_token_while_a_refresh_is_running() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
     let issuer = FakeIssuer::new(&clock, [token("new", DAY).after(Duration::from_secs(5))]);
@@ -566,7 +557,7 @@ async fn kis_auth_30_requests_use_the_old_token_while_a_refresh_is_running() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_31_requests_wait_when_there_is_no_usable_token() {
+async fn transport_auth_31_requests_wait_when_there_is_no_usable_token() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("expired", clock.after(MINUTE)));
     tokio::time::advance(MINUTE).await;
@@ -580,7 +571,7 @@ async fn kis_auth_31_requests_wait_when_there_is_no_usable_token() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_32_concurrent_requests_share_one_issue_and_its_token() {
+async fn transport_auth_32_concurrent_requests_share_one_issue_and_its_token() {
     let clock = TestClock::new();
     let key = shared_key();
     let store = Arc::new(FakeStore::default());
@@ -608,7 +599,7 @@ async fn kis_auth_32_concurrent_requests_share_one_issue_and_its_token() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_32_concurrent_requests_share_one_failure() {
+async fn transport_auth_32_concurrent_requests_share_one_failure() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret()).after(Duration::from_secs(2))]);
@@ -624,13 +615,13 @@ async fn kis_auth_32_concurrent_requests_share_one_failure() {
     for task in tasks {
         let error = task.await.unwrap();
         assert_eq!(error.kind(), ErrorKind::Auth);
-        assert_eq!(error.broker().unwrap().code(), "EGW00105");
+        assert_eq!(error.broker().unwrap().code(), "8001");
     }
     assert_eq!(issuer.calls(), 1);
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_32_requests_arriving_together_start_only_one_refresh() {
+async fn transport_auth_32_requests_arriving_together_start_only_one_refresh() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
     let issuer = FakeIssuer::new(&clock, [token("new", DAY).after(Duration::from_secs(2))]);
@@ -653,7 +644,7 @@ async fn kis_auth_32_requests_arriving_together_start_only_one_refresh() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_33_a_fresher_token_in_the_store_is_used_instead_of_issuing() {
+async fn transport_auth_33_a_fresher_token_in_the_store_is_used_instead_of_issuing() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
     let issuer = FakeIssuer::new(&clock, []);
@@ -672,7 +663,7 @@ async fn kis_auth_33_a_fresher_token_in_the_store_is_used_instead_of_issuing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_33_a_stored_token_that_is_no_better_does_not_stop_the_issue() {
+async fn transport_auth_33_a_stored_token_that_is_no_better_does_not_stop_the_issue() {
     let clock = TestClock::new();
     for stored_valid_for in [MARGIN / 2, MARGIN - Duration::from_secs(1)] {
         let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
@@ -689,7 +680,7 @@ async fn kis_auth_33_a_stored_token_that_is_no_better_does_not_stop_the_issue() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_34_a_refresh_outlives_the_request_that_started_it() {
+async fn transport_auth_34_a_refresh_outlives_the_request_that_started_it() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY).after(Duration::from_secs(5))]);
@@ -714,10 +705,10 @@ async fn kis_auth_34_a_refresh_outlives_the_request_that_started_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_35_the_same_token_received_again_changes_nothing() {
+async fn transport_auth_35_the_same_token_received_again_changes_nothing() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("current", clock.after(MARGIN / 2)));
-    // Within 6 hours of issuance, KIS returns the same token with the same expiry.
+    // Some brokers return the same token with the same expiry.
     let issuer = FakeIssuer::new(&clock, [token("copy", MARGIN / 2)]);
     let tokens = isolated(&clock, &store, &issuer);
 
@@ -732,7 +723,7 @@ async fn kis_auth_35_the_same_token_received_again_changes_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_36_a_failed_refresh_leaves_the_old_token_in_use() {
+async fn transport_auth_36_a_failed_refresh_leaves_the_old_token_in_use() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
     let issuer = FakeIssuer::new(
@@ -765,7 +756,7 @@ async fn kis_auth_36_a_failed_refresh_leaves_the_old_token_in_use() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_61_a_refresh_that_fails_before_issuing_is_not_retried_for_61_seconds() {
+async fn transport_auth_61_a_refresh_that_fails_before_issuing_is_not_retried_for_61_seconds() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("old", clock.after(MARGIN / 2)));
     let issuer = FakeIssuer::new(&clock, [token("new", DAY)]);
@@ -790,7 +781,7 @@ async fn kis_auth_61_a_refresh_that_fails_before_issuing_is_not_retried_for_61_s
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_62_an_issue_that_could_not_connect_does_not_start_the_interval() {
+async fn transport_auth_62_an_issue_that_could_not_connect_does_not_start_the_interval() {
     use hoga_core::broker::ErrorExt;
 
     let clock = TestClock::new();
@@ -808,7 +799,7 @@ async fn kis_auth_62_an_issue_that_could_not_connect_does_not_start_the_interval
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_37_without_a_token_the_last_issue_error_comes_back_at_once() {
+async fn transport_auth_37_without_a_token_the_last_issue_error_comes_back_at_once() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret())]);
@@ -819,7 +810,7 @@ async fn kis_auth_37_without_a_token_the_last_issue_error_comes_back_at_once() {
     for _ in 0..3 {
         let error = tokens.authorization().await.unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Auth);
-        assert_eq!(error.broker().unwrap().code(), "EGW00105");
+        assert_eq!(error.broker().unwrap().code(), "8001");
     }
 
     assert_eq!(started.elapsed(), Duration::ZERO);
@@ -827,7 +818,7 @@ async fn kis_auth_37_without_a_token_the_last_issue_error_comes_back_at_once() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_37_a_token_saved_by_another_process_is_found_during_the_interval() {
+async fn transport_auth_37_a_token_saved_by_another_process_is_found_during_the_interval() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret())]);
@@ -841,7 +832,7 @@ async fn kis_auth_37_a_token_saved_by_another_process_is_found_during_the_interv
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_38_an_issue_limit_rejection_rereads_the_store_once() {
+async fn transport_auth_38_an_issue_limit_rejection_rereads_the_store_once() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let theirs = stored("theirs", clock.after(DAY));
@@ -861,7 +852,7 @@ async fn kis_auth_38_an_issue_limit_rejection_rereads_the_store_once() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_38_other_rejections_do_not_reread_the_store() {
+async fn transport_auth_38_other_rejections_do_not_reread_the_store() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [fail(bad_secret())]);
@@ -873,7 +864,7 @@ async fn kis_auth_38_other_rejections_do_not_reread_the_store() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_39_dropping_every_client_stops_the_refresh_in_progress() {
+async fn transport_auth_39_dropping_every_client_stops_the_refresh_in_progress() {
     let clock = TestClock::new();
     let key = shared_key();
     let store = Arc::new(FakeStore::default());
@@ -906,7 +897,7 @@ async fn kis_auth_39_dropping_every_client_stops_the_refresh_in_progress() {
     assert_eq!(issuer.abandoned(), 1);
     assert_eq!(metrics.num_alive_tasks(), idle_tasks);
     assert_eq!(store.held(), None);
-    // The abandoned request was sent, so the issuance interval still applies (KIS-AUTH-59).
+    // The abandoned request was sent, so the issuance interval still applies (TRANSPORT-AUTH-59).
     let again = shared(&key, sources(&clock, &store, &issuer));
     assert_eq!(
         again.authorization().await.unwrap_err().kind(),
@@ -917,7 +908,7 @@ async fn kis_auth_39_dropping_every_client_stops_the_refresh_in_progress() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_59_the_issue_interval_outlives_the_clients() {
+async fn transport_auth_59_the_issue_interval_outlives_the_clients() {
     let clock = TestClock::new();
     let key = shared_key();
     let store = Arc::new(FakeStore::default());
@@ -932,7 +923,7 @@ async fn kis_auth_59_the_issue_interval_outlives_the_clients() {
 
     let second = shared(&key, sources(&clock, &store, &working));
     let error = second.authorization().await.unwrap_err();
-    assert_eq!(error.broker().unwrap().code(), "EGW00105");
+    assert_eq!(error.broker().unwrap().code(), "8001");
     tokio::time::advance(ISSUE_INTERVAL - Duration::from_millis(1)).await;
     second.authorization().await.unwrap_err();
     assert_eq!(working.calls(), 0);
@@ -942,7 +933,7 @@ async fn kis_auth_59_the_issue_interval_outlives_the_clients() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_59_an_interval_that_has_passed_is_not_carried_over() {
+async fn transport_auth_59_an_interval_that_has_passed_is_not_carried_over() {
     let clock = TestClock::new();
     let key = shared_key();
     let store = Arc::new(FakeStore::default());
@@ -967,7 +958,7 @@ struct ScriptedLimiter {
 }
 
 impl Limiter for ScriptedLimiter {
-    fn acquire(&self, class: RequestClass) -> BoxFuture<'_, Result<()>> {
+    fn acquire(&self, class: RequestClass, _: &'static str) -> BoxFuture<'_, Result<()>> {
         self.classes.lock().unwrap().push(class);
         let refuse = self
             .refusals
@@ -984,7 +975,7 @@ impl Limiter for ScriptedLimiter {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_16_an_issue_counts_as_sent_only_after_the_limiter_lets_it_go() {
+async fn transport_auth_16_an_issue_counts_as_sent_only_after_the_limiter_lets_it_go() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
@@ -994,6 +985,7 @@ async fn kis_auth_16_an_issue_counts_as_sent_only_after_the_limiter_lets_it_go()
     });
     let tokens = Tokens::isolated(Sources {
         limiter: Arc::clone(&limiter) as Arc<dyn Limiter>,
+        issue_api: "issue",
         ..sources(&clock, &store, &issuer)
     });
 
@@ -1011,7 +1003,7 @@ async fn kis_auth_16_an_issue_counts_as_sent_only_after_the_limiter_lets_it_go()
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_53_a_store_that_does_not_answer_is_given_up_on() {
+async fn transport_auth_53_a_store_that_does_not_answer_is_given_up_on() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     store.hang.store(true, Ordering::SeqCst);
@@ -1027,7 +1019,7 @@ async fn kis_auth_53_a_store_that_does_not_answer_is_given_up_on() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_57_an_issued_token_is_saved_before_anyone_hears_of_it() {
+async fn transport_auth_57_an_issued_token_is_saved_before_anyone_hears_of_it() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
@@ -1040,7 +1032,7 @@ async fn kis_auth_57_an_issued_token_is_saved_before_anyone_hears_of_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_55_a_stored_token_that_expires_too_far_ahead_is_not_used() {
+async fn transport_auth_55_a_stored_token_that_expires_too_far_ahead_is_not_used() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("forged", clock.after(DAY * 30)));
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
@@ -1051,7 +1043,7 @@ async fn kis_auth_55_a_stored_token_that_expires_too_far_ahead_is_not_used() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_56_a_refresh_task_that_dies_does_not_block_later_requests() {
+async fn transport_auth_56_a_refresh_task_that_dies_does_not_block_later_requests() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(
@@ -1079,7 +1071,7 @@ async fn kis_auth_56_a_refresh_task_that_dies_does_not_block_later_requests() {
 // ---- Other ----
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_5_debug_output_has_no_token() {
+async fn transport_auth_5_debug_output_has_no_token() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("eyJ0-secret-token", DAY)]);
@@ -1090,7 +1082,7 @@ async fn kis_auth_5_debug_output_has_no_token() {
 
     assert!(!text.contains("eyJ0"), "{text}");
     assert!(!text.contains("app-key"), "{text}");
-    assert!(text.contains("kis"), "{text}");
+    assert!(text.contains("acme"), "{text}");
 }
 
 #[test]
@@ -1135,7 +1127,7 @@ async fn header(tokens: &Tokens) -> HeaderValue {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_50_a_rejected_token_is_removed_from_memory_and_the_store() {
+async fn transport_auth_50_a_rejected_token_is_removed_from_memory_and_the_store() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("first", DAY), token("second", DAY)]);
@@ -1146,14 +1138,14 @@ async fn kis_auth_50_a_rejected_token_is_removed_from_memory_and_the_store() {
     tokens.rejected(&rejected).await;
 
     assert_eq!(store.held(), None);
-    // Once the issuance interval has passed, a new token is issued (KIS-AUTH-15).
+    // Once the issuance interval has passed, a new token is issued (TRANSPORT-AUTH-15).
     tokio::time::advance(ISSUE_INTERVAL).await;
     assert_eq!(expose(&tokens).await, "second");
     assert_eq!(issuer.calls(), 2);
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_50_a_stored_token_rejected_by_the_broker_is_not_read_back() {
+async fn transport_auth_50_a_stored_token_rejected_by_the_broker_is_not_read_back() {
     let clock = TestClock::new();
     let store = FakeStore::holding(stored("stale", clock.after(DAY / 2)));
     let issuer = FakeIssuer::new(&clock, [token("issued", DAY)]);
@@ -1168,7 +1160,7 @@ async fn kis_auth_50_a_stored_token_rejected_by_the_broker_is_not_read_back() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_50_only_the_rejected_token_is_removed() {
+async fn transport_auth_50_only_the_rejected_token_is_removed() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("first", DAY), token("second", DAY)]);
@@ -1187,7 +1179,7 @@ async fn kis_auth_50_only_the_rejected_token_is_removed() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_50_a_store_that_does_not_answer_does_not_keep_the_token_alive() {
+async fn transport_auth_50_a_store_that_does_not_answer_does_not_keep_the_token_alive() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("first", DAY)]);
@@ -1203,7 +1195,7 @@ async fn kis_auth_50_a_store_that_does_not_answer_does_not_keep_the_token_alive(
 }
 
 #[tokio::test(start_paused = true)]
-async fn kis_auth_60_a_rejected_token_left_in_the_store_is_not_taken_back() {
+async fn transport_auth_60_a_rejected_token_left_in_the_store_is_not_taken_back() {
     let clock = TestClock::new();
     let store = Arc::new(FakeStore::default());
     let issuer = FakeIssuer::new(&clock, [token("first", DAY), token("second", DAY)]);

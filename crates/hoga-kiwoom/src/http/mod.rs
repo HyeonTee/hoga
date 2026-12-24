@@ -31,7 +31,9 @@ use std::time::{Duration, Instant};
 pub(crate) use config::{BaseUrl, HttpConfig};
 use hoga_core::broker::ErrorExt;
 use hoga_core::jiff::Timestamp;
-use hoga_core::{BoxFuture, Error, ErrorKind, Priority, RateLimiter, Result, RetryPolicy};
+use hoga_core::{BoxFuture, Error, ErrorKind, RateLimiter, Result, RetryPolicy};
+pub(crate) use hoga_transport::limit::{Limiter, RequestClass};
+pub(crate) use hoga_transport::tokens::TokenSource;
 pub(crate) use request::{Kind, Mutation, NextKey, Query, Request};
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url};
@@ -46,70 +48,6 @@ const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 const USER_AGENT: &str = concat!("hoga-kiwoom/", env!("CARGO_PKG_VERSION"));
 pub(crate) const CONTENT_TYPE: &str = "application/json;charset=UTF-8";
-
-/// Supplies the access token to attach to a request. Issuing and refreshing tokens is not this
-/// layer's concern.
-///
-/// It is called for every request, so it accepts dynamic dispatch and the allocation of one
-/// future. That lets tests replace the source of tokens, and the cost is negligible next to
-/// the round trip of one request (tens of milliseconds).
-pub(crate) trait TokenSource: Send + Sync + 'static {
-    /// The `Authorization` header value built from a token that is usable now. It is redacted
-    /// in debug output.
-    fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>>;
-
-    /// Reports that the broker rejected the token in this header value (KIWOOM-AUTH-50), so that
-    /// the token is not handed out again.
-    fn rejected<'a>(&'a self, authorization: &'a HeaderValue) -> BoxFuture<'a, ()>;
-}
-
-/// Decides when a request may be sent (ADR-0009).
-///
-/// It uses dynamic dispatch for the same reason as [`TokenSource`].
-pub(crate) trait Limiter: Send + Sync + 'static {
-    /// Waits for a turn. On an error the request is not sent.
-    fn acquire(&self, class: RequestClass, api_id: &'static str) -> BoxFuture<'_, Result<()>>;
-}
-
-/// The class the rate limiter uses to decide priority.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RequestClass {
-    /// A query.
-    Query,
-    /// An order, amend or cancel.
-    Mutation,
-    /// Token issuance. It goes first because no other request can go out without a token.
-    Issue,
-}
-
-impl RequestClass {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Query => "query",
-            Self::Mutation => "mutation",
-            Self::Issue => "issue",
-        }
-    }
-
-    /// The order when waiting in the rate limiter. Mutations and issuance go before queries
-    /// (KIWOOM-HTTP-42).
-    const fn priority(self) -> Priority {
-        match self {
-            Self::Query => Priority::Normal,
-            Self::Mutation | Self::Issue => Priority::Urgent,
-        }
-    }
-}
-
-/// One limiter for every API. Used when the caller supplies its own limiter.
-impl Limiter for RateLimiter {
-    fn acquire(&self, class: RequestClass, _api_id: &'static str) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move {
-            RateLimiter::acquire(self, class.priority()).await?;
-            Ok(())
-        })
-    }
-}
 
 /// A rate limiter per API ID (KIWOOM-HTTP-64). Kiwoom Securities counts calls per API, so a
 /// burst on one API does not hold up another.
@@ -810,19 +748,6 @@ fn outcome_unknown(what: &str, cause: Error) -> Error {
         ),
     )
     .with_source(cause)
-}
-
-/// Builds the `Authorization` header value from an access token. It is redacted in debug
-/// output.
-pub(crate) fn bearer(token: &str) -> Result<HeaderValue> {
-    let mut value = HeaderValue::try_from(format!("Bearer {token}")).map_err(|_| {
-        Error::new(
-            ErrorKind::Decode,
-            "the access token has a character that is not allowed in an HTTP header",
-        )
-    })?;
-    value.set_sensitive(true);
-    Ok(value)
 }
 
 /// Where the next page starts: the `next-key` header, when `cont-yn` is `Y` (KIWOOM-HTTP-36).

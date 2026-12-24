@@ -21,7 +21,9 @@ use std::time::{Duration, Instant};
 pub(crate) use config::{BaseUrl, HttpConfig};
 use hoga_core::broker::ErrorExt;
 use hoga_core::jiff::Timestamp;
-use hoga_core::{BoxFuture, Error, ErrorKind, Priority, RateLimiter, Result, RetryPolicy};
+use hoga_core::{Error, ErrorKind, Result, RetryPolicy};
+pub(crate) use hoga_transport::limit::{Limiter, RequestClass};
+pub(crate) use hoga_transport::tokens::TokenSource;
 pub(crate) use request::{Kind, Mutation, Query, Request};
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url};
@@ -38,69 +40,6 @@ const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 const USER_AGENT: &str = concat!("hoga-kis/", env!("CARGO_PKG_VERSION"));
 const CONTENT_TYPE: &str = "application/json; charset=utf-8";
-
-/// Supplies the access token to attach to a request. Issuing and refreshing tokens is not this
-/// layer's concern.
-///
-/// It is called for every request, so it accepts dynamic dispatch and the allocation of one
-/// future. That lets tests replace the source of tokens, and the cost is negligible next to
-/// the round trip of one request (tens of milliseconds).
-pub(crate) trait TokenSource: Send + Sync + 'static {
-    /// The `Authorization` header value built from a token that is usable now. It is redacted
-    /// in debug output.
-    fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>>;
-
-    /// Reports that the broker rejected the token in this header value (KIS-AUTH-50), so that
-    /// the token is not handed out again.
-    fn rejected<'a>(&'a self, authorization: &'a HeaderValue) -> BoxFuture<'a, ()>;
-}
-
-/// Decides when a request may be sent (ADR-0009).
-///
-/// It uses dynamic dispatch for the same reason as [`TokenSource`].
-pub(crate) trait Limiter: Send + Sync + 'static {
-    /// Waits for a turn. On an error the request is not sent.
-    fn acquire(&self, class: RequestClass) -> BoxFuture<'_, Result<()>>;
-}
-
-/// The class the rate limiter uses to decide priority.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RequestClass {
-    /// A query.
-    Query,
-    /// An order, amend or cancel.
-    Mutation,
-    /// Token issuance. It goes first because no other request can go out without a token.
-    Issue,
-}
-
-impl RequestClass {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Query => "query",
-            Self::Mutation => "mutation",
-            Self::Issue => "issue",
-        }
-    }
-
-    /// The order when waiting in the rate limiter. Mutations and issuance go before queries
-    /// (KIS-HTTP-42).
-    const fn priority(self) -> Priority {
-        match self {
-            Self::Query => Priority::Normal,
-            Self::Mutation | Self::Issue => Priority::Urgent,
-        }
-    }
-}
-
-impl Limiter for RateLimiter {
-    fn acquire(&self, class: RequestClass) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move {
-            RateLimiter::acquire(self, class.priority()).await?;
-            Ok(())
-        })
-    }
-}
 
 /// A successful response.
 #[derive(Debug)]
@@ -407,7 +346,10 @@ impl Transport {
         let (prepared, authorization) = async {
             let authorization = self.inner.tokens.authorization().await?;
             let http_request = self.inner.build_mutation(request, authorization.clone());
-            self.inner.limiter.acquire(RequestClass::Mutation).await?;
+            self.inner
+                .limiter
+                .acquire(RequestClass::Mutation, tr_id)
+                .await?;
             Ok::<_, Error>((http_request, authorization))
         }
         .instrument(span.clone())
@@ -513,7 +455,7 @@ impl Inner {
             let request = self.build_query(url, tr_id, next_page, authorization.clone());
             // Retries and resends go through the rate limiter again every time (KIS-HTTP-41).
             self.limiter
-                .acquire(RequestClass::Query)
+                .acquire(RequestClass::Query, tr_id)
                 .await
                 .map_err(QueryFailure::Limited)?;
             match self.exchange(&self.queries, request).await {
@@ -848,19 +790,6 @@ fn outcome_unknown(what: &str, cause: Error) -> Error {
         ),
     )
     .with_source(cause)
-}
-
-/// Builds the `Authorization` header value from an access token. It is redacted in debug
-/// output.
-pub(crate) fn bearer(token: &str) -> Result<HeaderValue> {
-    let mut value = HeaderValue::try_from(format!("Bearer {token}")).map_err(|_| {
-        Error::new(
-            ErrorKind::Decode,
-            "the access token has a character that is not allowed in an HTTP header",
-        )
-    })?;
-    value.set_sensitive(true);
-    Ok(value)
 }
 
 /// Reads only short ASCII header values, so that a value sent by the server is not trusted

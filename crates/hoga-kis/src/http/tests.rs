@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use hoga_core::{RateLimit, WhenLimited};
+use hoga_core::{BoxFuture, RateLimit, RateLimiter, WhenLimited};
+use hoga_transport::tokens::bearer;
 use reqwest::header::HeaderValue;
 use serde::Deserialize;
 use tokio::sync::Semaphore;
@@ -66,7 +67,7 @@ impl RotatingTokens {
     }
 }
 
-impl TokenSource for Arc<RotatingTokens> {
+impl TokenSource for RotatingTokens {
     fn authorization(&self) -> BoxFuture<'_, Result<HeaderValue>> {
         Box::pin(async { bearer(&format!("token-{}", self.current.load(Ordering::SeqCst))) })
     }
@@ -99,7 +100,7 @@ async fn kis_auth_51_a_query_rejected_for_its_token_is_resent_once_with_a_new_to
         let tokens = RotatingTokens::new();
         // This resend goes out even with retries turned off.
         let transport = Setup::new(&server.url())
-            .tokens(Arc::clone(&tokens))
+            .shared_tokens(Arc::clone(&tokens))
             .build();
 
         let response = transport.query::<Out>(quote()).await.unwrap();
@@ -120,7 +121,7 @@ async fn kis_auth_51_a_second_token_rejection_is_an_auth_error() {
     ]);
     let tokens = RotatingTokens::new();
     let transport = Setup::new(&server.url())
-        .tokens(Arc::clone(&tokens))
+        .shared_tokens(Arc::clone(&tokens))
         .retry(5)
         .build();
 
@@ -144,7 +145,7 @@ async fn kis_auth_51_the_resend_happens_once_per_query_even_across_retries() {
     ]);
     let tokens = RotatingTokens::new();
     let transport = Setup::new(&server.url())
-        .tokens(Arc::clone(&tokens))
+        .shared_tokens(Arc::clone(&tokens))
         .retry(5)
         .build();
 
@@ -191,7 +192,7 @@ async fn kis_auth_52_a_mutation_rejected_for_its_token_is_not_resent() {
     server.script([Reply::json(500, EXPIRED), Reply::ok()]);
     let tokens = RotatingTokens::new();
     let transport = Setup::new(&server.url())
-        .tokens(Arc::clone(&tokens))
+        .shared_tokens(Arc::clone(&tokens))
         .retry(5)
         .build();
 
@@ -214,7 +215,7 @@ async fn kis_auth_52_the_token_is_dropped_even_when_nobody_waits_for_the_mutatio
     server.script([Reply::json(500, EXPIRED).after(Duration::from_millis(100))]);
     let tokens = RotatingTokens::new();
     let transport = Setup::new(&server.url())
-        .tokens(Arc::clone(&tokens))
+        .shared_tokens(Arc::clone(&tokens))
         .build();
 
     let abandoned =
@@ -247,7 +248,7 @@ struct CountingLimiter {
 }
 
 impl Limiter for CountingLimiter {
-    fn acquire(&self, class: RequestClass) -> BoxFuture<'_, Result<()>> {
+    fn acquire(&self, class: RequestClass, _: &'static str) -> BoxFuture<'_, Result<()>> {
         match class {
             RequestClass::Query => self.queries.fetch_add(1, Ordering::SeqCst),
             RequestClass::Mutation | RequestClass::Issue => {
@@ -261,7 +262,7 @@ impl Limiter for CountingLimiter {
 struct RejectingLimiter;
 
 impl Limiter for RejectingLimiter {
-    fn acquire(&self, _: RequestClass) -> BoxFuture<'_, Result<()>> {
+    fn acquire(&self, _: RequestClass, _: &'static str) -> BoxFuture<'_, Result<()>> {
         Box::pin(async { Err(Error::new(ErrorKind::RateLimited, "the limit was reached")) })
     }
 }
@@ -282,7 +283,7 @@ impl GatedLimiter {
 }
 
 impl Limiter for GatedLimiter {
-    fn acquire(&self, _: RequestClass) -> BoxFuture<'_, Result<()>> {
+    fn acquire(&self, _: RequestClass, _: &'static str) -> BoxFuture<'_, Result<()>> {
         Box::pin(async {
             self.waiting.fetch_add(1, Ordering::SeqCst);
             self.gate.acquire().await.unwrap().forget();
@@ -323,6 +324,12 @@ impl Setup {
 
     fn tokens(mut self, tokens: impl TokenSource) -> Self {
         self.tokens = Arc::new(tokens);
+        self
+    }
+
+    /// Uses a token source the test keeps a handle to.
+    fn shared_tokens(mut self, tokens: Arc<RotatingTokens>) -> Self {
+        self.tokens = tokens;
         self
     }
 

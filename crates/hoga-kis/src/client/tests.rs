@@ -278,7 +278,7 @@ async fn kis_client_16_a_given_rate_limiter_replaces_the_shared_one() {
     let started = std::time::Instant::now();
 
     // Issuance waits for its turn even when the limiter is set to reject, because no request
-    // can go out without a token (KIS-AUTH-16).
+    // can go out without a token (TRANSPORT-AUTH-16).
     paper(&server)
         .rate_limiter(limiter.when_limited(WhenLimited::Reject))
         .token_in_memory()
@@ -557,7 +557,7 @@ async fn kis_client_31_dropping_every_clone_releases_the_shared_state() {
     drop(kis);
     drop(clone);
     // The token in memory is gone with the state, so the next client has to issue one. The
-    // issuance interval belongs to the key and is still in force (KIS-AUTH-59).
+    // issuance interval belongs to the key and is still in force (TRANSPORT-AUTH-59).
     let error = build().await.unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::RateLimited);

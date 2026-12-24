@@ -13,7 +13,7 @@ A spec states how a feature must behave, and is written before the implementatio
 
 ## File names
 
-Files are named `broker-feature.md` (for example `kis-auth.md`, `kis-realtime.md`). Specs that do not depend on a broker are named `core-feature.md` (for example `core-rate-limiter.md`).
+Files are named `broker-feature.md` (for example `kis-auth.md`, `kis-realtime.md`). Specs that do not depend on a broker are named `core-feature.md` (for example `core-rate-limiter.md`). Specs of what the broker crates share below their public API (`hoga-transport`) are named `transport-feature.md`.
 
 ## Template
 
@@ -85,3 +85,4 @@ What must be answered before implementation. This section must be empty when the
 | [core-mode.md](core-mode.md) | Implemented |
 | [core-error.md](core-error.md) | Implemented |
 | [core-retry.md](core-retry.md) | Implemented |
+| [transport-auth.md](transport-auth.md) | Implemented |
