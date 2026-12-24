@@ -1,4 +1,4 @@
-//! Realtime trades and order books (the `kiwoom-realtime` spec).
+//! Realtime trades, order books and order updates (the `kiwoom-realtime` spec).
 
 mod connection;
 mod queue;
@@ -27,7 +27,7 @@ use self::queue::Queue;
 use crate::client::Kiwoom;
 use crate::environment::Site;
 use crate::http::TokenSource;
-use crate::order::Side;
+use crate::order::{OrderKind, Side};
 use crate::order_book::OrderBook;
 use crate::quote::wire_code;
 use crate::tokens::Clock;
@@ -412,6 +412,51 @@ impl Realtime {
             .await
     }
 
+    /// Subscribes to the order updates of the account the key belongs to: the acceptance,
+    /// confirmation, fill and rejection of its orders, whatever program placed them.
+    ///
+    /// Kiwoom sends an update for each step. An amend or a cancel is first
+    /// [`Accepted`](OrderEvent::Accepted), then [`Confirmed`](OrderEvent::Confirmed), and then
+    /// the order it targeted arrives once more with an
+    /// [`open_quantity`](OrderUpdate::open_quantity) of 0.
+    ///
+    /// The update of an order can arrive before [`Kiwoom::place`] returns its number. Updates
+    /// sent while the connection was down are lost: after [`Gap::Reconnected`] or
+    /// [`Gap::Unreadable`], check the state of open orders with [`Kiwoom::orders`].
+    ///
+    /// ```no_run
+    /// use hoga_kiwoom::{Kiwoom, OrderEvent, Update};
+    ///
+    /// # async fn example(kiwoom: Kiwoom) -> hoga_kiwoom::Result<()> {
+    /// let realtime = kiwoom.realtime().connect().await?;
+    /// let mut updates = realtime.order_updates().await?;
+    /// while let Some(update) = updates.next().await {
+    ///     match update? {
+    ///         Update::Data(update) => match update.event {
+    ///             OrderEvent::Filled { quantity, price } => println!(
+    ///                 "{} filled {quantity} at {price}, {} open",
+    ///                 update.order_number, update.open_quantity
+    ///             ),
+    ///             _ => println!("{} {:?}", update.order_number, update.event),
+    ///         },
+    ///         Update::Gap(gap) => println!("updates may be missing: {gap:?}"),
+    ///         _ => {}
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidRequest`] if this connection already has a subscription to order
+    ///   updates
+    /// - Otherwise as for [`trades_on`](Self::trades_on). Order updates take none of the 200
+    ///   places of the connection
+    pub async fn order_updates(&self) -> Result<Subscription<OrderUpdate>> {
+        self.register(vec![Item::ACCOUNT], Sink::OrderUpdates).await
+    }
+
     async fn subscribe<T>(
         &self,
         symbols: &[Symbol],
@@ -422,9 +467,9 @@ impl Realtime {
         for symbol in symbols {
             // The same check as the REST queries: the Korean market and a known source.
             let code = wire_code(*symbol, source)?;
-            if !items.iter().any(|item| item.symbol == *symbol) {
+            if !items.iter().any(|item| item.symbol == Some(*symbol)) {
                 items.push(Item {
-                    symbol: *symbol,
+                    symbol: Some(*symbol),
                     code,
                 });
             }
@@ -435,7 +480,14 @@ impl Realtime {
                 "a subscription needs at least one symbol",
             ));
         }
+        self.register(items, sink).await
+    }
 
+    async fn register<T>(
+        &self,
+        items: Vec<Item>,
+        sink: impl FnOnce(Arc<Queue<T>>) -> Sink,
+    ) -> Result<Subscription<T>> {
         let shared = &self.shared;
         let queue = Arc::new(Queue::new(shared.buffer, shared.when_full));
         // From here on, dropping this value (including when this future is dropped) takes the
@@ -604,6 +656,75 @@ pub struct Trade {
     /// Cumulative turnover of the day. Kiwoom reports it in millions of won, so the last six
     /// digits are always zero.
     pub turnover: Amount,
+}
+
+/// A realtime notice about one of the account's own orders.
+///
+/// The values are what Kiwoom Securities sent, except `time`, whose date hoga adds.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[non_exhaustive]
+pub struct OrderUpdate {
+    /// The order number, padded with leading zeros as the broker wrote it. An amend and a
+    /// cancel have a number of their own.
+    pub order_number: String,
+    /// The number of the order that an amend or a cancel targets.
+    pub original: Option<String>,
+    /// Whether this is about a new order, an amend or a cancel.
+    pub kind: OrderKind,
+    /// The symbol.
+    pub symbol: Symbol,
+    /// Buy or sell.
+    pub side: Side,
+    /// The quantity of the order.
+    pub order_quantity: Quantity,
+    /// The quantity still unfilled. 0 means nothing is left of the order: it was filled, or
+    /// an amend or a cancel took what remained.
+    pub open_quantity: Quantity,
+    /// The time Kiwoom gives, to the second. When an order is sent again because an amend or a
+    /// cancel took it, this is still the time of the order itself. Kiwoom sends the time of
+    /// day only; the date is the one on which the update arrived, in Korean time.
+    pub time: Timestamp,
+    /// What happened.
+    pub event: OrderEvent,
+}
+
+/// What an [`OrderUpdate`] reports.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum OrderEvent {
+    /// The order, amend or cancel was accepted. This is not a fill, and an amend or a cancel
+    /// has not taken effect yet.
+    ///
+    /// Kiwoom repeats this for an order that an amend or a cancel has just taken. The
+    /// [`open_quantity`](OrderUpdate::open_quantity) is then 0.
+    Accepted {
+        /// The quantity of the order.
+        quantity: Quantity,
+        /// The price of a limit order or of an amend. `None` for a market order and for a
+        /// cancel.
+        price: Option<Price>,
+    },
+    /// The amend or cancel took effect.
+    ///
+    /// Kiwoom repeats this for an amend that a later amend or cancel has taken. The
+    /// [`open_quantity`](OrderUpdate::open_quantity) is then 0.
+    Confirmed {
+        /// The quantity of the amend or cancel.
+        quantity: Quantity,
+        /// The new price of an amend. `None` for a cancel.
+        price: Option<Price>,
+    },
+    /// Part or all of the order was filled. One order can be filled in several steps, each
+    /// with an update of its own.
+    Filled {
+        /// The quantity of this fill.
+        quantity: Quantity,
+        /// The price of this fill.
+        price: Price,
+    },
+    /// The order, amend or cancel was rejected.
+    Rejected,
 }
 
 #[cfg(test)]

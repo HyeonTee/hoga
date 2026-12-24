@@ -1,4 +1,4 @@
-//! The messages of the realtime connection (KIWOOM-RT-4, 13, 19 to 23, 28).
+//! The messages of the realtime connection (KIWOOM-RT-4, 13, 19 to 23, 28, 60 to 65).
 //!
 //! Every message is a JSON object told apart by `trnm`. A data message carries entries whose
 //! `values` map numeric field IDs to strings; the IDs come from the official field lists and
@@ -12,9 +12,9 @@ use hoga_core::{Amount, Price, Quantity, QuoteSource, Symbol, Venue};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
-use super::Trade;
+use super::{OrderEvent, OrderUpdate, Trade};
 use crate::kst;
-use crate::order::Side;
+use crate::order::{OrderKind, Side, is_number};
 use crate::order_book::{Level, OrderBook};
 use crate::wire::Text;
 
@@ -28,14 +28,16 @@ const LEVELS: u16 = 10;
 pub(crate) enum Kind {
     Trades,
     OrderBooks,
+    OrderUpdates,
 }
 
 impl Kind {
-    /// The realtime type as Kiwoom writes it (KIWOOM-RT-11).
+    /// The realtime type as Kiwoom writes it (KIWOOM-RT-11, KIWOOM-RT-60).
     pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::Trades => "0B",
             Self::OrderBooks => "0D",
+            Self::OrderUpdates => "00",
         }
     }
 
@@ -44,6 +46,7 @@ impl Kind {
         match code {
             "0B" => Some(Self::Trades),
             "0D" => Some(Self::OrderBooks),
+            "00" => Some(Self::OrderUpdates),
             _ => None,
         }
     }
@@ -298,9 +301,14 @@ impl Values<'_> {
     }
 }
 
-/// Whether hoga reads the field with this ID (KIWOOM-RT-21, KIWOOM-RT-22).
+/// Whether hoga reads the field with this ID (KIWOOM-RT-21, KIWOOM-RT-22, KIWOOM-RT-63). The
+/// account number, `9201`, is not among them.
 const fn wanted(id: u16) -> bool {
-    matches!(id, 10..=15 | 20 | 41..=80 | 121 | 125 | 9081)
+    matches!(
+        id,
+        10..=15 | 20 | 41..=80 | 121 | 125 | 9081
+            | 900..=902 | 904..=908 | 913..=915 | 9001 | 9203
+    )
 }
 
 impl<'de: 'a, 'a> Deserialize<'de> for Values<'a> {
@@ -428,4 +436,61 @@ fn levels(values: &Values<'_>, prices: u16, quantities: u16) -> Option<Vec<Level
         }
     }
     Some(levels)
+}
+
+/// Reads an order update entry (KIWOOM-RT-63 to 65). `today` is the Korean date on which it
+/// arrived.
+pub(crate) fn order_update(values: &Values<'_>, today: Date) -> Option<OrderUpdate> {
+    let number = |id| values.get(id).filter(|text| is_number(text));
+    let what = values.get(905)?;
+    let kind = if what.contains("정정") {
+        OrderKind::Amend
+    } else if what.contains("취소") {
+        OrderKind::Cancel
+    } else if what.contains("매수") || what.contains("매도") {
+        OrderKind::New
+    } else {
+        return None;
+    };
+    let side = match values.get(907)? {
+        "1" => Side::Sell,
+        "2" => Side::Buy,
+        _ => return None,
+    };
+    let order_quantity: Quantity = plain(values.get(900))?;
+    // A market order has no price, and neither has a cancel.
+    let ordered = price(values.get(901))?;
+    let ordered = (ordered != Price::ZERO && values.get(906) != Some("시장가")).then_some(ordered);
+    let event = match values.get(913)? {
+        "접수" => OrderEvent::Accepted {
+            quantity: order_quantity,
+            price: ordered,
+        },
+        "확인" => OrderEvent::Confirmed {
+            quantity: order_quantity,
+            price: ordered,
+        },
+        "체결" => OrderEvent::Filled {
+            quantity: plain(values.get(915))?,
+            price: price(values.get(914)).filter(|price| *price != Price::ZERO)?,
+        },
+        "거부" => OrderEvent::Rejected,
+        _ => return None,
+    };
+    let original = number(904)?;
+    Some(OrderUpdate {
+        order_number: number(9203)?.to_owned(),
+        // With no original order the field is filled with zeros.
+        original: original
+            .bytes()
+            .any(|byte| byte != b'0')
+            .then(|| original.to_owned()),
+        kind,
+        symbol: Symbol::kr(values.get(9001)?).ok()?,
+        side,
+        order_quantity,
+        open_quantity: plain(values.get(902))?,
+        time: kst::at(today, values.get(908)?)?,
+        event,
+    })
 }

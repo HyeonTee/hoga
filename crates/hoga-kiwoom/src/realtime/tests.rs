@@ -32,6 +32,7 @@ use crate::test_log::capture_log;
 const APP_KEY_PREFIX: &str = "PSclient-test-app-key";
 const TRADES: &str = "0B";
 const BOOKS: &str = "0D";
+const UPDATES: &str = "00";
 const LOGIN_OK: &str = r#"{"trnm":"LOGIN","return_code":0,"return_msg":"","sor_yn":"Y"}"#;
 const TOKEN_REJECTED: &str = r#"{"trnm":"LOGIN","return_code":805004,"return_msg":"토큰 인증에 실패했습니다. 접속을 종료합니다 [CODE=8005, MESSAGE=Token이 유효하지 않습니다]"}"#;
 const REG_OK: &str = r#"{"trnm":"REG","return_code":0,"return_msg":""}"#;
@@ -263,6 +264,23 @@ fn book_entry(item: &str, best_ask: u32) -> Value {
     json!({"values": values, "type": "0D", "name": "주식호가잔량", "item": item})
 }
 
+/// An order update entry with the 34 values measured, for a new limit order that was accepted.
+/// `changes` replaces some of them.
+fn update_entry(changes: &[(&str, &str)]) -> Value {
+    let mut values = json!({
+        "9201": "9876543210", "9203": "0000101", "9205": "", "9001": "005930", "912": "JJ",
+        "913": "접수", "302": "삼성전자", "900": "3", "901": "165200", "902": "3", "903": "0",
+        "904": "0000000", "905": "+매수", "906": "보통", "907": "2", "908": "093657",
+        "909": "", "910": "", "911": "", "10": "+183500", "27": "+183500", "28": "+183400",
+        "914": "", "915": "", "938": "0", "939": "0", "919": "0", "920": "",
+        "921": "0000000", "922": "00", "923": "", "2134": "1", "2135": "KRX", "2136": "N"
+    });
+    for (id, value) in changes {
+        values[*id] = (*value).into();
+    }
+    json!({"values": values, "type": "00", "name": "주문체결", "item": "005930"})
+}
+
 fn real(entries: &[Value]) -> String {
     json!({"data": entries, "trnm": "REAL"}).to_string()
 }
@@ -369,6 +387,14 @@ impl Fixture {
         let (subscription, ()) = tokio::join!(
             self.realtime.order_books(symbols),
             self.conn.accept(BOOKS, &codes)
+        );
+        subscription.unwrap()
+    }
+
+    async fn order_updates(&mut self) -> Subscription<OrderUpdate> {
+        let (subscription, ()) = tokio::join!(
+            self.realtime.order_updates(),
+            self.conn.accept(UPDATES, &[""])
         );
         subscription.unwrap()
     }
@@ -1843,4 +1869,321 @@ async fn kiwoom_rt_57_an_ended_subscription_stays_ended() {
     for _ in 0..3 {
         assert!(trades.next().await.is_none());
     }
+}
+
+// ---- Order updates ----
+
+fn number(text: &str) -> Quantity {
+    text.parse().unwrap()
+}
+
+fn won(text: &str) -> Price {
+    text.parse().unwrap()
+}
+
+#[tokio::test]
+async fn kiwoom_rt_60_order_updates_are_subscribed_once_per_connection() {
+    let mut fixture = connected().await;
+    let updates = fixture.order_updates().await;
+
+    let again = fixture.realtime.order_updates().await.unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::InvalidRequest);
+    assert!(fixture.conn.quiet().await);
+
+    drop(updates);
+    assert_eq!(
+        fixture.conn.request().await,
+        asked("REMOVE", &[(UPDATES, &[""])])
+    );
+    let _again = fixture.order_updates().await;
+}
+
+#[tokio::test]
+async fn kiwoom_rt_60_order_updates_take_no_place_in_the_limit() {
+    let mut fixture = connected().await;
+    let updates = fixture.order_updates().await;
+    assert!(format!("{:?}", fixture.realtime).contains("items: 0"));
+    let symbols: Vec<Symbol> = (0..200)
+        .map(|index| Symbol::kr(&format!("{index:06}")).unwrap())
+        .collect();
+
+    // All 200 places are still free, and a full connection still takes order updates.
+    let _trades = fixture.trades(&symbols).await;
+    drop(updates);
+    assert_eq!(fixture.conn.request().await.0, "REMOVE");
+    let _again = fixture.order_updates().await;
+}
+
+#[tokio::test]
+async fn kiwoom_rt_63_an_order_update_is_read_from_its_values() {
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+    // The item of the entry does not matter.
+    let mut without_item = update_entry(&[
+        ("9203", "0000102"),
+        ("904", "0000101"),
+        ("905", "-매도정정"),
+        ("907", "1"),
+        ("902", "2"),
+    ]);
+    without_item.as_object_mut().unwrap().remove("item");
+    let cancel = update_entry(&[("905", " 매수취소"), ("904", "0000102"), ("901", "0")]);
+
+    fixture
+        .conn
+        .send(&real(&[update_entry(&[]), without_item, cancel]))
+        .await;
+
+    let first = data(next(&mut updates).await);
+    let today = kst::today(Timestamp::now());
+    assert_eq!(
+        first,
+        OrderUpdate {
+            order_number: "0000101".to_owned(),
+            original: None,
+            kind: OrderKind::New,
+            symbol: samsung(),
+            side: Side::Buy,
+            order_quantity: number("3"),
+            open_quantity: number("3"),
+            time: kst::at(today, "093657").unwrap(),
+            event: OrderEvent::Accepted {
+                quantity: number("3"),
+                price: Some(won("165200")),
+            },
+        }
+    );
+    let amend = data(next(&mut updates).await);
+    assert_eq!(amend.order_number, "0000102");
+    assert_eq!(amend.original.as_deref(), Some("0000101"));
+    assert_eq!((amend.kind, amend.side), (OrderKind::Amend, Side::Sell));
+    assert_eq!(amend.open_quantity, number("2"));
+    let cancel = data(next(&mut updates).await);
+    assert_eq!((cancel.kind, cancel.side), (OrderKind::Cancel, Side::Buy));
+}
+
+#[tokio::test]
+async fn kiwoom_rt_63_an_update_that_cannot_be_read_becomes_a_gap() {
+    let (log, _guard) = capture_log();
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+    let broken = [
+        ("9203", ""),
+        ("9203", "secret-value"),
+        ("904", ""),
+        ("905", "+"),
+        ("907", "3"),
+        ("9001", ""),
+        ("900", ""),
+        ("902", "-1"),
+        ("908", "256199"),
+        ("901", "x"),
+    ];
+    let entries: Vec<Value> = broken
+        .iter()
+        .map(|change| update_entry(&[*change]))
+        .collect();
+
+    fixture.conn.send(&real(&entries)).await;
+
+    assert_eq!(
+        next(&mut updates).await,
+        Update::Gap(Gap::Unreadable { count: 10 })
+    );
+    let text = log.text();
+    assert!(!text.contains("secret-value"), "{text}");
+}
+
+#[tokio::test]
+async fn kiwoom_rt_64_the_event_follows_the_status() {
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+    let accepted = |price: Option<&str>| OrderEvent::Accepted {
+        quantity: number("3"),
+        price: price.map(won),
+    };
+    let fill = [
+        ("913", "체결"),
+        ("902", "1"),
+        ("903", "366600"),
+        ("909", "1"),
+        ("910", "183300"),
+        ("911", "9"),
+        ("914", "183300"),
+        ("915", "2"),
+    ];
+    let mut unpriced = fill;
+    unpriced[6] = ("914", "0");
+    let cases = [
+        (vec![], Some(accepted(Some("165200")))),
+        (vec![("901", "0")], Some(accepted(None))),
+        // A market order has no price whatever the field holds.
+        (vec![("906", "시장가")], Some(accepted(None))),
+        (
+            vec![("913", "확인"), ("905", "+매수정정")],
+            Some(OrderEvent::Confirmed {
+                quantity: number("3"),
+                price: Some(won("165200")),
+            }),
+        ),
+        (
+            vec![("913", "확인"), ("905", " 매수취소"), ("901", "0")],
+            Some(OrderEvent::Confirmed {
+                quantity: number("3"),
+                price: None,
+            }),
+        ),
+        (
+            fill.to_vec(),
+            Some(OrderEvent::Filled {
+                quantity: number("2"),
+                price: won("183300"),
+            }),
+        ),
+        (vec![("913", "거부")], Some(OrderEvent::Rejected)),
+        (unpriced.to_vec(), None),
+        (vec![("913", "체결")], None),
+        (vec![("913", "취소")], None),
+        (vec![("913", "")], None),
+    ];
+
+    for (changes, expected) in cases {
+        fixture.conn.send(&real(&[update_entry(&changes)])).await;
+        match (next(&mut updates).await, expected) {
+            (Update::Data(update), Some(event)) => assert_eq!(update.event, event),
+            (update, None) => {
+                assert_eq!(
+                    update,
+                    Update::Gap(Gap::Unreadable { count: 1 }),
+                    "{changes:?}"
+                );
+            }
+            (update, Some(_)) => panic!("{changes:?} gave {update:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn kiwoom_rt_65_the_time_is_on_the_korean_date_of_arrival() {
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+    let before = kst::today(Timestamp::now());
+
+    fixture
+        .conn
+        .send(&real(&[update_entry(&[("908", "000001")])]))
+        .await;
+
+    let time = data(next(&mut updates).await).time;
+    let after = kst::today(Timestamp::now());
+    assert!(
+        [before, after]
+            .map(|day| kst::at(day, "000001"))
+            .contains(&Some(time))
+    );
+}
+
+#[tokio::test]
+async fn kiwoom_rt_66_every_update_reaches_the_one_subscription_in_order() {
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+    let mut trades = fixture.trades(&[samsung()]).await;
+    let mut other = update_entry(&[("9203", "0000002"), ("9001", "000660")]);
+    other["item"] = "000660".into();
+    let same = update_entry(&[("9203", "0000003")]);
+
+    fixture
+        .conn
+        .send(&real(&[
+            update_entry(&[("9203", "0000001")]),
+            trade_entry("005930", "093657", "+100", "+1", "KRX"),
+            other,
+            same.clone(),
+            same,
+        ]))
+        .await;
+
+    for expected in ["0000001", "0000002", "0000003", "0000003"] {
+        assert_eq!(data(next(&mut updates).await).order_number, expected);
+    }
+    assert_eq!(price_of(&next(&mut trades).await), 100);
+    assert!(nothing(&mut trades).await);
+}
+
+#[tokio::test]
+async fn kiwoom_rt_67_updates_are_plain_values_without_the_account() {
+    fn assert_value<T: Clone + std::fmt::Debug + Eq + Send + Sync>() {}
+    assert_value::<OrderUpdate>();
+    assert_value::<OrderEvent>();
+    let (log, _guard) = capture_log();
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+
+    fixture
+        .conn
+        .send(&real(&[update_entry(&[]), update_entry(&[("913", "?")])]))
+        .await;
+
+    let update = data(next(&mut updates).await);
+    assert!(matches!(next(&mut updates).await, Update::Gap(_)));
+    let json = serde_json::to_string(&update).unwrap();
+    for text in [format!("{update:?}"), json, log.text()] {
+        assert!(!text.contains("9876543210"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn kiwoom_rt_68_order_updates_are_registered_again_after_a_reconnection() {
+    let mut fixture = connected().await;
+    let _trades = fixture.trades(&[samsung()]).await;
+    let mut updates = fixture.order_updates().await;
+
+    drop(fixture.conn);
+    let mut restored = fixture.ws.accept().await;
+    restored.login().await;
+
+    assert_eq!(
+        restored.request().await,
+        asked("REG", &[(TRADES, &["005930"]), (UPDATES, &[""])])
+    );
+    restored.send(REG_OK).await;
+    assert_eq!(next(&mut updates).await, Update::Gap(Gap::Reconnected));
+    restored.send(&real(&[update_entry(&[])])).await;
+    assert_eq!(data(next(&mut updates).await).order_number, "0000101");
+}
+
+#[tokio::test]
+async fn kiwoom_rt_69_the_order_an_amend_took_is_delivered_with_nothing_open() {
+    let mut fixture = connected().await;
+    let mut updates = fixture.order_updates().await;
+    // The message measured for an amend.
+    let amend = [
+        ("9203", "0000102"),
+        ("904", "0000101"),
+        ("905", "+매수정정"),
+        ("901", "165300"),
+        ("908", "093701"),
+    ];
+    let mut confirmed = amend.to_vec();
+    confirmed.push(("913", "확인"));
+
+    fixture
+        .conn
+        .send(&real(&[
+            update_entry(&amend),
+            update_entry(&confirmed),
+            update_entry(&[("902", "0")]),
+        ]))
+        .await;
+
+    let accepted = data(next(&mut updates).await);
+    assert!(matches!(accepted.event, OrderEvent::Accepted { .. }));
+    let confirmed = data(next(&mut updates).await);
+    assert!(matches!(confirmed.event, OrderEvent::Confirmed { .. }));
+    assert_eq!(confirmed.open_quantity, number("3"));
+    let original = data(next(&mut updates).await);
+    assert_eq!(original.order_number, "0000101");
+    assert!(matches!(original.event, OrderEvent::Accepted { .. }));
+    assert_eq!(original.open_quantity, number("0"));
+    assert!(original.time < confirmed.time);
 }

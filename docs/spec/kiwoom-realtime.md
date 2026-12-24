@@ -9,10 +9,10 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIWOOM-RT-1~8, 10~19, 20~26, 28~34, 36~38, 40~48, 50, 52~54, 57 |
-| Not implemented | Order updates (KIWOOM-RT-60 onwards), the balance item, expected trades, market status, the time of an order book |
+| Implemented | KIWOOM-RT-1~8, 10~19, 20~26, 28~34, 36~38, 40~48, 50, 52~54, 57, 60, 63~69 |
+| Not implemented | The balance item, expected trades, market status, the time of an order book |
 
-The numbering follows [kis-realtime](kis-realtime.md): a requirement with the same number covers the same subject at both brokers. KIWOOM-RT-27 is not used: Kiwoom encrypts nothing beyond TLS. KIWOOM-RT-48 has no counterpart at KIS.
+The numbering follows [kis-realtime](kis-realtime.md): a requirement with the same number covers the same subject at both brokers. KIWOOM-RT-27, 61 and 62 are not used: Kiwoom encrypts nothing beyond TLS and asks for no ID of the customer. KIWOOM-RT-48 and KIWOOM-RT-69 have no counterpart at KIS.
 
 ## Scope
 
@@ -20,11 +20,12 @@ Covers:
 
 - The realtime connection of Kiwoom Securities: connecting, logging in with the access token, keeping the connection alive, reconnecting and registering again
 - Realtime trades and realtime order books of domestic stocks, from one venue (KRX, NXT) or consolidated
+- Order updates: the acceptance, confirmation, fill and rejection of the orders of the account
 - What a subscription delivers when data may have been missed, and what happens when its consumer is slow
 
 Does not cover:
 
-- Order updates. The message of the `00` item has not been measured yet; its requirements are added once it has been.
+- The fee and the tax of an order update. The official description calls them the fee and tax of the day, and whether they add up over several fills has not been measured.
 - The time of an order book. The message carries a time of day with no date, as in the REST response ([kiwoom-order-book](kiwoom-order-book.md)).
 - The other realtime items (best quote, expected trades, market time, VI, balance), overseas stocks, condition search.
 
@@ -58,6 +59,7 @@ impl Realtime {
     pub async fn trades_on(&self, symbols: &[Symbol], source: impl Into<QuoteSource>) -> Result<Subscription<Trade>>;
     pub async fn order_books(&self, symbols: &[Symbol]) -> Result<Subscription<OrderBook>>;
     pub async fn order_books_on(&self, symbols: &[Symbol], source: impl Into<QuoteSource>) -> Result<Subscription<OrderBook>>;
+    pub async fn order_updates(&self) -> Result<Subscription<OrderUpdate>>;
 }
 
 /// `Stream<Item = Result<Update<T>>>`. Dropping it unsubscribes.
@@ -94,11 +96,32 @@ pub struct Trade {
     pub volume: Quantity,         // cumulative volume
     pub turnover: Amount,         // cumulative turnover, to the million won
 }
+
+#[non_exhaustive]
+pub struct OrderUpdate {
+    pub order_number: String,
+    pub original: Option<String>, // the order an amend or a cancel targets
+    pub kind: OrderKind,          // new, amend, cancel
+    pub symbol: Symbol,
+    pub side: Side,
+    pub order_quantity: Quantity,
+    pub open_quantity: Quantity,  // what is still unfilled
+    pub time: Timestamp,
+    pub event: OrderEvent,
+}
+
+#[non_exhaustive]
+pub enum OrderEvent {
+    Accepted { quantity: Quantity, price: Option<Price> },
+    Confirmed { quantity: Quantity, price: Option<Price> },
+    Filled { quantity: Quantity, price: Price },
+    Rejected,
+}
 ```
 
-`OrderBook` is the type of [kiwoom-order-book](kiwoom-order-book.md), and `Side` that of [kiwoom-order](kiwoom-order.md).
+`OrderBook` is the type of [kiwoom-order-book](kiwoom-order-book.md), and `Side` and `OrderKind` are those of [kiwoom-order](kiwoom-order.md).
 
-Unlike `hoga-kis`, there is no `allow_plaintext()` step: the connection is encrypted (KIWOOM-RT-2). `Trade` has two fields the `Trade` of `hoga-kis` lacks, `venue` and `side`, because Kiwoom sends them.
+Unlike `hoga-kis`, there is no `allow_plaintext()` step: the connection is encrypted (KIWOOM-RT-2). `Trade` has two fields the `Trade` of `hoga-kis` lacks, `venue` and `side`, because Kiwoom sends them. `OrderUpdate` has no account and no branch, because a key belongs to one account and an order number stands alone; it has `open_quantity` and the event `Confirmed`, which KIS does not send. `order_updates()` takes no ID.
 
 ## Requirements
 
@@ -182,6 +205,30 @@ Unlike `hoga-kis`, there is no `allow_plaintext()` step: the connection is encry
 - **KIWOOM-RT-54**: Registration messages are sent one at a time, each after the answer to the one before it, and at least 250 ms after it was sent. Unregistration messages are sent at least 250 ms apart; they wait in a queue without holding up the delivery of data. Kiwoom refuses more than five requests of one kind in a second.
 - **KIWOOM-RT-57**: After the `Err` item of KIWOOM-RT-25 or after the connection has ended for good, `next()` returns `None` every time.
 
+### Order updates
+
+- **KIWOOM-RT-60**: `order_updates()` registers the type `00` with the one item `""`, with the message of KIWOOM-RT-13 and the rules of KIWOOM-RT-14, 15 and 19. Kiwoom then sends the updates of every order of the account the key belongs to, whatever program placed it. The registration does not count towards the limit of KIWOOM-RT-16 (measured). A connection carries one subscription to order updates; a second call while the first is alive returns an `InvalidRequest` error without sending anything.
+- **KIWOOM-RT-63**: An order update entry (`00`) is read from these values. The entry goes to the subscription whatever its `item` says.
+
+  | ID | Field | Meaning |
+  |---|---|---|
+  | `9203` | `order_number` | 1 to 20 digits, kept as written, leading zeros included |
+  | `904` | `original` | The number of the order targeted. Only zeros means there is none (`None`) |
+  | `905` | `kind` | The text contains `정정` for an amend and `취소` for a cancel; otherwise it is a new order and must contain `매수` or `매도` |
+  | `9001` | `symbol` | The symbol code, without a venue suffix |
+  | `907` | `side` | `1` sell, `2` buy. Any other value is unreadable |
+  | `900` | `order_quantity` | The quantity of the order |
+  | `902` | `open_quantity` | The quantity still unfilled |
+  | `908` | `time` | `HHmmss` (KIWOOM-RT-65) |
+  | `913` | `event` | KIWOOM-RT-64 |
+
+- **KIWOOM-RT-64**: `event` follows `913`. `접수` is `Accepted` and `확인` is `Confirmed`, both with the quantity at `900` and the price at `901`, where a price of 0 (a market order, a cancel) or a `906` of `시장가` is `None`. `체결` is `Filled`, with the price at `914` and the quantity at `915`, whose official names (`단위체결가`, `단위체결량`) say they are of the single fill; a fill without a price is unreadable. `거부` is `Rejected`; this value comes from the official description and has not been measured. Any other value, including the `취소` the official description lists without saying when it is sent, is unreadable, so the subscription receives `Gap::Unreadable`.
+- **KIWOOM-RT-65**: The entry carries no date. `time` is the time of day at `908` on the date, in Korean time, on which hoga received the entry.
+- **KIWOOM-RT-66**: Every entry of the type goes to the one subscription, in the order received. hoga leaves none out and merges none.
+- **KIWOOM-RT-67**: `OrderUpdate` and `OrderEvent` are `Clone`, `Debug`, `PartialEq`, `Eq` and `#[non_exhaustive]`. The account number at `9201` is not read, so it appears in no output (ADR-0011).
+- **KIWOOM-RT-68**: After a reconnection the subscription to order updates is registered again with the others in the one message of KIWOOM-RT-42 and receives `Gap::Reconnected`. Updates sent while the connection was down are lost; the state of open orders is found with `orders()`.
+- **KIWOOM-RT-69**: When an amend or a cancel takes effect, Kiwoom sends the order it targeted once more, with its last status and its own time unchanged and an open quantity of 0. hoga delivers it as it is: an `Accepted` or `Confirmed` with an `open_quantity` of 0 means that nothing is left of that order, not that it was accepted again.
+
 ## Errors
 
 | Situation | Classification |
@@ -190,7 +237,7 @@ Unlike `hoga-kis`, there is no `allow_plaintext()` step: the connection is encry
 | The token cannot be obtained | Classification of [kiwoom-auth](kiwoom-auth.md) |
 | The token is rejected at login twice in a row | `Auth` |
 | Could not connect; no answer to the login or to a registration within 10 seconds; subscribing while the connection is down | `Transport` |
-| Empty symbol list; over the 200-item limit; already subscribed | `InvalidRequest` |
+| Empty symbol list; over the 200-item limit; already subscribed, order updates included | `InvalidRequest` |
 | Registration refused for too many requests in a second | `RateLimited` |
 | Symbol not on the Korean market, unknown venue | `Unsupported` |
 | Login or registration refused with another code | `Other`, with the code |
@@ -205,15 +252,20 @@ Unlike `hoga-kis`, there is no `allow_plaintext()` step: the connection is encry
 - **`Wait` and the keepalive**: A consumer that stops reading under `Wait` stalls the connection; Kiwoom then closes it, and the reconnection waits behind the same consumer.
 - **A trade just after midnight**: The date of `time` is the date of arrival. An entry stamped late on one day and received after midnight would get the next day's date; Korean markets are closed then.
 
+- **The updates of one amend**: Three entries in one message: the amend `Accepted`, the amend `Confirmed`, then the original order with an open quantity of 0 (KIWOOM-RT-69). A cancel gives the same three.
+- **An order placed elsewhere**: Orders from other programs or from Kiwoom's own apps arrive too, as far as they belong to the account of the key.
+- **Fills and the REST answer**: The update of an order can arrive before the answer to the request that placed it. A consumer that matches updates to its own orders must allow for a number it does not know yet.
+
 ## Verification
 
-A fake WebSocket server in the tests plays the server's side: it records the messages it receives and sends scripted answers and data. The fixtures are messages measured on the paper server on 2026-12-23, reduced to their shape. Against the real paper server, the `kiwoom_realtime` example is used.
+A fake WebSocket server in the tests plays the server's side: it records the messages it receives and sends scripted answers and data. The fixtures are messages measured on the paper server on 2026-12-23 and 2026-12-24, reduced to their shape. Against the real paper server, the `kiwoom_realtime` example is used.
 
 Requirements verified by code review: KIWOOM-RT-2, 18, 52. KIWOOM-RT-2 is the TLS configuration shared with the REST client, which a test server on a loopback address does not exercise. KIWOOM-RT-18 is the broker's behaviour and leaves hoga nothing to do, and KIWOOM-RT-52 is the absence of a code path.
 
 ## Open questions
 
-- Order updates (`00`) and the balance item (`04`): to be measured on the paper server during market hours.
+- The order update of a partial fill (whether `915` is the quantity of that fill, as its official name says), of a rejection, of an order on NXT or with SOR, and when the status `취소` is sent.
+- The balance item (`04`) has been measured and is not offered yet: `Kiwoom::portfolio` answers the same question, and no use for the pushed form has come up.
 - Whether the live server has the same limits (200 items, five requests a second), the same one-connection rule and the same messages. Nothing here has been measured on the live server.
 - What happens to an open connection when its token expires or is replaced by a newer one.
 - Whether a trade in a call auction carries a sign in its quantity. All 588 trades measured, in continuous trading, did.

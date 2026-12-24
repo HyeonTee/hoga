@@ -1,4 +1,4 @@
-//! The task that owns the realtime connection (KIWOOM-RT-4, 13 to 29, 40 to 48, 54).
+//! The task that owns the realtime connection (KIWOOM-RT-4, 13 to 29, 40 to 48, 54, 60, 66, 68).
 //!
 //! One task reads the socket, answers the keepalive, sends registrations one at a time and
 //! hands entries to the buffers of the subscriptions. When the connection is lost it
@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::queue::Queue;
 use super::wire::{self, Asked, Kind, Notice, Values};
-use super::{Gap, Trade};
+use super::{Gap, OrderUpdate, Trade};
 use crate::http::{TokenSource, duration_millis};
 use crate::kst;
 use crate::order_book::OrderBook;
@@ -145,8 +145,20 @@ pub(crate) struct Status {
 /// included.
 #[derive(Clone)]
 pub(crate) struct Item {
-    pub(crate) symbol: Symbol,
+    /// `None` for order updates, which are about the account (KIWOOM-RT-60).
+    pub(crate) symbol: Option<Symbol>,
     pub(crate) code: String,
+}
+
+/// The code of [`Item::ACCOUNT`]: Kiwoom takes an empty one for order updates.
+const ACCOUNT_CODE: &str = "";
+
+impl Item {
+    /// The one item of order updates, with the code [`ACCOUNT_CODE`].
+    pub(crate) const ACCOUNT: Self = Self {
+        symbol: None,
+        code: String::new(),
+    };
 }
 
 /// Where the entries of a subscription go.
@@ -154,6 +166,7 @@ pub(crate) struct Item {
 pub(crate) enum Sink {
     Trades(Arc<Queue<Trade>>, QuoteSource),
     OrderBooks(Arc<Queue<OrderBook>>, QuoteSource),
+    OrderUpdates(Arc<Queue<OrderUpdate>>),
 }
 
 impl Sink {
@@ -161,18 +174,27 @@ impl Sink {
         match self {
             Self::Trades(..) => Kind::Trades,
             Self::OrderBooks(..) => Kind::OrderBooks,
+            Self::OrderUpdates(_) => Kind::OrderUpdates,
         }
     }
 
     /// Hands over one entry. Returns false if the entry could not be read.
-    async fn deliver(&self, values: &Values<'_>, symbol: Symbol, today: Date) -> bool {
+    async fn deliver(&self, values: &Values<'_>, symbol: Option<Symbol>, today: Date) -> bool {
         match self {
-            Self::Trades(queue, source) => match wire::trade(values, symbol, *source, today) {
-                Some(trade) => queue.push(trade).await,
-                None => return false,
-            },
-            Self::OrderBooks(queue, source) => match wire::order_book(values, symbol, *source) {
-                Some(book) => queue.push(book).await,
+            Self::Trades(queue, source) => {
+                match symbol.and_then(|symbol| wire::trade(values, symbol, *source, today)) {
+                    Some(trade) => queue.push(trade).await,
+                    None => return false,
+                }
+            }
+            Self::OrderBooks(queue, source) => {
+                match symbol.and_then(|symbol| wire::order_book(values, symbol, *source)) {
+                    Some(book) => queue.push(book).await,
+                    None => return false,
+                }
+            }
+            Self::OrderUpdates(queue) => match wire::order_update(values, today) {
+                Some(update) => queue.push(update).await,
                 None => return false,
             },
         }
@@ -183,6 +205,7 @@ impl Sink {
         match self {
             Self::Trades(queue, _) => queue.gap(gap),
             Self::OrderBooks(queue, _) => queue.gap(gap),
+            Self::OrderUpdates(queue) => queue.gap(gap),
         }
     }
 
@@ -190,6 +213,7 @@ impl Sink {
         match self {
             Self::Trades(queue, _) => queue.fail(error),
             Self::OrderBooks(queue, _) => queue.fail(error),
+            Self::OrderUpdates(queue) => queue.fail(error),
         }
     }
 
@@ -197,6 +221,7 @@ impl Sink {
         match self {
             Self::Trades(queue, _) => queue.end(),
             Self::OrderBooks(queue, _) => queue.end(),
+            Self::OrderUpdates(queue) => queue.end(),
         }
     }
 }
@@ -228,7 +253,7 @@ impl Held {
 
 /// Where the entries of one item go.
 struct Route {
-    symbol: Symbol,
+    symbol: Option<Symbol>,
     sink: Sink,
 }
 
@@ -237,6 +262,8 @@ struct Route {
 struct Routes {
     trades: HashMap<String, Route>,
     books: HashMap<String, Route>,
+    /// At most one, under [`ACCOUNT_CODE`].
+    updates: HashMap<String, Route>,
 }
 
 impl Routes {
@@ -244,6 +271,7 @@ impl Routes {
         match kind {
             Kind::Trades => &self.trades,
             Kind::OrderBooks => &self.books,
+            Kind::OrderUpdates => &self.updates,
         }
     }
 
@@ -251,14 +279,17 @@ impl Routes {
         match kind {
             Kind::Trades => &mut self.trades,
             Kind::OrderBooks => &mut self.books,
+            Kind::OrderUpdates => &mut self.updates,
         }
     }
 
-    fn knows(&self, code: &str) -> bool {
+    /// Whether the item is already counted in [`items`](Self::items).
+    fn counted(&self, code: &str) -> bool {
         self.trades.contains_key(code) || self.books.contains_key(code)
     }
 
     /// The number of items registered, each counted once whatever its kinds (KIWOOM-RT-16).
+    /// Order updates take no place (KIWOOM-RT-60).
     fn items(&self) -> usize {
         let only_books = self
             .books
@@ -271,6 +302,7 @@ impl Routes {
     fn clear(&mut self) {
         self.trades.clear();
         self.books.clear();
+        self.updates.clear();
     }
 }
 
@@ -625,7 +657,13 @@ impl Task {
                 "a subscription of this connection already covers this",
             ));
         }
-        let new = held.codes().filter(|code| !self.routes.knows(code)).count();
+        let new = match held.sink.kind() {
+            Kind::Trades | Kind::OrderBooks => held
+                .codes()
+                .filter(|code| !self.routes.counted(code))
+                .count(),
+            Kind::OrderUpdates => 0,
+        };
         if self.routes.items().saturating_add(new) > MAX_ITEMS {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
@@ -779,7 +817,14 @@ impl Task {
     async fn entries(&self, entries: &[wire::Entry<'_>]) {
         let today = kst::today(self.clock.now());
         for entry in entries {
-            let (Some(kind), Some(item)) = (entry.kind(), entry.item()) else {
+            let kind = entry.kind();
+            // An order update names the symbol of the order, but the subscription is for the
+            // account (KIWOOM-RT-63).
+            let item = match kind.and_then(Kind::of) {
+                Some(Kind::OrderUpdates) => Some(ACCOUNT_CODE),
+                Some(Kind::Trades | Kind::OrderBooks) | None => entry.item(),
+            };
+            let (Some(kind), Some(item)) = (kind, item) else {
                 tracing::warn!("a realtime entry names no type or no item");
                 self.unreadable();
                 continue;

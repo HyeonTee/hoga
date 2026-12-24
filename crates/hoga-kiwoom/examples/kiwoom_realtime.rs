@@ -1,4 +1,5 @@
-//! Prints trades and order books from the paper server as they happen.
+//! Prints trades, order books and the account's order updates from the paper server as they
+//! happen. It places no order: updates appear when another program or app does.
 //!
 //! Set the `HOGA_KIWOOM_PAPER_APP_KEY` and `HOGA_KIWOOM_PAPER_APP_SECRET` environment variables
 //! before running. The first argument is the symbol code (default `005930`), the second how many
@@ -44,6 +45,7 @@ async fn main() -> hoga_kiwoom::Result<()> {
     let realtime = kiwoom.realtime().connect().await?;
     let mut trades = realtime.trades_on(&[symbol], source).await?;
     let mut books = realtime.order_books_on(&[symbol], source).await?;
+    let mut updates = realtime.order_updates().await?;
     println!("listening to {symbol} for {seconds} seconds");
 
     let deadline = tokio::time::sleep(Duration::from_secs(seconds));
@@ -84,6 +86,19 @@ async fn main() -> hoga_kiwoom::Result<()> {
                     }
                 }
                 Update::Gap(gap) => println!("order books may be missing: {gap:?}"),
+                _ => {}
+            },
+            Some(update) = updates.next() => match update? {
+                Update::Data(update) => println!(
+                    "order {} {} {:?} {:?}, {} open: {:?}",
+                    update.order_number,
+                    update.symbol,
+                    update.kind,
+                    update.side,
+                    update.open_quantity,
+                    update.event
+                ),
+                Update::Gap(gap) => println!("order updates may be missing: {gap:?}"),
                 _ => {}
             },
         }

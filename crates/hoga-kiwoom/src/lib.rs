@@ -8,7 +8,7 @@
 //! ([`Kiwoom::buying_power`]), the balance and positions ([`Kiwoom::portfolio`]), the list
 //! of listed symbols ([`Kiwoom::symbols`]), and orders: placing, amending and cancelling
 //! ([`Kiwoom::place`], [`Kiwoom::amend`], [`Kiwoom::cancel`]) and today's orders
-//! ([`Kiwoom::orders`], [`Kiwoom::find_orders`]). Realtime trades and order books come over
+//! ([`Kiwoom::orders`], [`Kiwoom::find_orders`]). Realtime trades, order books and order updates come over
 //! one WebSocket connection ([`Kiwoom::realtime`]).
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
@@ -65,7 +65,9 @@ pub use order::{Order, OrderBuilder, OrderKind, OrderRecord, OrderRef, OrderType
 pub use order_book::{Level, OrderBook};
 pub use portfolio::{Balance, Portfolio, Position};
 pub use quote::Quote;
-pub use realtime::{Gap, Realtime, RealtimeBuilder, Subscription, Trade, Update, WhenFull};
+pub use realtime::{
+    Gap, OrderEvent, OrderUpdate, Realtime, RealtimeBuilder, Subscription, Trade, Update, WhenFull,
+};
 pub use symbols::{ListedSymbol, Listing, SecurityKind, TradingWarning};
 
 /// Types that represent the state of the builder.
