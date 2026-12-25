@@ -12,7 +12,9 @@
 //! cargo run -p hoga-kis --example order -- 005930 50000 50100
 //! ```
 
-use hoga_kis::{AccountId, Error, ErrorKind, Kis, Order, OrderRef, Paper, Price, Quantity, Symbol};
+use hoga_kis::{
+    AccountId, Error, ErrorKind, Kis, KisAccount, Order, OrderRef, Paper, Price, Quantity, Symbol,
+};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> hoga_kis::Result<()> {
@@ -43,9 +45,10 @@ async fn main() -> hoga_kis::Result<()> {
         .token_cache_dir(cache_dir)?
         .build()
         .await?;
+    let account = kis.account(account)?;
 
     let order = Order::buy(symbol, Quantity::from(1_u32)).limit(price)?;
-    let placed = match kis.place(&account, &order).await {
+    let placed = match account.place(&order).await {
         Ok(placed) => placed,
         Err(error) if error.order_definitely_not_placed() => {
             println!("The order was not accepted: {error}");
@@ -58,7 +61,7 @@ async fn main() -> hoga_kis::Result<()> {
             let since = error
                 .order_sent_at()
                 .unwrap_or_else(hoga_kis::jiff::Timestamp::now);
-            let candidates = kis.find_orders(&account, &order, since).await?;
+            let candidates = account.find_orders(&order, since).await?;
             println!("Accepted orders with the same terms: {}", candidates.len());
             for candidate in &candidates {
                 println!("  order number {}", candidate.order.number());
@@ -69,7 +72,7 @@ async fn main() -> hoga_kis::Result<()> {
     println!("Accepted: order number {}", placed.number());
 
     // Amending changes the order number. Use the new one from here on.
-    let live: OrderRef = match kis.amend(&placed, amended_price).await {
+    let live: OrderRef = match account.amend(&placed, amended_price).await {
         Ok(amended) => {
             println!("Amended: order number {}", amended.number());
             amended
@@ -80,16 +83,16 @@ async fn main() -> hoga_kis::Result<()> {
         }
         Err(error) => return Err(error),
     };
-    show(&kis, &account).await?;
+    show(&account).await?;
 
-    kis.cancel(&live).await?;
+    account.cancel(&live).await?;
     println!("Cancelled: order number {}", live.number());
-    show(&kis, &account).await
+    show(&account).await
 }
 
 /// Prints the five most recent of today's orders.
-async fn show(kis: &Kis<Paper>, account: &AccountId) -> hoga_kis::Result<()> {
-    for record in kis.orders(account).await?.iter().take(5) {
+async fn show(account: &KisAccount<Paper>) -> hoga_kis::Result<()> {
+    for record in account.orders().await?.iter().take(5) {
         println!(
             "  {} {:?} {:?} {} {} shares, filled {}, remaining {}",
             record.order.number(),

@@ -228,6 +228,16 @@ pub enum Routing {
     Smart,
 }
 
+impl Serialize for Routing {
+    /// Serializes as one string: the venue's name, or `smart`.
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Venue(venue) => venue.serialize(serializer),
+            Self::Smart => serializer.serialize_str("smart"),
+        }
+    }
+}
+
 impl Default for Routing {
     /// KRX (ADR-0004). Smart order routing must be requested explicitly.
     fn default() -> Self {
@@ -265,6 +275,15 @@ mod tests {
         assert_eq!(json(QuoteSource::Venue(Venue::Krx)), r#""krx""#);
         assert_eq!(json(QuoteSource::Venue(Venue::Nxt)), r#""nxt""#);
         assert_eq!(json(QuoteSource::Consolidated), r#""consolidated""#);
+    }
+
+    #[test]
+    fn core_type_53_a_routing_serializes_as_one_word() {
+        let json = |routing: Routing| serde_json::to_string(&routing).unwrap();
+
+        assert_eq!(json(Routing::Venue(Venue::Krx)), r#""krx""#);
+        assert_eq!(json(Routing::Venue(Venue::Nxt)), r#""nxt""#);
+        assert_eq!(json(Routing::Smart), r#""smart""#);
     }
 
     #[test]

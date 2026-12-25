@@ -7,10 +7,11 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use hoga_core::{LiveTrading, Paper, RateLimiter};
+use hoga_core::{AccountId, LiveTrading, Paper, RateLimiter};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::Kis;
 use crate::RetryPolicy;
 use crate::client::tests::{issued, paper};
 use crate::http::test_server::{FakeServer, Received, Reply};
@@ -44,7 +45,7 @@ fn limit_buy() -> Order {
 }
 
 fn placed() -> OrderRef {
-    OrderRef::new(account(), BRANCH, ODNO, Routing::default()).unwrap()
+    OrderRef::new(samsung(), BRANCH, ODNO, Routing::default()).unwrap()
 }
 
 fn accepted_as(number: &str, message_code: &str) -> Reply {
@@ -183,9 +184,10 @@ fn kis_order_10_modes_that_may_order_have_the_three_methods() {
         order: &Order,
         placed: &OrderRef,
     ) {
-        drop(kis.place(account, order));
-        drop(kis.amend(placed, Price::from(1_u32)));
-        drop(kis.cancel(placed));
+        drop(kis.account(account.clone()).unwrap().place(order));
+        let account = kis.account(account.clone()).unwrap();
+        drop(account.amend(placed, Price::from(1_u32)));
+        drop(account.cancel(placed));
     }
 
     // Compiling is passing. That the read-only mode cannot do this is covered by the
@@ -195,32 +197,26 @@ fn kis_order_10_modes_that_may_order_have_the_three_methods() {
 }
 
 #[tokio::test]
-async fn kis_order_11_what_cannot_be_sent_fails_before_sending_and_was_not_placed() {
-    let server = FakeServer::start().await;
-    let kis = client(&server, [accepted()]).await;
-
-    let short = AccountId::new(NUMBER).unwrap();
-    let error = kis.place(&short, &limit_buy()).await.unwrap_err();
-
-    assert_eq!(error.kind(), ErrorKind::InvalidRequest);
-    assert!(error.order_definitely_not_placed());
-    assert!(!format!("{error} {error:?}").contains(NUMBER));
-    assert!(mutations(&server).is_empty());
-}
-
-#[tokio::test]
 async fn kis_order_12_the_request_carries_the_order() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted(), accepted(), accepted()]).await;
 
-    kis.place(&account(), &limit_buy()).await.unwrap();
+    kis.account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap();
     let market_sell = Order::sell(samsung(), shares(7)).market().unwrap().smart();
-    kis.place(&account(), &market_sell).await.unwrap();
+    kis.account(account())
+        .unwrap()
+        .place(&market_sell)
+        .await
+        .unwrap();
     let nxt = Order::buy(samsung(), shares(1))
         .limit(won(70_000))
         .unwrap()
         .on(Venue::Nxt);
-    kis.place(&account(), &nxt).await.unwrap();
+    kis.account(account()).unwrap().place(&nxt).await.unwrap();
 
     let requests = mutations(&server);
     assert_eq!(requests.len(), 3);
@@ -259,8 +255,10 @@ async fn kis_order_24_numbers_are_sent_without_trailing_zeros() {
     let quantity: Quantity = "10.0".parse().unwrap();
     let order = Order::sell(samsung(), quantity).limit(price).unwrap();
 
-    kis.place(&account(), &order).await.unwrap();
-    kis.amend(&placed(), "178600.00".parse().unwrap())
+    kis.account(account()).unwrap().place(&order).await.unwrap();
+    kis.account(account())
+        .unwrap()
+        .amend(&placed(), "178600.00".parse().unwrap())
         .await
         .unwrap();
 
@@ -292,9 +290,24 @@ async fn kis_order_13_an_order_is_sent_once_whatever_happens() {
     )
     .await;
 
-    let limited = kis.place(&account(), &limit_buy()).await.unwrap_err();
-    let cut = kis.place(&account(), &limit_buy()).await.unwrap_err();
-    let expired = kis.place(&account(), &limit_buy()).await.unwrap_err();
+    let limited = kis
+        .account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap_err();
+    let cut = kis
+        .account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap_err();
+    let expired = kis
+        .account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap_err();
 
     assert_eq!(limited.kind(), ErrorKind::RateLimited);
     assert!(limited.order_definitely_not_placed());
@@ -311,11 +324,17 @@ async fn kis_order_14_an_accepted_order_comes_back_as_a_reference() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted(), accepted_as("0000012399", "40590000")]).await;
 
-    let bought = kis.place(&account(), &limit_buy()).await.unwrap();
+    let bought = kis
+        .account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap();
     let sell = Order::sell(samsung(), shares(1)).market().unwrap().smart();
-    let sold = kis.place(&account(), &sell).await.unwrap();
+    let sold = kis.account(account()).unwrap().place(&sell).await.unwrap();
 
-    assert_eq!(bought.account(), &account());
+    assert_eq!(bought.symbol(), samsung());
+    assert_eq!(sold.symbol(), samsung());
     assert_eq!(bought.branch(), BRANCH);
     assert_eq!(bought.number(), ODNO);
     assert_eq!(bought.routing(), Routing::Venue(Venue::Krx));
@@ -340,7 +359,12 @@ async fn kis_order_15_an_accepted_order_without_readable_numbers_has_an_unknown_
     let kis = client(&server, replies).await;
 
     for case in 0..bodies.len() {
-        let error = kis.place(&account(), &limit_buy()).await.unwrap_err();
+        let error = kis
+            .account(account())
+            .unwrap()
+            .place(&limit_buy())
+            .await
+            .unwrap_err();
 
         assert_eq!(error.kind(), ErrorKind::OrderOutcomeUnknown, "{case}");
         assert!(!error.order_definitely_not_placed(), "{case}");
@@ -360,9 +384,24 @@ async fn kis_order_16_a_refusal_is_an_order_rejection_that_keeps_the_brokers_wor
     )
     .await;
 
-    let poor = kis.place(&account(), &limit_buy()).await.unwrap_err();
-    let gateway = kis.place(&account(), &limit_buy()).await.unwrap_err();
-    let common = kis.place(&account(), &limit_buy()).await.unwrap_err();
+    let poor = kis
+        .account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap_err();
+    let gateway = kis
+        .account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap_err();
+    let common = kis
+        .account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap_err();
 
     assert_eq!(poor.kind(), ErrorKind::OrderRejected);
     assert_eq!(poor.broker().unwrap().code(), "40250000");
@@ -385,13 +424,13 @@ async fn kis_order_18_the_futures_are_send_and_an_unsent_order_can_be_dropped() 
     fn assert_send<T: Send>(_: &T) {}
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted().after(Duration::from_millis(300))]).await;
-    let (account, order, placed) = (account(), limit_buy(), placed());
-    assert_send(&kis.place(&account, &order));
-    assert_send(&kis.amend(&placed, won(1)));
-    assert_send(&kis.cancel(&placed));
+    let (account, order, placed) = (kis.account(account()).unwrap(), limit_buy(), placed());
+    assert_send(&account.place(&order));
+    assert_send(&account.amend(&placed, won(1)));
+    assert_send(&account.cancel(&placed));
 
     // Dropping a future that was never polled sends nothing.
-    drop(kis.place(&account, &order));
+    drop(account.place(&order));
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     assert!(mutations(&server).is_empty());
@@ -402,9 +441,9 @@ async fn kis_order_19_an_abandoned_order_that_was_accepted_leaves_its_number_in_
     let (log, _guard) = capture_log();
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted().after(Duration::from_millis(200))]).await;
-    let (account, order) = (account(), limit_buy());
+    let (account, order) = (kis.account(account()).unwrap(), limit_buy());
 
-    let mut pending = Box::pin(kis.place(&account, &order));
+    let mut pending = Box::pin(account.place(&order));
     tokio::select! {
         _ = &mut pending => panic!("the response has not arrived yet"),
         () = server.wait_until("the order arrived", |server| mutations(server).len() == 1) => {}
@@ -429,8 +468,17 @@ async fn kis_order_19_orders_that_are_waited_for_are_not_logged() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted(), accepted_as("0000012346", "40620000")]).await;
 
-    let placed = kis.place(&account(), &limit_buy()).await.unwrap();
-    kis.amend(&placed, won(124_800)).await.unwrap();
+    let placed = kis
+        .account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap();
+    kis.account(account())
+        .unwrap()
+        .amend(&placed, won(124_800))
+        .await
+        .unwrap();
 
     let text = log.text();
     assert!(
@@ -446,9 +494,9 @@ async fn kis_order_19_orders_that_are_waited_for_are_not_logged() {
 
 #[test]
 fn kis_order_20_a_reference_holds_what_amend_and_cancel_need() {
-    let order = OrderRef::new(account(), BRANCH, ODNO, Routing::Smart).unwrap();
+    let order = OrderRef::new(samsung(), BRANCH, ODNO, Routing::Smart).unwrap();
 
-    assert_eq!(order.account(), &account());
+    assert_eq!(order.symbol(), samsung());
     assert_eq!(order.branch(), BRANCH);
     assert_eq!(order.number(), ODNO);
     assert_eq!(order.routing(), Routing::Smart);
@@ -457,22 +505,18 @@ fn kis_order_20_a_reference_holds_what_amend_and_cancel_need() {
 #[test]
 fn kis_order_21_a_reference_is_rebuilt_only_from_well_formed_parts() {
     let cases = [
-        (ACCOUNT, "", ODNO),
-        (ACCOUNT, BRANCH, ""),
-        (ACCOUNT, "0095O", ODNO),
-        (ACCOUNT, BRANCH, "12345 "),
-        (ACCOUNT, BRANCH, "123456789012345678901"),
-        (ACCOUNT, BRANCH, "١٢٣"),
-        (NUMBER, BRANCH, ODNO),
+        ("", ODNO),
+        (BRANCH, ""),
+        ("0095O", ODNO),
+        (BRANCH, "12345 "),
+        (BRANCH, "123456789012345678901"),
+        (BRANCH, "١٢٣"),
     ];
-    for (account, branch, number) in cases {
-        let account = AccountId::new(account).unwrap();
-
-        let error = OrderRef::new(account, branch, number, Routing::default()).unwrap_err();
+    for (branch, number) in cases {
+        let error = OrderRef::new(samsung(), branch, number, Routing::default()).unwrap_err();
 
         assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{branch} {number}");
         let shown = format!("{error} {error:?}");
-        assert!(!shown.contains(NUMBER), "{shown}");
         assert!(number.is_empty() || !shown.contains(number), "{shown}");
     }
 }
@@ -480,8 +524,8 @@ fn kis_order_21_a_reference_is_rebuilt_only_from_well_formed_parts() {
 #[test]
 fn kis_order_22_numbers_are_kept_as_given() {
     let padded = placed();
-    let bare = OrderRef::new(account(), BRANCH, "12345", Routing::default()).unwrap();
-    let elsewhere = OrderRef::new(account(), BRANCH, ODNO, Routing::Smart).unwrap();
+    let bare = OrderRef::new(samsung(), BRANCH, "12345", Routing::default()).unwrap();
+    let elsewhere = OrderRef::new(samsung(), BRANCH, ODNO, Routing::Smart).unwrap();
 
     assert_eq!(padded.number(), "0000012345");
     assert_ne!(padded, bare);
@@ -490,15 +534,17 @@ fn kis_order_22_numbers_are_kept_as_given() {
 }
 
 #[test]
-fn kis_order_23_a_reference_is_a_key_whose_debug_output_hides_the_account() {
+fn kis_order_23_a_reference_is_a_key_that_can_be_printed_and_serialized() {
     let orders: HashSet<_> = [placed(), placed().clone()].into_iter().collect();
     assert_eq!(orders.len(), 1);
 
     let shown = format!("{:?} {:#?}", placed(), placed());
-
-    assert!(shown.contains("****5601"), "{shown}");
-    assert!(!shown.contains(NUMBER), "{shown}");
     assert!(shown.contains(ODNO) && shown.contains(BRANCH), "{shown}");
+
+    assert_eq!(
+        serde_json::to_value(placed()).unwrap(),
+        json!({"symbol": "KR:005930", "branch": BRANCH, "number": ODNO, "routing": "krx"})
+    );
 }
 
 // ---- Amending ----
@@ -508,7 +554,12 @@ async fn kis_order_30_an_amendment_needs_a_price_above_zero() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted()]).await;
 
-    let error = kis.amend(&placed(), won(0)).await.unwrap_err();
+    let error = kis
+        .account(account())
+        .unwrap()
+        .amend(&placed(), won(0))
+        .await
+        .unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::InvalidRequest);
     assert!(error.order_definitely_not_placed());
@@ -519,10 +570,14 @@ async fn kis_order_30_an_amendment_needs_a_price_above_zero() {
 async fn kis_order_31_amend_and_cancel_name_the_order_and_ask_for_all_that_remains() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted_as("0000012346", "40620000"), accepted()]).await;
-    let nxt = OrderRef::new(account(), BRANCH, "0000012399", Venue::Nxt.into()).unwrap();
+    let nxt = OrderRef::new(samsung(), BRANCH, "0000012399", Venue::Nxt.into()).unwrap();
 
-    kis.amend(&placed(), won(124_800)).await.unwrap();
-    kis.cancel(&nxt).await.unwrap();
+    kis.account(account())
+        .unwrap()
+        .amend(&placed(), won(124_800))
+        .await
+        .unwrap();
+    kis.account(account()).unwrap().cancel(&nxt).await.unwrap();
 
     let requests = mutations(&server);
     assert_eq!(requests.len(), 2);
@@ -568,12 +623,17 @@ async fn kis_order_31_amend_and_cancel_name_the_order_and_ask_for_all_that_remai
 async fn kis_order_32_an_amendment_comes_back_as_a_new_reference() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted_as("0000012346", "40620000")]).await;
-    let original = OrderRef::new(account(), BRANCH, ODNO, Routing::Smart).unwrap();
+    let original = OrderRef::new(samsung(), BRANCH, ODNO, Routing::Smart).unwrap();
 
-    let amended = kis.amend(&original, won(124_800)).await.unwrap();
+    let amended = kis
+        .account(account())
+        .unwrap()
+        .amend(&original, won(124_800))
+        .await
+        .unwrap();
 
     assert_eq!(amended.number(), "0000012346");
-    assert_eq!(amended.account(), original.account());
+    assert_eq!(amended.symbol(), original.symbol());
     assert_eq!(amended.routing(), Routing::Smart);
     assert_ne!(amended, original);
 }
@@ -595,9 +655,24 @@ async fn kis_order_34_an_amendment_fails_the_way_an_order_does() {
     )
     .await;
 
-    let same = kis.amend(&placed(), won(124_700)).await.unwrap_err();
-    let unreadable = kis.amend(&placed(), won(124_800)).await.unwrap_err();
-    let cut = kis.amend(&placed(), won(124_800)).await.unwrap_err();
+    let same = kis
+        .account(account())
+        .unwrap()
+        .amend(&placed(), won(124_700))
+        .await
+        .unwrap_err();
+    let unreadable = kis
+        .account(account())
+        .unwrap()
+        .amend(&placed(), won(124_800))
+        .await
+        .unwrap_err();
+    let cut = kis
+        .account(account())
+        .unwrap()
+        .amend(&placed(), won(124_800))
+        .await
+        .unwrap_err();
 
     assert_eq!(same.kind(), ErrorKind::OrderRejected);
     assert_eq!(same.broker().unwrap().code(), "40410000");
@@ -615,7 +690,11 @@ async fn kis_order_40_cancel_sends_one_request_for_the_order() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted_as("0000012347", "40630000")]).await;
 
-    kis.cancel(&placed()).await.unwrap();
+    kis.account(account())
+        .unwrap()
+        .cancel(&placed())
+        .await
+        .unwrap();
 
     let requests = mutations(&server);
     assert_eq!(requests.len(), 1);
@@ -628,7 +707,12 @@ async fn kis_order_41_an_accepted_cancellation_is_just_ok() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted_as("0000012347", "40630000")]).await;
 
-    let () = kis.cancel(&placed()).await.unwrap();
+    let () = kis
+        .account(account())
+        .unwrap()
+        .cancel(&placed())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -637,7 +721,12 @@ async fn kis_order_42_cancelling_what_is_already_gone_is_rejected() {
     let gone = rejected(200, "40330000", "모의투자 정정/취소할 수량이 없습니다.");
     let kis = client(&server, [gone]).await;
 
-    let error = kis.cancel(&placed()).await.unwrap_err();
+    let error = kis
+        .account(account())
+        .unwrap()
+        .cancel(&placed())
+        .await
+        .unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::OrderRejected);
     assert_eq!(error.broker().unwrap().code(), "40330000");
@@ -657,9 +746,22 @@ async fn kis_order_43_a_cancellation_is_judged_without_reading_the_answer() {
     )
     .await;
 
-    kis.cancel(&placed()).await.unwrap();
-    kis.cancel(&placed()).await.unwrap();
-    let cut = kis.cancel(&placed()).await.unwrap_err();
+    kis.account(account())
+        .unwrap()
+        .cancel(&placed())
+        .await
+        .unwrap();
+    kis.account(account())
+        .unwrap()
+        .cancel(&placed())
+        .await
+        .unwrap();
+    let cut = kis
+        .account(account())
+        .unwrap()
+        .cancel(&placed())
+        .await
+        .unwrap_err();
 
     assert_eq!(cut.kind(), ErrorKind::OrderOutcomeUnknown);
     assert!(!cut.order_definitely_not_placed());

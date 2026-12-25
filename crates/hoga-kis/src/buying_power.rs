@@ -2,20 +2,19 @@
 
 use std::str::FromStr;
 
-use hoga_core::{AccountId, BuyingPower, Error, ErrorKind, Market, Mode, Price, Result, Symbol};
+use hoga_core::{BuyingPower, Error, ErrorKind, Market, Mode, Price, Result, Symbol};
 use serde::Deserialize;
 
-use crate::client::Kis;
+use crate::account::KisAccount;
 use crate::environment::Site;
 use crate::http::{Query, Request};
 use crate::order::{OrderType, plain};
-use crate::portfolio::split;
 use crate::wire::{Object, Text};
 
 const PATH: &str = "/uapi/domestic-stock/v1/trading/inquire-psbl-order";
 
-impl<M: Mode> Kis<M> {
-    /// Queries how much of a symbol an account can buy with an order of the given type.
+impl<M: Mode> KisAccount<M> {
+    /// Queries how much of a symbol the account can buy with an order of the given type.
     ///
     /// Nothing is ordered. Pass the same [`OrderType`] as the order you are about to place: the
     /// quantity depends on the price, and for a market order KIS works it out at the upper
@@ -31,9 +30,9 @@ impl<M: Mode> Kis<M> {
     ///     .build()
     ///     .await?;
     ///
-    /// let account = AccountId::new("12345678-01")?;
-    /// let power = kis
-    ///     .buying_power(&account, Symbol::kr("005930")?, OrderType::Market)
+    /// let account = kis.account(AccountId::new("12345678-01")?)?;
+    /// let power = account
+    ///     .buying_power(Symbol::kr("005930")?, OrderType::Market)
     ///     .await?;
     /// println!("can buy {} shares at up to {}", power.quantity, power.unit_price);
     /// # Ok(())
@@ -42,23 +41,18 @@ impl<M: Mode> Kis<M> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidRequest`]: the account number is not 10 digits or the limit price
-    ///   is 0 (no request is sent), or KIS does not accept the account number.
+    /// - [`ErrorKind::InvalidRequest`]: the limit price is 0 (no request is sent), or KIS does
+    ///   not accept the account number.
     /// - [`ErrorKind::Unsupported`]: the symbol is not on the Korean market (no request is
     ///   sent).
     /// - [`ErrorKind::NotFound`]: KIS does not know the symbol.
     /// - [`ErrorKind::Decode`]: the response does not have the expected shape.
     /// - Any other reason the request failed. Transport failures and rate limits are reported
     ///   after the configured policy has retried.
-    pub async fn buying_power(
-        &self,
-        account: &AccountId,
-        symbol: Symbol,
-        order_type: OrderType,
-    ) -> Result<BuyingPower> {
+    pub async fn buying_power(&self, symbol: Symbol, order_type: OrderType) -> Result<BuyingPower> {
         let tr_id = tr_id(Site::of::<M::Environment>());
-        let request = request(tr_id, account, symbol, order_type)?;
-        let raw = self.query(request).await?;
+        let request = request(tr_id, self.parts(), symbol, order_type)?;
+        let raw = self.client().query(request).await?;
         raw.decode::<Wire<'_>>()?.into_buying_power(symbol)
     }
 }
@@ -72,11 +66,10 @@ const fn tr_id(site: Site) -> &'static str {
 
 fn request(
     tr_id: &'static str,
-    account: &AccountId,
+    (number, product): (&str, &str),
     symbol: Symbol,
     order_type: OrderType,
 ) -> Result<Request<Query>> {
-    let (number, product) = split(account)?;
     // A `#[non_exhaustive]` enum from another crate, so the `_` arm is required.
     match symbol.market() {
         Market::Kr => {}

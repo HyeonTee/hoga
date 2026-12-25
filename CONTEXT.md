@@ -97,6 +97,7 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | 접속키 | Connection key: the credential issued for an app key and sent in every subscription message of the realtime connection. KIS calls it `approval_key` | secret type |
 | 접근 토큰 | Access token: the short-lived credential issued for an app key and attached to requests | secret type |
 | 계좌번호 | Account number: identifies an account and includes the product code. Only the last four digits are ever printed | `AccountId` |
+| 계좌 핸들 | Account handle: a client bound to one account, for a broker whose key reaches several accounts. Account queries and orders go through it | `KisAccount` |
 | 토큰 저장소 | Token store: where an access token is kept so that it can be reused after the process exits. The user must choose how it is stored (ADR-0008) | `TokenStore` |
 
 ## hoga's own words

@@ -11,12 +11,13 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use hoga_core::{
-    Amount, Balance, LiveReadOnly, LiveTrading, Paper, Portfolio, Position, Price, Quantity,
-    RateLimiter,
+    AccountId, Amount, Balance, LiveReadOnly, LiveTrading, Paper, Portfolio, Position, Price,
+    Quantity, RateLimiter,
 };
 use serde_json::{Value, json};
 
 use super::*;
+use crate::Kis;
 use crate::RetryPolicy;
 use crate::client::tests::{issued, paper};
 use crate::http::test_server::{FakeServer, Reply};
@@ -132,7 +133,7 @@ fn queries(server: &FakeServer) -> Vec<crate::http::test_server::Received> {
 async fn portfolio_of(replies: impl IntoIterator<Item = Reply>) -> Result<Portfolio> {
     let server = FakeServer::start().await;
     let kis = client(&server, replies).await;
-    kis.portfolio(&account()).await
+    kis.account(account()).unwrap().portfolio().await
 }
 
 async fn decode_error(body: Value) -> Error {
@@ -153,32 +154,13 @@ fn query_pairs(target: &str) -> Vec<(String, String)> {
 #[test]
 fn kis_portfolio_1_every_mode_can_ask_for_a_portfolio() {
     fn check<M: Mode>(kis: &Kis<M>, account: &AccountId) {
-        drop(kis.portfolio(account));
+        drop(kis.account(account.clone()).unwrap().portfolio());
     }
 
     // Compiling is passing. All three modes have the method.
     let _ = check::<Paper>;
     let _ = check::<LiveReadOnly>;
     let _ = check::<LiveTrading>;
-}
-
-#[tokio::test]
-async fn kis_portfolio_2_an_account_that_is_not_ten_digits_is_rejected_before_sending() {
-    let server = FakeServer::start().await;
-    let kis = client(&server, [last(&[])]).await;
-
-    for text in ["50123456", "501234560", "50123456-012", "5012-3456-0123"] {
-        let error = kis
-            .portfolio(&AccountId::new(text).unwrap())
-            .await
-            .unwrap_err();
-
-        assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{text}");
-        let shown = format!("{error} {error:?}");
-        assert!(!shown.contains(NUMBER), "{shown}");
-        assert!(shown.contains("product code"), "{shown}");
-    }
-    assert!(queries(&server).is_empty());
 }
 
 #[tokio::test]
@@ -199,7 +181,7 @@ async fn kis_portfolio_3_the_request_asks_for_the_balance_of_the_account() {
     let server = FakeServer::start().await;
     let kis = client(&server, [last(&[])]).await;
 
-    kis.portfolio(&account()).await.unwrap();
+    kis.account(account()).unwrap().portfolio().await.unwrap();
 
     let requests = queries(&server);
     assert_eq!(requests.len(), 1);
@@ -250,7 +232,7 @@ async fn kis_portfolio_4_a_failed_page_is_retried_by_the_configured_policy() {
         .with_max_delay(Duration::from_millis(1));
     let kis = client_with(&server, retry, [limited, last(&[samsung()])]).await;
 
-    let portfolio = kis.portfolio(&account()).await.unwrap();
+    let portfolio = kis.account(account()).unwrap().portfolio().await.unwrap();
 
     assert_eq!(portfolio.positions.len(), 1);
     assert_eq!(queries(&server).len(), 2);
@@ -270,7 +252,7 @@ async fn kis_portfolio_5_later_pages_are_asked_for_with_the_position_the_broker_
     )
     .await;
 
-    let portfolio = kis.portfolio(&account()).await.unwrap();
+    let portfolio = kis.account(account()).unwrap().portfolio().await.unwrap();
 
     let codes: Vec<_> = portfolio
         .positions
@@ -296,7 +278,7 @@ async fn kis_portfolio_5_other_tr_cont_values_end_the_query() {
         let page = reply(&body(&[samsung()], &[summary()], BLANK, BLANK), tr_cont);
         let kis = client(&server, [page, last(&[])]).await;
 
-        kis.portfolio(&account()).await.unwrap();
+        kis.account(account()).unwrap().portfolio().await.unwrap();
 
         assert_eq!(queries(&server).len(), 1, "{tr_cont}");
     }
@@ -305,7 +287,7 @@ async fn kis_portfolio_5_other_tr_cont_values_end_the_query() {
     let server = FakeServer::start().await;
     let page = Reply::json(200, &body(&[], &[summary()], BLANK, BLANK).to_string());
     let kis = client(&server, [page, last(&[])]).await;
-    kis.portfolio(&account()).await.unwrap();
+    kis.account(account()).unwrap().portfolio().await.unwrap();
     assert_eq!(queries(&server).len(), 1);
 }
 
@@ -315,7 +297,12 @@ async fn kis_portfolio_6_pages_that_never_end_are_given_up_on() {
     let pages = (0..MAX_PAGES + 5).map(|page| more(&[samsung()], "fk", &format!("nk{page}")));
     let kis = client(&server, pages).await;
 
-    let error = kis.portfolio(&account()).await.unwrap_err();
+    let error = kis
+        .account(account())
+        .unwrap()
+        .portfolio()
+        .await
+        .unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Decode);
     assert_eq!(queries(&server).len(), MAX_PAGES);
@@ -327,7 +314,12 @@ async fn kis_portfolio_9_a_next_page_at_the_same_position_is_a_decode_error() {
     let pages = (0..5).map(|_| more(&[samsung()], "fk", "nk"));
     let kis = client(&server, pages).await;
 
-    let error = kis.portfolio(&account()).await.unwrap_err();
+    let error = kis
+        .account(account())
+        .unwrap()
+        .portfolio()
+        .await
+        .unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Decode);
     assert!(error.to_string().contains("same position"), "{error}");
@@ -342,7 +334,12 @@ async fn kis_portfolio_6_a_next_page_without_a_position_is_a_decode_error() {
     let server = FakeServer::start().await;
     let kis = client(&server, [reply(&page, "M"), last(&[])]).await;
 
-    let error = kis.portfolio(&account()).await.unwrap_err();
+    let error = kis
+        .account(account())
+        .unwrap()
+        .portfolio()
+        .await
+        .unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Decode);
     assert!(error.to_string().contains("ctx_area_nk100"), "{error}");
@@ -356,12 +353,21 @@ async fn kis_portfolio_7_the_future_is_send_and_can_be_dropped_midway() {
     let slow = last(&[samsung()]).after(Duration::from_millis(300));
     let kis = client(&server, [slow, last(&[samsung()])]).await;
     let account = account();
-    assert_send(&kis.portfolio(&account));
+    assert_send(&kis.account(account.clone()).unwrap().portfolio());
 
-    let abandoned = tokio::time::timeout(Duration::from_millis(30), kis.portfolio(&account)).await;
+    let abandoned = tokio::time::timeout(
+        Duration::from_millis(30),
+        kis.account(account.clone()).unwrap().portfolio(),
+    )
+    .await;
     assert!(abandoned.is_err());
 
-    let portfolio = kis.portfolio(&account).await.unwrap();
+    let portfolio = kis
+        .account(account.clone())
+        .unwrap()
+        .portfolio()
+        .await
+        .unwrap();
     assert_eq!(portfolio.positions.len(), 1);
 }
 
@@ -381,9 +387,19 @@ async fn kis_portfolio_8_the_account_number_stays_out_of_logs_and_errors() {
     )
     .await;
 
-    kis.portfolio(&account()).await.unwrap();
-    let decode = kis.portfolio(&account()).await.unwrap_err();
-    let transport = kis.portfolio(&account()).await.unwrap_err();
+    kis.account(account()).unwrap().portfolio().await.unwrap();
+    let decode = kis
+        .account(account())
+        .unwrap()
+        .portfolio()
+        .await
+        .unwrap_err();
+    let transport = kis
+        .account(account())
+        .unwrap()
+        .portfolio()
+        .await
+        .unwrap_err();
 
     let mut shown = log.text();
     for error in [&decode, &transport] {
@@ -627,7 +643,7 @@ async fn kis_portfolio_22_what_the_account_holds_is_not_logged() {
     let server = FakeServer::start().await;
     let kis = client(&server, [last(&[samsung()])]).await;
 
-    kis.portfolio(&account()).await.unwrap();
+    kis.account(account()).unwrap().portfolio().await.unwrap();
 
     let text = log.text();
     assert!(

@@ -33,9 +33,10 @@ async fn main() -> hoga_kis::Result<()> {
         .await?;
 
     // Only the last four digits of the account number are printed.
-    let portfolio = kis.portfolio(&account).await?;
+    let account = kis.account(account)?;
+    let portfolio = account.portfolio().await?;
     let balance = &portfolio.balance;
-    println!("Account {account}");
+    println!("Account {}", account.id());
     println!("  deposit {}", balance.deposit);
     println!("  total assets {}", balance.total_assets);
     if let Some(net_assets) = balance.net_assets {

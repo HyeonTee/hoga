@@ -32,9 +32,9 @@ KIS returns the balance and the positions together in one response. Querying the
 ## Public API
 
 ```rust
-impl<M: Mode> Kis<M> {
+impl<M: Mode> KisAccount<M> {
     /// The account's balance and positions.
-    pub async fn portfolio(&self, account: &AccountId) -> Result<Portfolio>;
+    pub async fn portfolio(&self) -> Result<Portfolio>;
 }
 
 // Defined in hoga-core (core-portfolio) and re-exported.
@@ -70,14 +70,14 @@ pub struct Position {
 }
 ```
 
-The account is chosen per call, not per client. One client handles several accounts tied to the same key.
+The account is the one the `KisAccount` is bound to ([kis-account](kis-account.md)). One client handles several accounts tied to the same key, each through its own `KisAccount`.
 
 ## Requirements
 
 ### Request
 
-- **KIS-PORTFOLIO-1**: `portfolio` exists on clients of every mode. A read-only client can also see its own account (ADR-0003).
-- **KIS-PORTFOLIO-2**: The account number must be 10 digits (the 8-digit account number and the 2-digit product code). Otherwise an `InvalidRequest` error is returned without sending a request. hoga does not fill in the product code on the caller's behalf. The error does not contain the account number.
+- **KIS-PORTFOLIO-1**: `portfolio` exists on the account of a client of every mode. A read-only client can also see its own account (ADR-0003).
+- **KIS-PORTFOLIO-2**: An account number the broker does not accept (`OPSQ2000`) is an `InvalidRequest` error. That the number is 10 digits was checked when the handle was made; that part of this requirement moved to KIS-ACCOUNT-2 in [kis-account](kis-account.md).
 - **KIS-PORTFOLIO-3**: The request is `GET /uapi/domestic-stock/v1/trading/inquire-balance`. `tr_id` is `VTTC8434R` for paper trading and `TTTC8434R` for live, and is determined by the client's mode. The query parameters are as follows.
 
   | Name | Value | Meaning |

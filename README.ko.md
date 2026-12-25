@@ -52,10 +52,10 @@ async fn main() -> hoga_kis::Result<()> {
     println!("{samsung} 현재가 {}", quote.price);
 
     // 주문과 취소. 계좌번호는 8자리와 상품 코드 2자리입니다
-    let account = AccountId::new("12345678-01")?;
+    let account = kis.account(AccountId::new("12345678-01")?)?;
     let order = Order::buy(samsung, Quantity::from(1_u32)).limit(Price::from(70_000_u32))?;
-    let placed = kis.place(&account, &order).await?;
-    kis.cancel(&placed).await?;
+    let placed = account.place(&order).await?;
+    account.cancel(&placed).await?;
 
     // 실시간 체결가. 데이터가 빠졌을 수 있으면 그 사실이 스트림의 항목으로 옵니다
     let realtime = kis.realtime().allow_plaintext().connect().await?;

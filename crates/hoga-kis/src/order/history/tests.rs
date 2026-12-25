@@ -5,10 +5,11 @@
 
 use std::time::Duration;
 
-use hoga_core::{LiveReadOnly, LiveTrading, Paper, RateLimiter, Routing, Venue};
+use hoga_core::{AccountId, LiveReadOnly, LiveTrading, Paper, RateLimiter, Routing, Venue};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::Kis;
 use crate::RetryPolicy;
 use crate::client::tests::{issued, paper};
 use crate::http::test_server::{FakeServer, Received, Reply};
@@ -146,7 +147,7 @@ fn query_pairs(target: &str) -> Vec<(String, String)> {
 async fn orders_of(replies: impl IntoIterator<Item = Reply>) -> Result<Vec<OrderRecord>> {
     let server = FakeServer::start().await;
     let kis = client(&server, replies).await;
-    kis.orders(&account()).await
+    kis.account(account()).unwrap().orders().await
 }
 
 async fn decode_error(row: Value) -> Error {
@@ -164,7 +165,7 @@ fn timestamp(text: &str) -> Timestamp {
 #[test]
 fn kis_order_50_every_mode_can_list_its_orders() {
     fn check<M: Mode>(kis: &Kis<M>, account: &AccountId) {
-        drop(kis.orders(account));
+        drop(kis.account(account.clone()).unwrap().orders());
     }
 
     // Compiling is passing. Modes without order permission have the method too.
@@ -198,7 +199,7 @@ async fn kis_order_51_the_request_asks_for_all_of_todays_orders() {
     let kis = client(&server, [last(&[])]).await;
     let before = date_of(Timestamp::now());
 
-    kis.orders(&account()).await.unwrap();
+    kis.account(account()).unwrap().orders().await.unwrap();
 
     let after = date_of(Timestamp::now());
     let requests = queries(&server);
@@ -231,21 +232,6 @@ async fn kis_order_51_the_request_asks_for_all_of_todays_orders() {
 }
 
 #[tokio::test]
-async fn kis_order_52_an_account_that_is_not_ten_digits_is_rejected_before_sending() {
-    let server = FakeServer::start().await;
-    let kis = client(&server, [last(&[])]).await;
-
-    let error = kis
-        .orders(&AccountId::new(NUMBER).unwrap())
-        .await
-        .unwrap_err();
-
-    assert_eq!(error.kind(), ErrorKind::InvalidRequest);
-    assert!(!format!("{error} {error:?}").contains(NUMBER));
-    assert!(queries(&server).is_empty());
-}
-
-#[tokio::test]
 async fn kis_order_52_later_pages_are_asked_for_with_the_position_the_broker_gave() {
     let server = FakeServer::start().await;
     let nk100 = format!("{:<100}", "202612210000000004");
@@ -271,7 +257,7 @@ async fn kis_order_52_later_pages_are_asked_for_with_the_position_the_broker_gav
     )
     .await;
 
-    let records = kis.orders(&account()).await.unwrap();
+    let records = kis.account(account()).unwrap().orders().await.unwrap();
 
     let numbers: Vec<_> = records.iter().map(|record| record.order.number()).collect();
     assert_eq!(numbers, ["0000000003", "0000000002", "0000000001"]);
@@ -294,7 +280,7 @@ async fn kis_order_52_pages_that_never_end_or_lose_their_place_are_decode_errors
         (0..MAX_PAGES + 5).map(|page| more(&[resting("0000000001")], "fk", &format!("nk{page}")));
     let kis = client(&server, pages).await;
 
-    let endless = kis.orders(&account()).await.unwrap_err();
+    let endless = kis.account(account()).unwrap().orders().await.unwrap_err();
 
     assert_eq!(endless.kind(), ErrorKind::Decode);
     assert_eq!(queries(&server).len(), MAX_PAGES);
@@ -303,7 +289,7 @@ async fn kis_order_52_pages_that_never_end_or_lose_their_place_are_decode_errors
     let pages = (0..5).map(|_| more(&[resting("0000000001")], "fk", "nk"));
     let kis = client(&server, pages).await;
 
-    let stuck = kis.orders(&account()).await.unwrap_err();
+    let stuck = kis.account(account()).unwrap().orders().await.unwrap_err();
 
     assert_eq!(stuck.kind(), ErrorKind::Decode);
     assert!(stuck.to_string().contains("same position"), "{stuck}");
@@ -324,7 +310,7 @@ async fn kis_order_53_a_row_is_read_into_a_record() {
         .unwrap();
 
     let resting = &records[1];
-    assert_eq!(resting.order.account(), &account());
+    assert_eq!(resting.order.symbol(), samsung());
     assert_eq!(resting.order.branch(), "00950");
     assert_eq!(resting.order.number(), "0000000001");
     assert_eq!(resting.original, None);
@@ -455,8 +441,12 @@ async fn kis_order_55_the_reference_in_a_record_can_be_used_to_cancel() {
     let server = FakeServer::start().await;
     let kis = client(&server, [last(&rows), accepted]).await;
 
-    let records = kis.orders(&account()).await.unwrap();
-    kis.cancel(&records[1].order).await.unwrap();
+    let records = kis.account(account()).unwrap().orders().await.unwrap();
+    kis.account(account())
+        .unwrap()
+        .cancel(&records[1].order)
+        .await
+        .unwrap();
 
     let routings: Vec<_> = records
         .iter()
@@ -576,16 +566,18 @@ async fn kis_order_57_numbers_keep_every_digit() {
 }
 
 #[tokio::test]
-async fn kis_order_58_records_are_plain_values_that_hide_the_account() {
-    fn assert_value<T: Clone + std::fmt::Debug + Eq + Send + Sync>() {}
+async fn kis_order_58_records_are_plain_values_that_can_be_serialized() {
+    fn assert_value<T: Clone + std::fmt::Debug + Eq + serde::Serialize + Send + Sync>() {}
     assert_value::<OrderRecord>();
     assert_value::<OrderKind>();
 
     let records = orders_of([last(&[resting("0000000001")])]).await.unwrap();
-    let shown = format!("{records:?} {records:#?}");
+    let value = serde_json::to_value(&records).unwrap();
 
-    assert!(shown.contains("****5601"), "{shown}");
-    assert!(!shown.contains(NUMBER), "{shown}");
+    assert_eq!(value[0]["order"]["number"], json!("0000000001"));
+    assert_eq!(value[0]["order"]["symbol"], json!("KR:005930"));
+    assert_eq!(value[0]["order"]["routing"], json!("krx"));
+    assert!(!value.to_string().contains(NUMBER), "{value}");
 }
 
 #[tokio::test]
@@ -601,12 +593,26 @@ async fn kis_order_59_the_future_is_send_and_nothing_about_the_orders_is_logged(
     )
     .await;
     let account = account();
-    assert_send(&kis.orders(&account));
+    assert_send(&kis.account(account.clone()).unwrap().orders());
 
-    let abandoned = tokio::time::timeout(Duration::from_millis(30), kis.orders(&account)).await;
+    let abandoned = tokio::time::timeout(
+        Duration::from_millis(30),
+        kis.account(account.clone()).unwrap().orders(),
+    )
+    .await;
     assert!(abandoned.is_err());
-    let records = kis.orders(&account).await.unwrap();
-    let error = kis.orders(&account).await.unwrap_err();
+    let records = kis
+        .account(account.clone())
+        .unwrap()
+        .orders()
+        .await
+        .unwrap();
+    let error = kis
+        .account(account.clone())
+        .unwrap()
+        .orders()
+        .await
+        .unwrap_err();
 
     assert_eq!(records.len(), 1);
     let shown = format!("{} {error} {error:?}", log.text());
@@ -628,8 +634,12 @@ async fn kis_order_59_the_future_is_send_and_nothing_about_the_orders_is_logged(
 
 // ---- Reconciling an order with an unknown outcome ----
 
+fn samsung() -> Symbol {
+    Symbol::kr("005930").unwrap()
+}
+
 fn limit_buy() -> Order {
-    Order::buy(Symbol::kr("005930").unwrap(), Quantity::from(3_u32))
+    Order::buy(samsung(), Quantity::from(3_u32))
         .limit(Price::from(124_700_u32))
         .unwrap()
 }
@@ -642,7 +652,12 @@ fn sent() -> Timestamp {
 async fn found(rows: &[Value], order: &Order, since: Timestamp) -> Vec<String> {
     let server = FakeServer::start().await;
     let kis = client(&server, [last(rows)]).await;
-    let records = kis.find_orders(&account(), order, since).await.unwrap();
+    let records = kis
+        .account(account())
+        .unwrap()
+        .find_orders(order, since)
+        .await
+        .unwrap();
     records
         .iter()
         .map(|record| record.order.number().to_owned())
@@ -658,17 +673,31 @@ async fn kis_order_60_an_unknown_outcome_says_when_the_order_was_sent() {
     );
     let server = FakeServer::start().await;
     let kis = client(&server, [Reply::Close, accepted_without_numbers, refused]).await;
-    let placed = OrderRef::new(account(), "00950", "0000000001", Routing::default()).unwrap();
+    let placed = OrderRef::new(samsung(), "00950", "0000000001", Routing::default()).unwrap();
     let before = Timestamp::now();
 
-    let cut = kis.place(&account(), &limit_buy()).await.unwrap_err();
+    let cut = kis
+        .account(account())
+        .unwrap()
+        .place(&limit_buy())
+        .await
+        .unwrap_err();
     let unreadable = kis
+        .account(account())
+        .unwrap()
         .amend(&placed, Price::from(124_800_u32))
         .await
         .unwrap_err();
-    let refused = kis.cancel(&placed).await.unwrap_err();
+    let refused = kis
+        .account(account())
+        .unwrap()
+        .cancel(&placed)
+        .await
+        .unwrap_err();
     let unsent = kis
-        .place(&AccountId::new(NUMBER).unwrap(), &limit_buy())
+        .account(account())
+        .unwrap()
+        .amend(&placed, Price::from(0_u32))
         .await
         .unwrap_err();
 
@@ -770,7 +799,11 @@ async fn kis_order_63_the_routing_is_not_compared() {
 #[tokio::test]
 async fn kis_order_64_the_answer_is_a_list_of_candidates_from_one_query() {
     fn check<M: Mode>(kis: &Kis<M>, account: &AccountId, order: &Order) {
-        drop(kis.find_orders(account, order, Timestamp::now()));
+        drop(
+            kis.account(account.clone())
+                .unwrap()
+                .find_orders(order, Timestamp::now()),
+        );
     }
     let _ = check::<LiveReadOnly>;
 
@@ -778,24 +811,13 @@ async fn kis_order_64_the_answer_is_a_list_of_candidates_from_one_query() {
     let server = FakeServer::start().await;
     let kis = client(&server, [last(&twins), last(&[])]).await;
 
-    let two = kis
-        .find_orders(&account(), &limit_buy(), sent())
-        .await
-        .unwrap();
-    let none = kis
-        .find_orders(&account(), &limit_buy(), sent())
-        .await
-        .unwrap();
+    let account = kis.account(account()).unwrap();
+    let two = account.find_orders(&limit_buy(), sent()).await.unwrap();
+    let none = account.find_orders(&limit_buy(), sent()).await.unwrap();
 
     assert_eq!(two.len(), 2);
     assert!(none.is_empty());
     let requests = queries(&server);
     assert_eq!(requests.len(), 2);
     assert!(requests[0].target.starts_with(&format!("{PATH}?")));
-    // A wrong account gives the same error as the query.
-    let error = kis
-        .find_orders(&AccountId::new(NUMBER).unwrap(), &limit_buy(), sent())
-        .await
-        .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidRequest);
 }

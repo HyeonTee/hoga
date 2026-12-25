@@ -2,10 +2,10 @@
 
 use std::str::FromStr;
 
-use hoga_core::{AccountId, Balance, Error, ErrorKind, Mode, Portfolio, Position, Result, Symbol};
+use hoga_core::{Balance, Error, ErrorKind, Mode, Portfolio, Position, Result, Symbol};
 use serde::Deserialize;
 
-use crate::client::Kis;
+use crate::account::KisAccount;
 use crate::environment::Site;
 use crate::http::{Query, Request};
 use crate::wire::{Object, Text};
@@ -15,11 +15,8 @@ const PATH: &str = "/uapi/domestic-stock/v1/trading/inquire-balance";
 /// The most pages fetched (KIS-PORTFOLIO-6).
 const MAX_PAGES: usize = 100;
 
-impl<M: Mode> Kis<M> {
-    /// Queries the balance and positions of an account.
-    ///
-    /// The account number is 10 digits: the 8-digit account number (`CANO`) followed by the
-    /// 2-digit product code. The product code of a general account is `01`.
+impl<M: Mode> KisAccount<M> {
+    /// Queries the balance and positions of the account.
     ///
     /// When the positions fit in one page (20 on the paper server, 50 on the live server), the
     /// values come from a single response and so from the same moment. Past that, each page is
@@ -39,9 +36,9 @@ impl<M: Mode> Kis<M> {
     ///     .build()
     ///     .await?;
     ///
-    /// let account = AccountId::new("12345678-01")?;
-    /// let portfolio = kis.portfolio(&account).await?;
-    /// println!("{account} deposit {}", portfolio.balance.deposit);
+    /// let account = kis.account(AccountId::new("12345678-01")?)?;
+    /// let portfolio = account.portfolio().await?;
+    /// println!("{} deposit {}", account.id(), portfolio.balance.deposit);
     /// for position in &portfolio.positions {
     ///     println!("{} {} ({}%)", position.name, position.quantity, position.profit_loss_rate);
     /// }
@@ -51,13 +48,12 @@ impl<M: Mode> Kis<M> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidRequest`]: the account number is not 10 digits (no request is sent),
-    ///   or KIS does not accept the account number.
+    /// - [`ErrorKind::InvalidRequest`]: KIS does not accept the account number.
     /// - [`ErrorKind::Decode`]: the response does not have the expected shape.
     /// - Any other reason the request failed. Transport failures and rate limits are reported
     ///   after the configured policy has retried.
-    pub async fn portfolio(&self, account: &AccountId) -> Result<Portfolio> {
-        let (number, product) = split(account)?;
+    pub async fn portfolio(&self) -> Result<Portfolio> {
+        let (number, product) = self.parts();
         let tr_id = tr_id(Site::of::<M::Environment>());
 
         let mut balance = None;
@@ -65,7 +61,7 @@ impl<M: Mode> Kis<M> {
         let mut next: Option<Continuation> = None;
         for _ in 0..MAX_PAGES {
             let request = request(tr_id, number, product, next.clone());
-            let raw = self.query(request).await?;
+            let raw = self.client().query(request).await?;
             let page = raw.decode::<Wire<'_>>()?;
             page.collect(&mut balance, &mut positions)?;
             if !raw.has_next_page() {
@@ -91,20 +87,6 @@ impl<M: Mode> Kis<M> {
             ErrorKind::Decode,
             format!("balance response: not finished after {MAX_PAGES} pages"),
         ))
-    }
-}
-
-/// Splits an account number into the 8-digit account number (`CANO`) and the 2-digit product
-/// code (KIS-PORTFOLIO-2).
-pub(crate) fn split(account: &AccountId) -> Result<(&str, &str)> {
-    let digits = account.expose();
-    match (digits.len(), digits.split_at_checked(8)) {
-        (10, Some(parts)) => Ok(parts),
-        _ => Err(Error::new(
-            ErrorKind::InvalidRequest,
-            "a KIS account number must be 10 digits: an 8-digit account number followed by a \
-             2-digit product code (the product code of a general account is 01)",
-        )),
     }
 }
 

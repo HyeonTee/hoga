@@ -7,10 +7,13 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use hoga_core::{Amount, BuyingPower, LiveReadOnly, LiveTrading, Paper, Quantity, RateLimiter};
+use hoga_core::{
+    AccountId, Amount, BuyingPower, LiveReadOnly, LiveTrading, Paper, Quantity, RateLimiter,
+};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::Kis;
 use crate::RetryPolicy;
 use crate::client::tests::{issued, paper};
 use crate::http::test_server::{FakeServer, Reply};
@@ -80,7 +83,9 @@ fn queries(server: &FakeServer) -> Vec<crate::http::test_server::Received> {
 async fn power_of(reply: Reply) -> Result<BuyingPower> {
     let server = FakeServer::start().await;
     let kis = client(&server, [reply]).await;
-    kis.buying_power(&account(), samsung(), OrderType::Market)
+    kis.account(account())
+        .unwrap()
+        .buying_power(samsung(), OrderType::Market)
         .await
 }
 
@@ -94,7 +99,11 @@ fn query_pairs(target: &str) -> Vec<(String, String)> {
 #[test]
 fn kis_power_1_every_mode_can_ask_for_buying_power() {
     fn check<M: Mode>(kis: &Kis<M>, account: &AccountId, symbol: Symbol) {
-        drop(kis.buying_power(account, symbol, OrderType::Market));
+        drop(
+            kis.account(account.clone())
+                .unwrap()
+                .buying_power(symbol, OrderType::Market),
+        );
     }
 
     // Compiling is passing. All three modes have the method.
@@ -108,17 +117,11 @@ async fn kis_power_2_bad_input_is_rejected_before_sending() {
     let server = FakeServer::start().await;
     let kis = client(&server, [reply(&output())]).await;
 
-    let short = AccountId::new("50123456").unwrap();
-    let error = kis
-        .buying_power(&short, samsung(), OrderType::Market)
-        .await
-        .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidRequest);
-    assert!(!format!("{error} {error:?}").contains(NUMBER));
-
     let free = OrderType::Limit(Price::from(0_u32));
     let error = kis
-        .buying_power(&account(), samsung(), free)
+        .account(account())
+        .unwrap()
+        .buying_power(samsung(), free)
         .await
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidRequest);
@@ -131,11 +134,15 @@ async fn kis_power_3_the_request_names_the_symbol_and_the_order_type() {
     let server = FakeServer::start().await;
     let kis = client(&server, [reply(&output()), reply(&output())]).await;
 
-    kis.buying_power(&account(), samsung(), OrderType::Market)
+    kis.account(account())
+        .unwrap()
+        .buying_power(samsung(), OrderType::Market)
         .await
         .unwrap();
     let limit = OrderType::Limit("181000.00".parse().unwrap());
-    kis.buying_power(&account(), samsung(), limit)
+    kis.account(account())
+        .unwrap()
+        .buying_power(samsung(), limit)
         .await
         .unwrap();
 
@@ -181,7 +188,9 @@ async fn kis_power_4_a_failed_query_is_retried_by_the_configured_policy() {
         .with_max_delay(Duration::from_millis(1));
     let kis = client_with(&server, retry, [limited, reply(&output())]).await;
 
-    kis.buying_power(&account(), samsung(), OrderType::Market)
+    kis.account(account())
+        .unwrap()
+        .buying_power(samsung(), OrderType::Market)
         .await
         .unwrap();
 
@@ -261,8 +270,8 @@ async fn kis_power_7_the_account_number_stays_out_of_logs_and_errors() {
     let mut broken = output();
     broken["ord_psbl_cash"] = json!("many");
     let kis = client(&server, [reply(&output()), reply(&broken), Reply::Close]).await;
-    let account = account();
-    let ask = || kis.buying_power(&account, samsung(), OrderType::Market);
+    let account = kis.account(account()).unwrap();
+    let ask = || account.buying_power(samsung(), OrderType::Market);
 
     ask().await.unwrap();
     let decode = ask().await.unwrap_err();
@@ -294,8 +303,8 @@ async fn kis_power_8_the_value_is_plain_and_the_future_is_send() {
     let server = FakeServer::start().await;
     let slow = reply(&output()).after(Duration::from_millis(300));
     let kis = client(&server, [slow, reply(&output())]).await;
-    let account = account();
-    let ask = || kis.buying_power(&account, samsung(), OrderType::Market);
+    let account = kis.account(account()).unwrap();
+    let ask = || account.buying_power(samsung(), OrderType::Market);
     assert_send(&ask());
 
     // A query dropped midway leaves the client usable.

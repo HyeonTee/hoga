@@ -2,7 +2,7 @@
 
 - Status: Draft
 - Related ADRs: ADR-0002, ADR-0003, ADR-0004, ADR-0006, ADR-0007, ADR-0010, ADR-0011, ADR-0015
-- Related specs: [core-types](core-types.md), [core-mode](core-mode.md), [kis-http](kis-http.md), [kis-portfolio](kis-portfolio.md)
+- Related specs: [core-types](core-types.md), [core-mode](core-mode.md), [kis-http](kis-http.md), [kis-portfolio](kis-portfolio.md), [kis-account](kis-account.md)
 - Broker facts: "Placing orders", "Amending and cancelling" and "Today's orders" in [docs/brokers/kis.md](../brokers/kis.md)
 
 ## Requirement status
@@ -10,6 +10,7 @@
 | Status | Requirements |
 |---|---|
 | Implemented | KIS-ORDER-1~6, 10~19, 20~24, 30~34, 40~43, 50~59, 60~66 |
+| Moved | The check of the account number in KIS-ORDER-11, 21, 52 and 64 → KIS-ACCOUNT-2 in [kis-account](kis-account.md) |
 | Not implemented | Amending and cancelling part of the quantity, amending to a different order type, order types other than limit and market, credit orders, reserved orders, querying orders of past days |
 
 ## Scope
@@ -73,41 +74,41 @@ impl OrderBuilder {
 }
 
 /// A reference to an accepted order. Used to amend and cancel.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub struct OrderRef { /* account, branch number, order number, routing */ }
+#[derive(Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct OrderRef { /* symbol, branch number, order number, routing */ }
 
 impl OrderRef {
     /// Restores a reference from stored parts.
-    pub fn new(account: AccountId, branch: &str, number: &str, routing: Routing) -> Result<Self>;
-    pub fn account(&self) -> &AccountId;
+    pub fn new(symbol: Symbol, branch: &str, number: &str, routing: Routing) -> Result<Self>;
+    pub fn symbol(&self) -> Symbol;
     pub fn branch(&self) -> &str;
     pub fn number(&self) -> &str;
     pub fn routing(&self) -> Routing;
 }
 
-impl<M: OrdersAllowed> Kis<M> {
+// The account is the one the handle is bound to (kis-account).
+impl<M: OrdersAllowed> KisAccount<M> {
     /// Places an order. Returns a reference to the accepted order.
-    pub async fn place(&self, account: &AccountId, order: &Order) -> Result<OrderRef>;
+    pub async fn place(&self, order: &Order) -> Result<OrderRef>;
     /// Changes the price of the whole remaining quantity. Returns a reference to the new order.
     pub async fn amend(&self, order: &OrderRef, price: Price) -> Result<OrderRef>;
     /// Cancels the whole remaining quantity.
     pub async fn cancel(&self, order: &OrderRef) -> Result<()>;
 }
 
-impl<M: Mode> Kis<M> {
+impl<M: Mode> KisAccount<M> {
     /// The orders placed today. Amendments and cancellations each appear as a row too.
-    pub async fn orders(&self, account: &AccountId) -> Result<Vec<OrderRecord>>;
+    pub async fn orders(&self) -> Result<Vec<OrderRecord>>;
     /// The orders placed today that match that order's terms: the candidates for an order with
     /// an unknown outcome.
-    pub async fn find_orders(&self, account: &AccountId, order: &Order, since: Timestamp)
-        -> Result<Vec<OrderRecord>>;
+    pub async fn find_orders(&self, order: &Order, since: Timestamp) -> Result<Vec<OrderRecord>>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum OrderKind { New, Amend, Cancel }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct OrderRecord {
     pub order: OrderRef,
@@ -141,8 +142,8 @@ pub struct OrderRecord {
 
 ### Placing orders
 
-- **KIS-ORDER-10**: `place`, `amend` and `cancel` exist only on clients of a mode with order permission (`Paper`, `LiveTrading`). Code that calls them on `Kis<LiveReadOnly>` does not compile (ADR-0006).
-- **KIS-ORDER-11**: The account number must be 10 digits (same as KIS-PORTFOLIO-2). The symbol must be on the Korean market, and the routing must be one this version knows. Otherwise an `InvalidRequest` (account) or `Unsupported` (symbol, routing) error is returned without sending a request. This error reports that the order was not accepted (`order_definitely_not_placed`).
+- **KIS-ORDER-10**: `place`, `amend` and `cancel` exist only on the account of a client whose mode has order permission (`Paper`, `LiveTrading`). Code that calls them on `KisAccount<LiveReadOnly>` does not compile (ADR-0006).
+- **KIS-ORDER-11**: The symbol must be on the Korean market, and the routing must be one this version knows. Otherwise an `Unsupported` error is returned without sending a request. This error reports that the order was not accepted (`order_definitely_not_placed`). The account number was checked when the handle was made (KIS-ACCOUNT-2).
 - **KIS-ORDER-12**: The request is `POST /uapi/domestic-stock/v1/trading/order-cash`. `tr_id` is determined by the client's mode and the order's side.
 
   | | Buy | Sell |
@@ -174,10 +175,10 @@ pub struct OrderRecord {
 
 ### Order references
 
-- **KIS-ORDER-20**: `OrderRef` holds everything needed to amend and cancel: the account, the branch number, the order number and the routing. So `amend` and `cancel` do not take an account or a venue separately, and a reference cannot be sent mixed with another account's or another venue's values (ADR-0004).
-- **KIS-ORDER-21**: `OrderRef::new` restores a value from stored parts. The branch number and the order number must each be 1 to 20 ASCII digits, and the account number must be 10 digits. Otherwise the result is an `InvalidRequest` error, and its message does not contain the values received.
+- **KIS-ORDER-20**: `OrderRef` holds what an amend or a cancel needs besides the account: the symbol, the branch number, the order number and the routing. So `amend` and `cancel` do not take a venue separately, and a reference cannot be sent mixed with another venue's values (ADR-0004). The account is the one of the `KisAccount` the call is made on. A reference does not say which account it belongs to; one used through another account is rejected by the broker, which knows no such order there.
+- **KIS-ORDER-21**: `OrderRef::new` restores a value from stored parts. The branch number and the order number must each be 1 to 20 ASCII digits. Otherwise the result is an `InvalidRequest` error, and its message does not contain the values received.
 - **KIS-ORDER-22**: The numbers are stored exactly as the broker wrote them. The order number is 10 characters, left-padded with zeros. Two `OrderRef`s are equal when all four values are equal.
-- **KIS-ORDER-23**: `OrderRef` is `Clone`, `Eq` and `Hash`. Its `Debug` output shows only the last four digits of the account number (CORE-TYPE-42) and shows the two numbers and the routing in full.
+- **KIS-ORDER-23**: `OrderRef` is `Clone`, `Eq`, `Hash` and `Serialize`. Its `Debug` output shows the symbol, the two numbers and the routing in full. It serializes as a map of `symbol`, `branch`, `number` and `routing` (CORE-TYPE-8, 53). It holds no account number.
 
 ### Amending
 
@@ -223,7 +224,7 @@ pub struct OrderRecord {
   | `PDNO`, `ORD_GNO_BRNO`, `ODNO`, `INQR_DVSN_1` | Empty | |
   | `CTX_AREA_FK100`, `CTX_AREA_NK100` | Empty for the first page | Continuation key |
 
-- **KIS-ORDER-52**: The request is a query; each page goes through the rate limiter and is retried according to the policy. Validation of the account number (KIS-PORTFOLIO-2), continuation (KIS-PORTFOLIO-5), the 100-page cap and the error when the continuation keys are missing (KIS-PORTFOLIO-6), and the error when the continuation keys do not advance (KIS-PORTFOLIO-9) are the same as for the balance query.
+- **KIS-ORDER-52**: The request is a query; each page goes through the rate limiter and is retried according to the policy. Continuation (KIS-PORTFOLIO-5), the 100-page cap and the error when the continuation keys are missing (KIS-PORTFOLIO-6), and the error when the continuation keys do not advance (KIS-PORTFOLIO-9) are the same as for the balance query.
 - **KIS-ORDER-53**: Orders are read from the `output1` array. If there are no orders, the result is an empty `Vec`. If `output1` is missing, the result is also an empty `Vec`.
 
   | `OrderRecord` field | Response field |
@@ -246,12 +247,12 @@ pub struct OrderRecord {
 - **KIS-ORDER-55**: The routing of `order` is read from `excg_id_dvsn_cd`. It is `KRX`, `NXT` or `SOR`. A returned `OrderRecord::order` can be passed to `amend` and `cancel` as is.
 - **KIS-ORDER-56**: If a field that is read is missing or its value cannot be parsed (including an unknown buy/sell code, an unknown venue, and a value that is not a date or a time), the whole result is a `Decode` error. The error names the field and does not carry the value. Fields that are not read and unknown fields are ignored.
 - **KIS-ORDER-57**: Numbers do not pass through floating point.
-- **KIS-ORDER-58**: `OrderRecord` and `OrderKind` are `Clone`, `Debug`, `PartialEq` and `Eq`, and are `#[non_exhaustive]`. The `Debug` output shows only the last four digits of the account number.
+- **KIS-ORDER-58**: `OrderRecord` and `OrderKind` are `Clone`, `Debug`, `PartialEq`, `Eq` and `Serialize`, and are `#[non_exhaustive]`. A record holds no account number.
 - **KIS-ORDER-59**: The future returned by `orders` is `Send` and may be dropped partway. The account number and the contents of the orders do not appear in `tracing` or in errors.
 
 ### Reconciling an order with an unknown outcome
 
-- **KIS-ORDER-60**: The `OrderOutcomeUnknown` error of placing, amending and cancelling carries the time at which sending the request started (`Error::order_sent_at`, TRANSPORT-HTTP-58). The same holds when the numbers could not be read from the acceptance response (KIS-ORDER-15). The error does not carry the contents of the order. For the order and the account, the caller uses the values it passed to `place`.
+- **KIS-ORDER-60**: The `OrderOutcomeUnknown` error of placing, amending and cancelling carries the time at which sending the request started (`Error::order_sent_at`, TRANSPORT-HTTP-58). The same holds when the numbers could not be read from the acceptance response (KIS-ORDER-15). The error does not carry the contents of the order. For the order, the caller uses the value it passed to `place`.
 - **KIS-ORDER-61**: `find_orders` returns only the rows of the `orders` result for which all of the following hold: it is a new order (`OrderKind::New`), the symbol, side and quantity are the same, and the price is the same (that price for a limit order, no price for a market order). The order is the same as in `orders`.
 - **KIS-ORDER-66**: A row whose `ord_dvsn_cd` is `01` (market) has no price, whatever `ord_unpr` holds. For any other code, and when `ord_dvsn_cd` is missing, the price is `ord_unpr`, with 0 meaning no price. Paper trading sends `ord_unpr` as 0 for a market order, but the live server has not been measured, and `find_orders` must not miss a market order because its row carries a price. `ord_dvsn_cd` is not a required field (KIS-ORDER-56 does not apply to it).
 - **KIS-ORDER-62**: Rows whose order time is more than 60 seconds earlier than `since` are left out. The 60 seconds are a margin that covers the difference between this program's clock and the broker's clock. The broker's order time has a resolution of one second.
@@ -294,7 +295,7 @@ Verified with a fake server on loopback. The fixtures are responses received fro
 
 What must not compile (KIS-ORDER-1, 10) is verified with `compile_fail` examples in the public documentation.
 
-Requirements verified by code review: KIS-ORDER-17, 33, 65. These are left to the broker's decision or deliberately have no method, so hoga has no behaviour to test. The measurements are recorded in the broker facts.
+Requirements verified by code review: KIS-ORDER-11, 17, 33, 65. KIS-ORDER-11 cannot be reached by a test: every market and routing that can be written today is one hoga-kis knows. The others are left to the broker's decision or deliberately have no method, so hoga has no behaviour to test. The measurements are recorded in the broker facts.
 
 ## Open questions
 

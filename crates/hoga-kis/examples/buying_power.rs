@@ -37,8 +37,9 @@ async fn main() -> hoga_kis::Result<()> {
         .await?;
 
     // Only the last four digits of the account number are printed.
-    let power = kis.buying_power(&account, symbol, order_type).await?;
-    println!("Account {account}, {symbol}, {order_type:?}");
+    let account = kis.account(account)?;
+    let power = account.buying_power(symbol, order_type).await?;
+    println!("Account {}, {symbol}, {order_type:?}", account.id());
     println!("  cash for orders {}", power.cash);
     println!(
         "  can buy {} shares ({}) at {} a share",

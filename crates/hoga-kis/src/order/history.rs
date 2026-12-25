@@ -3,15 +3,14 @@
 use std::str::FromStr;
 
 use hoga_core::jiff::Timestamp;
-use hoga_core::{AccountId, Amount, Error, ErrorKind, Mode, Price, Quantity, Result, Side, Symbol};
+use hoga_core::{Amount, Error, ErrorKind, Mode, Price, Quantity, Result, Side, Symbol};
 use serde::Deserialize;
 
 use super::{Order, OrderRef, OrderType, is_number, routing_of};
-use crate::client::Kis;
+use crate::account::KisAccount;
 use crate::environment::Site;
 use crate::http::{Query, Request};
 use crate::kst::{self, KST};
-use crate::portfolio::split;
 use crate::wire::{Object, Text};
 
 const PATH: &str = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld";
@@ -42,11 +41,11 @@ pub enum OrderKind {
 /// Each amend and each cancel is a row of its own. Its [`original`](Self::original) is the number
 /// of the order it targeted. The row of an order that was amended or cancelled shows a reduced
 /// remaining quantity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct OrderRecord {
     /// The reference to this order. If there is a remaining quantity, it can be passed as is to
-    /// [`Kis::amend`] and [`Kis::cancel`].
+    /// [`KisAccount::amend`] and [`KisAccount::cancel`].
     pub order: OrderRef,
     /// Whether this is a new order, an amend or a cancel.
     pub kind: OrderKind,
@@ -78,8 +77,8 @@ pub struct OrderRecord {
     pub rejected_quantity: Quantity,
 }
 
-impl<M: Mode> Kis<M> {
-    /// Queries the orders placed today.
+impl<M: Mode> KisAccount<M> {
+    /// Queries the orders the account placed today.
     ///
     /// "Today" is the date in Korean time (KST). The result includes filled and unfilled orders,
     /// amends and cancels, newest first. A client without order permission can call this too.
@@ -93,10 +92,10 @@ impl<M: Mode> Kis<M> {
     ///     .token_cache_dir(".hoga")?
     ///     .build()
     ///     .await?;
-    /// let account = AccountId::new("12345678-01")?;
+    /// let account = kis.account(AccountId::new("12345678-01")?)?;
     ///
     /// let nothing = Quantity::from(0_u32);
-    /// for record in kis.orders(&account).await? {
+    /// for record in account.orders().await? {
     ///     if record.remaining_quantity > nothing {
     ///         println!("{}: {} unfilled", record.name, record.remaining_quantity);
     ///     }
@@ -107,13 +106,13 @@ impl<M: Mode> Kis<M> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidRequest`]: the account number is not 10 digits (no request is sent),
-    ///   or Korea Investment & Securities (KIS) does not accept the account number.
+    /// - [`ErrorKind::InvalidRequest`]: Korea Investment & Securities (KIS) does not accept the
+    ///   account number.
     /// - [`ErrorKind::Decode`]: the response does not have the expected shape.
     /// - Any other reason the request failed. Transport failures and rate limits are reported
     ///   after the configured policy has retried.
-    pub async fn orders(&self, account: &AccountId) -> Result<Vec<OrderRecord>> {
-        let (number, product) = split(account)?;
+    pub async fn orders(&self) -> Result<Vec<OrderRecord>> {
+        let (number, product) = self.parts();
         let tr_id = tr_id(Site::of::<M::Environment>());
         let today = date_of(Timestamp::now());
 
@@ -121,9 +120,9 @@ impl<M: Mode> Kis<M> {
         let mut next: Option<Continuation> = None;
         for _ in 0..MAX_PAGES {
             let request = request(tr_id, number, product, &today, next.clone());
-            let raw = self.query(request).await?;
+            let raw = self.client().query(request).await?;
             let page = raw.decode::<Wire<'_>>()?;
-            page.collect(account, &mut records)?;
+            page.collect(&mut records)?;
             if !raw.has_next_page() {
                 return Ok(records);
             }
@@ -160,13 +159,13 @@ impl<M: Mode> Kis<M> {
     /// - Several: the caller has to tell them apart.
     ///
     /// ```no_run
-    /// use hoga_kis::{AccountId, ErrorKind, Kis, Order, Paper};
+    /// use hoga_kis::{ErrorKind, KisAccount, Order, Paper};
     ///
-    /// # async fn example(kis: &Kis<Paper>, account: &AccountId, order: &Order) -> hoga_kis::Result<()> {
-    /// match kis.place(account, order).await {
+    /// # async fn example(account: &KisAccount<Paper>, order: &Order) -> hoga_kis::Result<()> {
+    /// match account.place(order).await {
     ///     Err(error) if error.kind() == ErrorKind::OrderOutcomeUnknown => {
     ///         let since = error.order_sent_at().unwrap_or_else(hoga_kis::jiff::Timestamp::now);
-    ///         for candidate in kis.find_orders(account, order, since).await? {
+    ///         for candidate in account.find_orders(order, since).await? {
     ///             println!("looks accepted: {}", candidate.order.number());
     ///         }
     ///     }
@@ -178,14 +177,9 @@ impl<M: Mode> Kis<M> {
     ///
     /// # Errors
     ///
-    /// The same as [`Kis::orders`].
-    pub async fn find_orders(
-        &self,
-        account: &AccountId,
-        order: &Order,
-        since: Timestamp,
-    ) -> Result<Vec<OrderRecord>> {
-        let mut records = self.orders(account).await?;
+    /// The same as [`KisAccount::orders`].
+    pub async fn find_orders(&self, order: &Order, since: Timestamp) -> Result<Vec<OrderRecord>> {
+        let mut records = self.orders().await?;
         records.retain(|record| record.could_be(order, since));
         Ok(records)
     }
@@ -314,7 +308,7 @@ struct Row<'a> {
 }
 
 impl Wire<'_> {
-    fn collect(&self, account: &AccountId, records: &mut Vec<OrderRecord>) -> Result<()> {
+    fn collect(&self, records: &mut Vec<OrderRecord>) -> Result<()> {
         let Some(rows) = &self.output1 else {
             return Ok(());
         };
@@ -326,7 +320,7 @@ impl Wire<'_> {
                     "order history response: `output1` has an element that is not an object",
                 ));
             };
-            records.push(row.to_record(account)?);
+            records.push(row.to_record()?);
         }
         Ok(())
     }
@@ -355,7 +349,7 @@ impl Wire<'_> {
 }
 
 impl Row<'_> {
-    fn to_record(&self, account: &AccountId) -> Result<OrderRecord> {
+    fn to_record(&self) -> Result<OrderRecord> {
         let number = |name: &'static str, value: &Option<Text<'_>>| {
             text(name, value).and_then(|text| {
                 if is_number(text) {
@@ -365,8 +359,10 @@ impl Row<'_> {
                 }
             })
         };
+        let symbol = text("pdno", &self.pdno)
+            .and_then(|code| Symbol::kr(code).map_err(|_| unreadable("pdno")))?;
         let order = OrderRef {
-            account: account.clone(),
+            symbol,
             branch: number("ord_gno_brno", &self.ord_gno_brno)?,
             number: number("odno", &self.odno)?,
             routing: routing_of(text("excg_id_dvsn_cd", &self.excg_id_dvsn_cd)?)
@@ -388,8 +384,6 @@ impl Row<'_> {
             "02" => Side::Buy,
             _ => return Err(unreadable("sll_buy_dvsn_cd")),
         };
-        let symbol = text("pdno", &self.pdno)
-            .and_then(|code| Symbol::kr(code).map_err(|_| unreadable("pdno")))?;
         Ok(OrderRecord {
             order,
             kind,

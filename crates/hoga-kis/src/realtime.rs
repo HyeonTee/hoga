@@ -390,7 +390,7 @@ impl Realtime {
     ///
     /// An update carries a time of day and no date; hoga adds the date on which it arrived, in
     /// Korean time. Updates sent while the connection was down are lost: after
-    /// [`Gap::Reconnected`], check the state of open orders with [`Kis::orders`].
+    /// [`Gap::Reconnected`], check the state of open orders with [`KisAccount::orders`](crate::KisAccount::orders).
     ///
     /// ```no_run
     /// use hoga_kis::{Kis, OrderEvent, Update};
@@ -529,6 +529,14 @@ impl fmt::Debug for Realtime {
 /// A realtime notice about one of the account's own orders.
 ///
 /// The values are exactly what KIS sent, except `time`, whose date hoga adds.
+///
+/// It holds the account number, so it cannot be serialized (KIS-SERDE-4, ADR-0011):
+///
+/// ```compile_fail
+/// fn serializable<T: serde::Serialize>() {}
+///
+/// serializable::<hoga_kis::OrderUpdate>();
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OrderUpdate {

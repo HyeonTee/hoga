@@ -29,8 +29,8 @@ Does not cover:
 ## Public API
 
 ```rust
-impl<M: Mode> Kis<M> {
-    pub async fn buying_power(&self, account: &AccountId, symbol: Symbol, order_type: OrderType) -> Result<BuyingPower>;
+impl<M: Mode> KisAccount<M> {
+    pub async fn buying_power(&self, symbol: Symbol, order_type: OrderType) -> Result<BuyingPower>;
 }
 
 // Defined in hoga-core (core-portfolio) and re-exported.
@@ -50,8 +50,8 @@ The call takes a symbol and an `OrderType` rather than an `Order`, so that an in
 
 ## Requirements
 
-- **KIS-POWER-1**: `buying_power()` exists on clients of every mode. It is a query: it never places an order.
-- **KIS-POWER-2**: An account number that is not 10 digits, or a limit price of 0, returns an `InvalidRequest` error without sending anything; a symbol that is not on the Korean market returns `Unsupported` the same way. KIS answers a limit price of 0 with a quantity at a price of its own choosing, which would mislead. The error does not include the account number.
+- **KIS-POWER-1**: `buying_power()` exists on the account ([kis-account](kis-account.md)) of a client of every mode. It is a query: it never places an order.
+- **KIS-POWER-2**: A limit price of 0 returns an `InvalidRequest` error without sending anything; a symbol that is not on the Korean market returns `Unsupported` the same way. KIS answers a limit price of 0 with a quantity at a price of its own choosing, which would mislead. The account number was checked when the handle was made (KIS-ACCOUNT-2).
 - **KIS-POWER-3**: The request is `GET /uapi/domestic-stock/v1/trading/inquire-psbl-order` with the `tr_id` `VTTC8908R` on a paper client and `TTTC8908R` on a live one. The query is `CANO`, `ACNT_PRDT_CD`, `PDNO` (the symbol code), `ORD_UNPR`, `ORD_DVSN`, `CMA_EVLU_AMT_ICLD_YN` (`N`) and `OVRS_ICLD_YN` (`N`). A limit order sends `ORD_DVSN` `00` and its price without trailing zeros; a market order sends `01` and a price of `0`.
 - **KIS-POWER-4**: The request is a query in the sense of [kis-http](kis-http.md): it is retried by the configured policy and passes through the rate limiter.
 - **KIS-POWER-5**: The answer is read from the `output` object.

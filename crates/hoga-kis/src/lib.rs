@@ -2,15 +2,18 @@
 //!
 //! [`Kis`] is the client; create one with [`Kis::builder`]. It offers the quote
 //! ([`Kis::quote`]), the order book ([`Kis::order_book`]), candles ([`Kis::candles`],
-//! [`Kis::minute_candles`]), the balance and positions ([`Kis::portfolio`]), buying power
-//! ([`Kis::buying_power`]), the market calendar ([`Kis::market_days`]), orders ([`Kis::place`],
-//! [`Kis::amend`], [`Kis::cancel`]), today's orders ([`Kis::orders`]), reconciliation of an
-//! order whose outcome is unknown ([`Kis::find_orders`]), realtime trades, order books and
-//! order updates ([`Kis::realtime`]), and the list of listed symbols (`Kis::symbols`, behind
-//! the `symbols` feature, which is on by default).
+//! [`Kis::minute_candles`]), the market calendar ([`Kis::market_days`]), realtime trades, order
+//! books and order updates ([`Kis::realtime`]), and the list of listed symbols (`Kis::symbols`,
+//! behind the `symbols` feature, which is on by default).
+//!
+//! What belongs to one account is on [`KisAccount`], which [`Kis::account`] returns: the balance
+//! and positions ([`KisAccount::portfolio`]), buying power ([`KisAccount::buying_power`]),
+//! orders ([`KisAccount::place`], [`KisAccount::amend`], [`KisAccount::cancel`]), today's
+//! orders ([`KisAccount::orders`]) and reconciliation of an order whose outcome is unknown
+//! ([`KisAccount::find_orders`]).
 //!
 //! The values these return implement `serde::Serialize`, so they can be written out as JSON
-//! or to any other `serde` format. Values that hold an account number do not
+//! or to any other `serde` format. A value that holds an account number (an order update) does not
 //! (`kis-serde.md`).
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
@@ -39,6 +42,7 @@
 #[doc = include_str!("../../../README.ko.md")]
 struct _Readmes;
 
+mod account;
 mod buying_power;
 mod calendar;
 mod candle;
@@ -61,6 +65,7 @@ mod symbols;
 mod test_log;
 mod wire;
 
+pub use account::KisAccount;
 pub use calendar::MarketDay;
 pub use client::{Kis, KisBuilder};
 pub use credentials::Credentials;

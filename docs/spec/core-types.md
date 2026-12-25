@@ -8,7 +8,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | CORE-TYPE-1~5, 7~13, 20~34, 40~45, 50~52 |
+| Implemented | CORE-TYPE-1~5, 7~13, 20~34, 40~45, 50~53 |
 | Not implemented | A function that aligns a price to the tick size (ADR-0005) |
 
 ## Scope
@@ -128,6 +128,7 @@ impl Sub for Price { type Output = PriceChange; }
 - **CORE-TYPE-50**: `Routing` is where an order is sent. It is either a specific venue (`Venue(Venue)`) or left to the broker's smart order routing (`Smart`) (ADR-0004). `From<Venue>` is implemented.
 - **CORE-TYPE-51**: The default of `Routing` is `Venue(Venue::Krx)`. Smart order routing must be requested explicitly by the user.
 - **CORE-TYPE-52**: `Routing` is `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Hash`, and is `#[non_exhaustive]`. It is a different type from `QuoteSource` and the two do not convert into each other (CORE-TYPE-12).
+- **CORE-TYPE-53**: `Routing` serializes as one string: the venue's form (CORE-TYPE-9), or `smart`. Deserialization is not provided.
 
 ### Decimal types
 

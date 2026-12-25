@@ -42,10 +42,10 @@ async fn main() -> hoga_kis::Result<()> {
     println!("{samsung} {} ({}%)", quote.price, quote.change_rate);
 
     // The account number is 8 digits followed by the 2-digit product code.
-    let account = AccountId::new("12345678-01")?;
+    let account = kis.account(AccountId::new("12345678-01")?)?;
     let order = Order::buy(samsung, Quantity::from(1_u32)).limit(Price::from(70_000_u32))?;
-    let placed = kis.place(&account, &order).await?;
-    kis.cancel(&placed).await?;
+    let placed = account.place(&order).await?;
+    account.cancel(&placed).await?;
     Ok(())
 }
 ```
@@ -105,7 +105,7 @@ let trader: Kis<LiveTrading> = Kis::builder()
 - **Secrets stay out of logs.** App keys, app secrets, tokens and account numbers do not appear in `Debug` output, errors or `tracing`.
 - **Money is decimal.** Prices, quantities and amounts are never floating point.
 
-The values the client returns implement `serde::Serialize`, so market data can be recorded as JSON or in any other `serde` format. Values that hold an account number do not.
+The values the client returns implement `serde::Serialize`, so market data can be recorded as JSON or in any other `serde` format. A value that holds an account number (an order update) does not.
 
 ## Requirements
 

@@ -70,6 +70,7 @@ What must be answered before implementation. This section must be empty when the
 | [core-portfolio.md](core-portfolio.md) | Implemented |
 | [kis-portfolio.md](kis-portfolio.md) | Draft |
 | [kis-order.md](kis-order.md) | Draft |
+| [kis-account.md](kis-account.md) | Draft |
 | [kiwoom-auth.md](kiwoom-auth.md) | Draft |
 | [kiwoom-http.md](kiwoom-http.md) | Draft |
 | [kiwoom-client.md](kiwoom-client.md) | Draft |

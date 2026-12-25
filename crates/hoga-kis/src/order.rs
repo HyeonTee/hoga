@@ -4,15 +4,13 @@ use hoga_core::broker::ErrorExt;
 use hoga_core::jiff::Timestamp;
 use hoga_core::rust_decimal::Decimal;
 use hoga_core::{
-    AccountId, Error, ErrorKind, Market, OrdersAllowed, Price, Quantity, Result, Routing, Side,
-    Symbol, Venue,
+    Error, ErrorKind, Market, OrdersAllowed, Price, Quantity, Result, Routing, Side, Symbol, Venue,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::client::Kis;
+use crate::account::KisAccount;
 use crate::environment::Site;
 use crate::http::{Mutation, Request};
-use crate::portfolio::split;
 
 mod history;
 
@@ -136,11 +134,11 @@ impl Order {
 /// (KIS-ORDER-1).
 ///
 /// ```compile_fail
-/// use hoga_kis::{AccountId, Kis, Order, Paper, Quantity, Symbol};
+/// use hoga_kis::{KisAccount, Order, Paper, Quantity, Symbol};
 ///
-/// async fn example(kis: &Kis<Paper>, account: &AccountId, symbol: Symbol) {
+/// async fn example(account: &KisAccount<Paper>, symbol: Symbol) {
 ///     let unfinished = Order::buy(symbol, Quantity::from(1_u32));
-///     let _ = kis.place(account, &unfinished).await;
+///     let _ = account.place(&unfinished).await;
 /// }
 /// ```
 #[derive(Debug, Clone)]
@@ -195,35 +193,27 @@ impl OrderBuilder {
 
 /// A reference to an accepted order.
 ///
-/// It holds everything an amend or a cancel needs: the account, the branch number, the order
-/// number and the routing. [`Kis::place`] and [`Kis::amend`] return it, and the results of
-/// [`Kis::orders`] contain it. To use it after the program restarts, store the parts and rebuild
-/// it with [`OrderRef::new`].
+/// It holds what an amend or a cancel needs besides the account: the symbol, the branch number,
+/// the order number and the routing. [`KisAccount::place`] and [`KisAccount::amend`] return it,
+/// and the results of [`KisAccount::orders`] contain it. To use it after the program restarts,
+/// store the parts and rebuild it with [`OrderRef::new`].
+///
+/// It does not say which account the order belongs to. Amend or cancel it through the
+/// [`KisAccount`] it was placed from.
 ///
 /// ```
-/// use hoga_kis::{AccountId, OrderRef, Routing};
+/// use hoga_kis::{OrderRef, Routing, Symbol};
 ///
 /// # fn main() -> hoga_kis::Result<()> {
-/// let account = AccountId::new("12345678-01")?;
-/// let order = OrderRef::new(account, "00950", "0000012345", Routing::default())?;
+/// let order = OrderRef::new(Symbol::kr("005930")?, "00950", "0000012345", Routing::default())?;
 ///
 /// assert_eq!(order.number(), "0000012345");
-/// // Only the last four digits of the account number are printed.
-/// assert!(format!("{order:?}").contains("****7801"));
 /// # Ok(())
 /// # }
 /// ```
-///
-/// It holds the account number, so it cannot be serialized (KIS-SERDE-4, ADR-0011):
-///
-/// ```compile_fail
-/// fn serializable<T: serde::Serialize>() {}
-///
-/// serializable::<hoga_kis::OrderRef>();
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct OrderRef {
-    account: AccountId,
+    symbol: Symbol,
     branch: Box<str>,
     number: Box<str>,
     routing: Routing,
@@ -234,10 +224,8 @@ impl OrderRef {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidRequest`] if the account number is not 10 digits, or either number is
-    /// not 1 to 20 digits. The message does not include the values received.
-    pub fn new(account: AccountId, branch: &str, number: &str, routing: Routing) -> Result<Self> {
-        split(&account)?;
+    /// [`ErrorKind::InvalidRequest`] if either number is not 1 to 20 digits. The message does not include the values received.
+    pub fn new(symbol: Symbol, branch: &str, number: &str, routing: Routing) -> Result<Self> {
         if !is_number(branch) || !is_number(number) {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
@@ -245,17 +233,17 @@ impl OrderRef {
             ));
         }
         Ok(Self {
-            account,
+            symbol,
             branch: branch.into(),
             number: number.into(),
             routing,
         })
     }
 
-    /// The account the order was placed from.
+    /// The symbol of the order.
     #[must_use]
-    pub const fn account(&self) -> &AccountId {
-        &self.account
+    pub const fn symbol(&self) -> Symbol {
+        self.symbol
     }
 
     /// The branch number. Together with the order number it identifies the order.
@@ -277,16 +265,16 @@ impl OrderRef {
     }
 }
 
-impl<M: OrdersAllowed> Kis<M> {
-    /// Places an order.
+impl<M: OrdersAllowed> KisAccount<M> {
+    /// Places an order from the account.
     ///
     /// Success means the order was accepted, not filled. That holds for market orders too. Check
-    /// fills with [`Kis::orders`].
+    /// fills with [`KisAccount::orders`].
     ///
     /// The order is sent once and is never resent, whatever happens. On an error, ask
     /// [`Error::order_definitely_not_placed`] whether it is certain that the order was not
     /// accepted. If it returns false, the order may have been accepted, so check with
-    /// [`Kis::find_orders`] before placing it again.
+    /// [`KisAccount::find_orders`] before placing it again.
     ///
     /// ```no_run
     /// use hoga_kis::{AccountId, ErrorKind, Kis, Order, Price, Quantity, Symbol};
@@ -297,18 +285,18 @@ impl<M: OrdersAllowed> Kis<M> {
     ///     .token_cache_dir(".hoga")?
     ///     .build()
     ///     .await?;
-    /// let account = AccountId::new("12345678-01")?;
+    /// let account = kis.account(AccountId::new("12345678-01")?)?;
     /// let samsung = Symbol::kr("005930")?;
     ///
     /// let order = Order::buy(samsung, Quantity::from(1_u32)).limit(Price::from(70_000_u32))?;
-    /// match kis.place(&account, &order).await {
+    /// match account.place(&order).await {
     ///     Ok(placed) => println!("accepted: {}", placed.number()),
     ///     Err(error) if error.order_definitely_not_placed() => println!("not accepted: {error}"),
     ///     Err(error) => {
     ///         // The order may have been accepted. Look for it in the order history before
     ///         // placing it again.
     ///         let since = error.order_sent_at().unwrap_or_else(hoga_kis::jiff::Timestamp::now);
-    ///         let candidates = kis.find_orders(&account, &order, since).await?;
+    ///         let candidates = account.find_orders(&order, since).await?;
     ///         println!("unknown outcome; {} orders with the same terms", candidates.len());
     ///     }
     /// }
@@ -319,16 +307,15 @@ impl<M: OrdersAllowed> Kis<M> {
     /// A client without order permission cannot call this (KIS-ORDER-10).
     ///
     /// ```compile_fail
-    /// use hoga_kis::{AccountId, Kis, LiveReadOnly, Order};
+    /// use hoga_kis::{KisAccount, LiveReadOnly, Order};
     ///
-    /// async fn example(kis: &Kis<LiveReadOnly>, account: &AccountId, order: &Order) {
-    ///     let _ = kis.place(account, order).await;
+    /// async fn example(account: &KisAccount<LiveReadOnly>, order: &Order) {
+    ///     let _ = account.place(order).await;
     /// }
     /// ```
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidRequest`]: the account number is not 10 digits. No request is sent.
     /// - [`ErrorKind::Unsupported`]: the symbol is not on the Korean market, or this version does
     ///   not know the routing. No request is sent.
     /// - [`ErrorKind::OrderRejected`]: the broker rejected the order. The reason is in
@@ -337,13 +324,13 @@ impl<M: OrdersAllowed> Kis<M> {
     ///   unknown.
     /// - Any other reason the request failed. Rate limit and authentication failures are not
     ///   resent either.
-    pub async fn place(&self, account: &AccountId, order: &Order) -> Result<OrderRef> {
-        let request = place_request(Site::of::<M::Environment>(), account, order)
+    pub async fn place(&self, order: &Order) -> Result<OrderRef> {
+        let request = place_request(Site::of::<M::Environment>(), self.parts(), order)
             .map_err(ErrorExt::order_not_placed)?;
-        let accepted = self.mutate::<Accepted>(request).await?;
+        let accepted = self.client().mutate::<Accepted>(request).await?;
         accepted
             .value
-            .order_ref(account, order.routing, accepted.sent_at)
+            .order_ref(order.symbol, order.routing, accepted.sent_at)
     }
 
     /// Changes the price of the whole remaining quantity of an order.
@@ -353,11 +340,11 @@ impl<M: OrdersAllowed> Kis<M> {
     /// amend is accepted.
     ///
     /// ```no_run
-    /// use hoga_kis::{Kis, OrderRef, Paper, Price};
+    /// use hoga_kis::{KisAccount, OrderRef, Paper, Price};
     ///
-    /// # async fn example(kis: &Kis<Paper>, placed: OrderRef) -> hoga_kis::Result<()> {
-    /// let amended = kis.amend(&placed, Price::from(70_100_u32)).await?;
-    /// kis.cancel(&amended).await?;
+    /// # async fn example(account: &KisAccount<Paper>, placed: OrderRef) -> hoga_kis::Result<()> {
+    /// let amended = account.amend(&placed, Price::from(70_100_u32)).await?;
+    /// account.cancel(&amended).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -369,20 +356,20 @@ impl<M: OrdersAllowed> Kis<M> {
     ///   no remaining quantity (fully filled, cancelled, or already amended) or the price equals
     ///   that of the original order.
     /// - [`ErrorKind::OrderOutcomeUnknown`]: the amend was sent, but whether it was accepted is
-    ///   unknown. If it was, [`Kis::orders`] has an amend row whose
+    ///   unknown. If it was, [`KisAccount::orders`] has an amend row whose
     ///   [`original`](OrderRecord::original) is this order's number.
-    /// - Otherwise the same as [`Kis::place`].
+    /// - Otherwise the same as [`KisAccount::place`].
     pub async fn amend(&self, order: &OrderRef, price: Price) -> Result<OrderRef> {
         let request = positive(price)
             .and_then(|()| {
                 let site = Site::of::<M::Environment>();
-                revise_request(site, order, Revision::Amend(price))
+                revise_request(site, self.parts(), order, Revision::Amend(price))
             })
             .map_err(ErrorExt::order_not_placed)?;
-        let accepted = self.mutate::<Accepted>(request).await?;
+        let accepted = self.client().mutate::<Accepted>(request).await?;
         accepted
             .value
-            .order_ref(&order.account, order.routing, accepted.sent_at)
+            .order_ref(order.symbol, order.routing, accepted.sent_at)
     }
 
     /// Cancels the whole remaining quantity of an order.
@@ -392,15 +379,20 @@ impl<M: OrdersAllowed> Kis<M> {
     /// - [`ErrorKind::OrderRejected`]: the broker rejected the cancel. This happens when there is
     ///   no remaining quantity (fully filled, already cancelled, or amended and so renumbered).
     /// - [`ErrorKind::OrderOutcomeUnknown`]: the cancel was sent, but whether it was accepted is
-    ///   unknown. If it was, [`Kis::orders`] has a cancel row whose
+    ///   unknown. If it was, [`KisAccount::orders`] has a cancel row whose
     ///   [`original`](OrderRecord::original) is this order's number.
-    /// - Otherwise the same as [`Kis::place`].
+    /// - Otherwise the same as [`KisAccount::place`].
     pub async fn cancel(&self, order: &OrderRef) -> Result<()> {
-        let request = revise_request(Site::of::<M::Environment>(), order, Revision::Cancel)
-            .map_err(ErrorExt::order_not_placed)?;
+        let request = revise_request(
+            Site::of::<M::Environment>(),
+            self.parts(),
+            order,
+            Revision::Cancel,
+        )
+        .map_err(ErrorExt::order_not_placed)?;
         // Nothing can be done with the number a cancel receives. Knowing that it was accepted
         // is enough (KIS-ORDER-41, 43).
-        self.mutate::<Ignored>(request).await?;
+        self.client().mutate::<Ignored>(request).await?;
         Ok(())
     }
 }
@@ -479,8 +471,11 @@ struct PlaceBody<'a> {
     cndt_pric: &'static str,
 }
 
-fn place_request(site: Site, account: &AccountId, order: &Order) -> Result<Request<Mutation>> {
-    let (cano, acnt_prdt_cd) = split(account)?;
+fn place_request(
+    site: Site,
+    (cano, acnt_prdt_cd): (&str, &str),
+    order: &Order,
+) -> Result<Request<Mutation>> {
     match order.symbol.market() {
         Market::Kr => {}
         _ => {
@@ -545,8 +540,12 @@ struct ReviseBody<'a> {
     excg_id_dvsn_cd: &'static str,
 }
 
-fn revise_request(site: Site, order: &OrderRef, revision: Revision) -> Result<Request<Mutation>> {
-    let (cano, acnt_prdt_cd) = split(&order.account)?;
+fn revise_request(
+    site: Site,
+    (cano, acnt_prdt_cd): (&str, &str),
+    order: &OrderRef,
+    revision: Revision,
+) -> Result<Request<Mutation>> {
     let (rvse_cncl_dvsn_cd, ord_unpr) = match revision {
         Revision::Amend(price) => ("01", plain(price.as_decimal())),
         Revision::Cancel => ("02", ZERO.to_owned()),
@@ -578,7 +577,7 @@ impl Accepted {
     /// The reference to the accepted order (KIS-ORDER-14, 15).
     fn order_ref(
         &self,
-        account: &AccountId,
+        symbol: Symbol,
         routing: Routing,
         sent_at: Option<Timestamp>,
     ) -> Result<OrderRef> {
@@ -591,7 +590,7 @@ impl Accepted {
         };
         match (number("KRX_FWDG_ORD_ORGNO"), number("ODNO")) {
             (Some(branch), Some(number)) => Ok(OrderRef {
-                account: account.clone(),
+                symbol,
                 branch: branch.into(),
                 number: number.into(),
                 routing,
