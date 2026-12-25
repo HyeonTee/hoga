@@ -10,11 +10,10 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use hoga_core::broker::{Registered, SharedKey, SharedRegistry};
-use hoga_core::jiff::Timestamp;
 use hoga_core::realtime::{Publisher, channel};
 use hoga_core::{
-    Error, ErrorKind, Mode, OrderBook, Price, Quantity, QuoteSource, Result, Side, Symbol,
-    TokenKey, Trade, Venue,
+    Error, ErrorKind, Mode, OrderBook, OrderUpdate, QuoteSource, Result, Symbol, TokenKey, Trade,
+    Venue,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
@@ -25,7 +24,6 @@ use self::connection::{Address, Command, Item, LoginFailure, Sink, Status, Task,
 use crate::client::Kiwoom;
 use crate::environment::Site;
 use crate::http::TokenSource;
-use crate::order::OrderKind;
 use crate::quote::wire_code;
 use hoga_transport::tokens::Clock;
 
@@ -409,9 +407,16 @@ impl Realtime {
     /// confirmation, fill and rejection of its orders, whatever program placed them.
     ///
     /// Kiwoom sends an update for each step. An amend or a cancel is first
-    /// [`Accepted`](OrderEvent::Accepted), then [`Confirmed`](OrderEvent::Confirmed), and then
-    /// the order it targeted arrives once more with an
-    /// [`open_quantity`](OrderUpdate::open_quantity) of 0.
+    /// [`Accepted`](crate::OrderEvent::Accepted), then [`Confirmed`](crate::OrderEvent::Confirmed), and then
+    /// the order it targeted arrives once more, as `Accepted` (or as `Confirmed` if it was
+    /// itself an amend), with an [`open_quantity`](OrderUpdate::open_quantity) of 0. Its
+    /// [`time`](OrderUpdate::time) is then still the time of that order, not of the amend or
+    /// cancel.
+    ///
+    /// `open_quantity` is always present. Kiwoom's update carries no account and no branch
+    /// number, so [`account`](OrderUpdate::account) and [`branch`](OrderUpdate::branch) are
+    /// `None`. The time is to the second; Kiwoom sends the time of day only, and hoga adds
+    /// the date on which the update arrived, in Korean time.
     ///
     /// The update of an order can arrive before [`Kiwoom::place`] returns its number. Updates
     /// sent while the connection was down are lost: after [`Gap::Reconnected`] or
@@ -427,7 +432,7 @@ impl Realtime {
     ///     match update? {
     ///         Update::Data(update) => match update.event {
     ///             OrderEvent::Filled { quantity, price } => println!(
-    ///                 "{} filled {quantity} at {price}, {} open",
+    ///                 "{} filled {quantity} at {price}, {:?} open",
     ///                 update.order_number, update.open_quantity
     ///             ),
     ///             _ => println!("{} {:?}", update.order_number, update.event),
@@ -534,75 +539,6 @@ impl fmt::Debug for Realtime {
             .field("when_full", &self.shared.when_full)
             .finish()
     }
-}
-
-/// A realtime notice about one of the account's own orders.
-///
-/// The values are what Kiwoom Securities sent, except `time`, whose date hoga adds.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct OrderUpdate {
-    /// The order number, padded with leading zeros as the broker wrote it. An amend and a
-    /// cancel have a number of their own.
-    pub order_number: String,
-    /// The number of the order that an amend or a cancel targets.
-    pub original: Option<String>,
-    /// Whether this is about a new order, an amend or a cancel.
-    pub kind: OrderKind,
-    /// The symbol.
-    pub symbol: Symbol,
-    /// Buy or sell.
-    pub side: Side,
-    /// The quantity of the order.
-    pub order_quantity: Quantity,
-    /// The quantity still unfilled. 0 means nothing is left of the order: it was filled, or
-    /// an amend or a cancel took what remained.
-    pub open_quantity: Quantity,
-    /// The time Kiwoom gives, to the second. When an order is sent again because an amend or a
-    /// cancel took it, this is still the time of the order itself. Kiwoom sends the time of
-    /// day only; the date is the one on which the update arrived, in Korean time.
-    pub time: Timestamp,
-    /// What happened.
-    pub event: OrderEvent,
-}
-
-/// What an [`OrderUpdate`] reports.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum OrderEvent {
-    /// The order, amend or cancel was accepted. This is not a fill, and an amend or a cancel
-    /// has not taken effect yet.
-    ///
-    /// Kiwoom repeats this for an order that an amend or a cancel has just taken. The
-    /// [`open_quantity`](OrderUpdate::open_quantity) is then 0.
-    Accepted {
-        /// The quantity of the order.
-        quantity: Quantity,
-        /// The price of a limit order or of an amend. `None` for a market order and for a
-        /// cancel.
-        price: Option<Price>,
-    },
-    /// The amend or cancel took effect.
-    ///
-    /// Kiwoom repeats this for an amend that a later amend or cancel has taken. The
-    /// [`open_quantity`](OrderUpdate::open_quantity) is then 0.
-    Confirmed {
-        /// The quantity of the amend or cancel.
-        quantity: Quantity,
-        /// The new price of an amend. `None` for a cancel.
-        price: Option<Price>,
-    },
-    /// Part or all of the order was filled. One order can be filled in several steps, each
-    /// with an update of its own.
-    Filled {
-        /// The quantity of this fill.
-        quantity: Quantity,
-        /// The price of this fill.
-        price: Price,
-    },
-    /// The order, amend or cancel was rejected.
-    Rejected,
 }
 
 #[cfg(test)]

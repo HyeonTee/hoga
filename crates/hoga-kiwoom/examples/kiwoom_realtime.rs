@@ -90,7 +90,7 @@ async fn main() -> hoga_kiwoom::Result<()> {
             },
             Some(update) = updates.next() => match update? {
                 Update::Data(update) => println!(
-                    "order {} {} {:?} {:?}, {} open: {:?}",
+                    "order {} {} {:?} {:?}, {:?} open: {:?}",
                     update.order_number,
                     update.symbol,
                     update.kind,

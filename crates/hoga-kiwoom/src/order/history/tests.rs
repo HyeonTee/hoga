@@ -6,7 +6,10 @@
 
 use hoga_core::jiff::civil::Time;
 use hoga_core::jiff::tz;
-use hoga_core::{LiveReadOnly, LiveTrading, Paper, RateLimiter, Routing, Venue};
+use hoga_core::{
+    LiveReadOnly, LiveTrading, Order, OrderKind, OrderRecord, Paper, Quantity, RateLimiter,
+    Routing, Symbol, Venue,
+};
 use serde_json::{Value, json};
 
 use super::*;
@@ -330,18 +333,18 @@ async fn kiwoom_order_53_the_measured_rows_become_records() {
     assert_eq!(buy.quantity, Quantity::from(1_u32));
     assert_eq!(buy.price, None);
     assert_eq!(buy.filled_quantity, Quantity::from(1_u32));
-    assert_eq!(buy.fill_price, Some(Price::from(185_250_u32)));
+    assert_eq!(buy.average_fill_price, Some(Price::from(185_250_u32)));
     assert_eq!(buy.remaining_quantity, Quantity::from(0_u32));
 
     let open = one(limit_buy()).await;
     assert_eq!(open.price, Some(Price::from(160_000_u32)));
     assert_eq!(open.filled_quantity, Quantity::from(0_u32));
-    assert_eq!(open.fill_price, None);
+    assert_eq!(open.average_fill_price, None);
     assert_eq!(open.remaining_quantity, Quantity::from(1_u32));
 
     let sell = one(market_sell()).await;
     assert_eq!(sell.side, Side::Sell);
-    assert_eq!(sell.fill_price, Some(Price::from(180_800_u32)));
+    assert_eq!(sell.average_fill_price, Some(Price::from(180_800_u32)));
 }
 
 #[tokio::test]

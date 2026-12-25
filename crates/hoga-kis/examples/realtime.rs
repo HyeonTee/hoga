@@ -75,7 +75,7 @@ async fn main() -> hoga_kis::Result<()> {
                 // Only the last four digits of the account number are printed.
                 Update::Data(update) => match update.event {
                     OrderEvent::Accepted { quantity, price } => println!(
-                        "order {} {:?} {:?} accepted: {quantity} at {price:?} (account {})",
+                        "order {} {:?} {:?} accepted: {quantity} at {price:?} (account {:?})",
                         update.order_number, update.kind, update.side, update.account
                     ),
                     OrderEvent::Filled { quantity, price } => println!(

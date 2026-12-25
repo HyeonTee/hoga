@@ -3,10 +3,13 @@
 use std::str::FromStr;
 
 use hoga_core::jiff::Timestamp;
-use hoga_core::{Amount, Error, ErrorKind, Mode, Price, Quantity, Result, Side, Symbol};
+use hoga_core::{
+    Error, ErrorKind, Mode, Order, OrderKind, OrderRecord, OrderRef, OrderType, Price, Result,
+    Side, Symbol,
+};
 use serde::Deserialize;
 
-use super::{Order, OrderRef, OrderType, is_number, routing_of};
+use super::routing_of;
 use crate::account::KisAccount;
 use crate::environment::Site;
 use crate::http::{Query, Request};
@@ -23,65 +26,15 @@ const MAX_PAGES: usize = 100;
 /// broker's.
 const CLOCK_MARGIN_SECONDS: i64 = 60;
 
-/// What one row of the order history is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum OrderKind {
-    /// A newly placed order.
-    New,
-    /// An amend of another order. An amend gets a new order number.
-    Amend,
-    /// A cancel of another order.
-    Cancel,
-}
-
-/// One row of the order history.
-///
-/// Each amend and each cancel is a row of its own. Its [`original`](Self::original) is the number
-/// of the order it targeted. The row of an order that was amended or cancelled shows a reduced
-/// remaining quantity.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct OrderRecord {
-    /// The reference to this order. If there is a remaining quantity, it can be passed as is to
-    /// [`KisAccount::amend`] and [`KisAccount::cancel`].
-    pub order: OrderRef,
-    /// Whether this is a new order, an amend or a cancel.
-    pub kind: OrderKind,
-    /// The number of the order that the amend or cancel targeted. `None` for a new order.
-    pub original: Option<String>,
-    /// When the order was placed.
-    pub ordered_at: Timestamp,
-    /// The symbol.
-    pub symbol: Symbol,
-    /// The symbol's name.
-    pub name: String,
-    /// Whether this is a buy or a sell.
-    pub side: Side,
-    /// The order quantity.
-    pub quantity: Quantity,
-    /// The order price. `None` for a market order and for a cancel.
-    pub price: Option<Price>,
-    /// The filled quantity.
-    pub filled_quantity: Quantity,
-    /// The average fill price. `None` when there is no fill.
-    pub average_fill_price: Option<Price>,
-    /// The filled amount.
-    pub filled_amount: Amount,
-    /// The remaining (unfilled) quantity.
-    pub remaining_quantity: Quantity,
-    /// The quantity whose cancellation is confirmed.
-    pub canceled_quantity: Quantity,
-    /// The rejected quantity.
-    pub rejected_quantity: Quantity,
-}
-
 impl<M: Mode> KisAccount<M> {
     /// Queries the orders the account placed today.
     ///
     /// "Today" is the date in Korean time (KST). The result includes filled and unfilled orders,
     /// amends and cancels, newest first. A client without order permission can call this too.
+    ///
+    /// The row of an order that was amended or cancelled shows a reduced remaining quantity.
+    /// Korea Investment & Securities (KIS) gives every value of an [`OrderRecord`], so
+    /// `filled_amount`, `canceled_quantity` and `rejected_quantity` are always present.
     ///
     /// ```no_run
     /// use hoga_kis::{AccountId, Kis, Quantity};
@@ -180,25 +133,25 @@ impl<M: Mode> KisAccount<M> {
     /// The same as [`KisAccount::orders`].
     pub async fn find_orders(&self, order: &Order, since: Timestamp) -> Result<Vec<OrderRecord>> {
         let mut records = self.orders().await?;
-        records.retain(|record| record.could_be(order, since));
+        records.retain(|record| could_be(record, order, since));
         Ok(records)
     }
 }
 
-impl OrderRecord {
-    /// Whether this row could be the given order, sent around `since` (KIS-ORDER-61, 62).
-    fn could_be(&self, order: &Order, since: Timestamp) -> bool {
-        let price = match order.order_type {
-            OrderType::Limit(price) => Some(price),
-            OrderType::Market => None,
-        };
-        self.kind == OrderKind::New
-            && self.symbol == order.symbol
-            && self.side == order.side
-            && self.quantity == order.quantity
-            && self.price == price
-            && self.ordered_at.as_second() >= since.as_second().saturating_sub(CLOCK_MARGIN_SECONDS)
-    }
+/// Whether this row could be the given order, sent around `since` (KIS-ORDER-61, 62).
+fn could_be(record: &OrderRecord, order: &Order, since: Timestamp) -> bool {
+    let price = match order.order_type() {
+        OrderType::Limit(price) => Some(price),
+        OrderType::Market => None,
+        // An order of a type this version does not know was never sent, so no row is it.
+        _ => return false,
+    };
+    record.kind == OrderKind::New
+        && record.symbol == order.symbol()
+        && record.side == order.side()
+        && record.quantity == order.quantity()
+        && record.price == price
+        && record.ordered_at.as_second() >= since.as_second().saturating_sub(CLOCK_MARGIN_SECONDS)
 }
 
 const fn tr_id(site: Site) -> &'static str {
@@ -350,24 +303,15 @@ impl Wire<'_> {
 
 impl Row<'_> {
     fn to_record(&self) -> Result<OrderRecord> {
-        let number = |name: &'static str, value: &Option<Text<'_>>| {
-            text(name, value).and_then(|text| {
-                if is_number(text) {
-                    Ok(Box::<str>::from(text))
-                } else {
-                    Err(unreadable(name))
-                }
-            })
-        };
         let symbol = text("pdno", &self.pdno)
             .and_then(|code| Symbol::kr(code).map_err(|_| unreadable("pdno")))?;
-        let order = OrderRef {
-            symbol,
-            branch: number("ord_gno_brno", &self.ord_gno_brno)?,
-            number: number("odno", &self.odno)?,
-            routing: routing_of(text("excg_id_dvsn_cd", &self.excg_id_dvsn_cd)?)
-                .ok_or_else(|| unreadable("excg_id_dvsn_cd"))?,
-        };
+        let routing = routing_of(text("excg_id_dvsn_cd", &self.excg_id_dvsn_cd)?)
+            .ok_or_else(|| unreadable("excg_id_dvsn_cd"))?;
+        // `OrderRef` accepts only numbers of 1 to 20 digits.
+        let order = OrderRef::new(symbol, text("odno", &self.odno)?, routing)
+            .map_err(|_| unreadable("odno"))?
+            .with_branch(text("ord_gno_brno", &self.ord_gno_brno)?)
+            .map_err(|_| unreadable("ord_gno_brno"))?;
         // With no original order, the field arrives filled with zeros only.
         let original = Some(text("orgn_odno", &self.orgn_odno)?.trim())
             .filter(|number| number.bytes().any(|byte| byte != b'0'));
@@ -384,26 +328,26 @@ impl Row<'_> {
             "02" => Side::Buy,
             _ => return Err(unreadable("sll_buy_dvsn_cd")),
         };
-        Ok(OrderRecord {
+        Ok(OrderRecord::new(
             order,
             kind,
-            original: original.map(str::to_owned),
-            ordered_at: ordered_at(
+            original.map(str::to_owned),
+            ordered_at(
                 text("ord_dt", &self.ord_dt)?,
                 text("ord_tmd", &self.ord_tmd)?,
             )?,
             symbol,
-            name: text("prdt_name", &self.prdt_name)?.trim().to_owned(),
+            text("prdt_name", &self.prdt_name)?.trim().to_owned(),
             side,
-            quantity: field("ord_qty", &self.ord_qty)?,
-            price: nonzero(field("ord_unpr", &self.ord_unpr)?).filter(|_| !market),
-            filled_quantity: field("tot_ccld_qty", &self.tot_ccld_qty)?,
-            average_fill_price: nonzero(field("avg_prvs", &self.avg_prvs)?),
-            filled_amount: field("tot_ccld_amt", &self.tot_ccld_amt)?,
-            remaining_quantity: field("rmn_qty", &self.rmn_qty)?,
-            canceled_quantity: field("cncl_cfrm_qty", &self.cncl_cfrm_qty)?,
-            rejected_quantity: field("rjct_qty", &self.rjct_qty)?,
-        })
+            field("ord_qty", &self.ord_qty)?,
+            nonzero(field("ord_unpr", &self.ord_unpr)?).filter(|_| !market),
+            field("tot_ccld_qty", &self.tot_ccld_qty)?,
+            nonzero(field("avg_prvs", &self.avg_prvs)?),
+            field("rmn_qty", &self.rmn_qty)?,
+        )
+        .with_filled_amount(field("tot_ccld_amt", &self.tot_ccld_amt)?)
+        .with_canceled_quantity(field("cncl_cfrm_qty", &self.cncl_cfrm_qty)?)
+        .with_rejected_quantity(field("rjct_qty", &self.rjct_qty)?))
     }
 }
 

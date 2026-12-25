@@ -2,10 +2,12 @@
 
 use hoga_core::jiff::Timestamp;
 use hoga_core::jiff::civil::Date;
-use hoga_core::{Error, ErrorKind, Mode, Price, Quantity, Result, Side, Symbol};
+use hoga_core::{
+    Error, ErrorKind, Mode, Order, OrderKind, OrderRecord, OrderRef, OrderType, Price, Result, Side,
+};
 use serde::{Deserialize, Serialize};
 
-use super::{Order, OrderRef, OrderType, is_number, routing_of};
+use super::routing_of;
 use crate::client::Kiwoom;
 use crate::http::{NextKey, Request};
 use crate::kst;
@@ -23,60 +25,17 @@ const MAX_REQUESTS: usize = 100;
 /// the broker's.
 const CLOCK_MARGIN_SECONDS: i64 = 60;
 
-/// What one row of the order history is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum OrderKind {
-    /// A newly placed order.
-    New,
-    /// An amend of another order. An amend gets a new order number.
-    Amend,
-    /// A cancel of another order.
-    Cancel,
-}
-
-/// One row of the order history.
-///
-/// Each amend and each cancel is a row of its own. Its [`original`](Self::original) is the
-/// number of the order it targeted. An amend replaces the order: the row of the order that was
-/// amended then shows a remaining quantity of 0, and the row of the amend carries what remains.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct OrderRecord {
-    /// The reference to this order. If there is a remaining quantity, it can be passed as is to
-    /// [`Kiwoom::amend`] and [`Kiwoom::cancel`].
-    pub order: OrderRef,
-    /// Whether this is a new order, an amend or a cancel.
-    pub kind: OrderKind,
-    /// The number of the order that the amend or cancel targeted. `None` for a new order.
-    pub original: Option<String>,
-    /// When the order was placed.
-    pub ordered_at: Timestamp,
-    /// The symbol.
-    pub symbol: Symbol,
-    /// The symbol's name.
-    pub name: String,
-    /// Whether this is a buy or a sell.
-    pub side: Side,
-    /// The order quantity.
-    pub quantity: Quantity,
-    /// The order price. `None` for a market order and for a cancel.
-    pub price: Option<Price>,
-    /// The filled quantity.
-    pub filled_quantity: Quantity,
-    /// The price the order was filled at. `None` when there is no fill.
-    pub fill_price: Option<Price>,
-    /// The remaining (unfilled) quantity.
-    pub remaining_quantity: Quantity,
-}
-
 impl<M: Mode> Kiwoom<M> {
     /// Queries the orders placed today from the account the key belongs to.
     ///
     /// "Today" is the date in Korean time (KST). The result includes filled and unfilled
     /// orders, amends and cancels, newest first. An order the broker refused is not in it. A
     /// client without order permission can call this too.
+    ///
+    /// An amend replaces the order: the row of the order that was amended then shows a
+    /// remaining quantity of 0, and the row of the amend carries what remains. Kiwoom
+    /// Securities does not give the filled amount, the cancelled quantity or the rejected
+    /// quantity, so `filled_amount`, `canceled_quantity` and `rejected_quantity` are `None`.
     ///
     /// ```no_run
     /// use hoga_kiwoom::{Kiwoom, Quantity};
@@ -182,25 +141,25 @@ impl<M: Mode> Kiwoom<M> {
     /// The same as [`Kiwoom::orders`].
     pub async fn find_orders(&self, order: &Order, since: Timestamp) -> Result<Vec<OrderRecord>> {
         let mut records = self.orders().await?;
-        records.retain(|record| record.could_be(order, since));
+        records.retain(|record| could_be(record, order, since));
         Ok(records)
     }
 }
 
-impl OrderRecord {
-    /// Whether this row could be the given order, sent around `since` (KIWOOM-ORDER-61, 62).
-    fn could_be(&self, order: &Order, since: Timestamp) -> bool {
-        let price = match order.order_type {
-            OrderType::Limit(price) => Some(price),
-            OrderType::Market => None,
-        };
-        self.kind == OrderKind::New
-            && self.symbol == order.symbol
-            && self.side == order.side
-            && self.quantity == order.quantity
-            && self.price == price
-            && self.ordered_at.as_second() >= since.as_second().saturating_sub(CLOCK_MARGIN_SECONDS)
-    }
+/// Whether this row could be the given order, sent around `since` (KIWOOM-ORDER-61, 62).
+fn could_be(record: &OrderRecord, order: &Order, since: Timestamp) -> bool {
+    let price = match order.order_type() {
+        OrderType::Limit(price) => Some(price),
+        OrderType::Market => None,
+        // An order of a type this version does not know was never sent, so no row is it.
+        _ => return false,
+    };
+    record.kind == OrderKind::New
+        && record.symbol == order.symbol()
+        && record.side == order.side()
+        && record.quantity == order.quantity()
+        && record.price == price
+        && record.ordered_at.as_second() >= since.as_second().saturating_sub(CLOCK_MARGIN_SECONDS)
 }
 
 /// The body of the request (KIWOOM-ORDER-51).
@@ -287,15 +246,11 @@ impl Row<'_> {
         let required = |name: &str, value| text(value).ok_or_else(|| FIELDS.unreadable(name));
         let symbol = prefixed_symbol(required("stk_cd", &self.stk_cd)?)
             .ok_or_else(|| FIELDS.unreadable("stk_cd"))?;
-        let order = OrderRef {
-            symbol,
-            number: Some(required("ord_no", &self.ord_no)?)
-                .filter(|number| is_number(number))
-                .ok_or_else(|| FIELDS.unreadable("ord_no"))?
-                .into(),
-            routing: routing_of(required("dmst_stex_tp", &self.dmst_stex_tp)?)
-                .ok_or_else(|| FIELDS.unreadable("dmst_stex_tp"))?,
-        };
+        let routing = routing_of(required("dmst_stex_tp", &self.dmst_stex_tp)?)
+            .ok_or_else(|| FIELDS.unreadable("dmst_stex_tp"))?;
+        // `OrderRef` accepts only a number of 1 to 20 digits.
+        let order = OrderRef::new(symbol, required("ord_no", &self.ord_no)?, routing)
+            .map_err(|_| FIELDS.unreadable("ord_no"))?;
         // With no original order, the field arrives filled with zeros only.
         let original = Some(required("ori_ord", &self.ori_ord)?.trim())
             .filter(|number| number.bytes().any(|byte| byte != b'0'));
@@ -317,20 +272,20 @@ impl Row<'_> {
         let market = text(&self.trde_tp) == Some(MARKET);
         let ordered_at = kst::on(today, required("ord_tm", &self.ord_tm)?)
             .ok_or_else(|| FIELDS.unreadable("ord_tm"))?;
-        Ok(OrderRecord {
+        Ok(OrderRecord::new(
             order,
             kind,
-            original: original.map(str::to_owned),
+            original.map(str::to_owned),
             ordered_at,
             symbol,
-            name: required("stk_nm", &self.stk_nm)?.trim().to_owned(),
+            required("stk_nm", &self.stk_nm)?.trim().to_owned(),
             side,
-            quantity: FIELDS.plain("ord_qty", &self.ord_qty)?,
-            price: nonzero(FIELDS.plain("ord_uv", &self.ord_uv)?).filter(|_| !market),
-            filled_quantity: FIELDS.plain("cntr_qty", &self.cntr_qty)?,
-            fill_price: nonzero(FIELDS.plain("cntr_uv", &self.cntr_uv)?),
-            remaining_quantity: FIELDS.plain("ord_remnq", &self.ord_remnq)?,
-        })
+            FIELDS.plain("ord_qty", &self.ord_qty)?,
+            nonzero(FIELDS.plain("ord_uv", &self.ord_uv)?).filter(|_| !market),
+            FIELDS.plain("cntr_qty", &self.cntr_qty)?,
+            nonzero(FIELDS.plain("cntr_uv", &self.cntr_uv)?),
+            FIELDS.plain("ord_remnq", &self.ord_remnq)?,
+        ))
     }
 }
 

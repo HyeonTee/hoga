@@ -16,7 +16,9 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use hoga_core::jiff::civil::Date;
 use hoga_core::realtime::Publisher;
-use hoga_core::{Error, ErrorKind, OrderBook, QuoteSource, Result, RetryPolicy, Symbol, Trade};
+use hoga_core::{
+    Error, ErrorKind, OrderBook, OrderUpdate, QuoteSource, Result, RetryPolicy, Symbol, Trade,
+};
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
@@ -27,8 +29,8 @@ use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::Gap;
 use super::wire::{self, Asked, Kind, Notice, Values};
-use super::{Gap, OrderUpdate};
 use crate::http::{TokenSource, duration_millis};
 use crate::kst;
 use hoga_transport::tokens::Clock;

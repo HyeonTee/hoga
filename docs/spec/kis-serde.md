@@ -41,7 +41,7 @@ There is no feature flag: `serde` is already a dependency of the crate (ADR-0005
 - **KIS-SERDE-1**: A struct serializes as a map whose keys are its field names, in declaration order. Symbols, venues and decimal values inside it take the forms of CORE-TYPE-8, 9 and 28.
 - **KIS-SERDE-2**: A `Timestamp` serializes as RFC 3339 text in UTC (`2026-12-22T00:30:05Z`), and a `Date` as `YYYY-MM-DD` (ADR-0015).
 - **KIS-SERDE-3**: An enum without data (`Side`, `OrderKind`, `CandlePeriod`) serializes as the snake_case name of its variant (`buy`, `amend`, `day`).
-- **KIS-SERDE-4**: A value that holds an account number does not implement `Serialize`: `OrderUpdate` (ADR-0011). Code that serializes one does not compile. `Portfolio`, `OrderRef` and `OrderRecord` were among them until they stopped holding the account number ([core-portfolio](core-portfolio.md), KIS-ORDER-20).
+- **KIS-SERDE-4**: A value that holds an account number does not implement `Serialize`: `OrderUpdate` (ADR-0011, CORE-ORDER-15). Code that serializes one through this crate does not compile. `Portfolio`, `OrderRef` and `OrderRecord` were among them until they stopped holding the account number ([core-portfolio](core-portfolio.md), KIS-ORDER-20).
 - **KIS-SERDE-5**: An enum with data (`Update`, `Gap`, `OrderEvent`) serializes a variant with data as a map with one key, the snake_case name of the variant, and a variant without data as that name alone (`{"data": …}`, `{"gap": "reconnected"}`, `{"dropped": {"count": 3}}`, `"rejected"`).
 
 ## Errors

@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use hoga_core::{AccountId, LiveTrading, Paper, RateLimiter};
+use hoga_core::{AccountId, LiveTrading, Order, OrderRef, OrderType, Paper, Quantity, RateLimiter};
 use serde_json::{Value, json};
 
 use super::*;
@@ -45,7 +45,10 @@ fn limit_buy() -> Order {
 }
 
 fn placed() -> OrderRef {
-    OrderRef::new(samsung(), BRANCH, ODNO, Routing::default()).unwrap()
+    OrderRef::new(samsung(), ODNO, Routing::default())
+        .unwrap()
+        .with_branch(BRANCH)
+        .unwrap()
 }
 
 fn accepted_as(number: &str, message_code: &str) -> Reply {
@@ -335,7 +338,7 @@ async fn kis_order_14_an_accepted_order_comes_back_as_a_reference() {
 
     assert_eq!(bought.symbol(), samsung());
     assert_eq!(sold.symbol(), samsung());
-    assert_eq!(bought.branch(), BRANCH);
+    assert_eq!(bought.branch(), Some(BRANCH));
     assert_eq!(bought.number(), ODNO);
     assert_eq!(bought.routing(), Routing::Venue(Venue::Krx));
     assert_eq!(sold.number(), "0000012399");
@@ -494,10 +497,13 @@ async fn kis_order_19_orders_that_are_waited_for_are_not_logged() {
 
 #[test]
 fn kis_order_20_a_reference_holds_what_amend_and_cancel_need() {
-    let order = OrderRef::new(samsung(), BRANCH, ODNO, Routing::Smart).unwrap();
+    let order = OrderRef::new(samsung(), ODNO, Routing::Smart)
+        .unwrap()
+        .with_branch(BRANCH)
+        .unwrap();
 
     assert_eq!(order.symbol(), samsung());
-    assert_eq!(order.branch(), BRANCH);
+    assert_eq!(order.branch(), Some(BRANCH));
     assert_eq!(order.number(), ODNO);
     assert_eq!(order.routing(), Routing::Smart);
 }
@@ -513,7 +519,9 @@ fn kis_order_21_a_reference_is_rebuilt_only_from_well_formed_parts() {
         (BRANCH, "١٢٣"),
     ];
     for (branch, number) in cases {
-        let error = OrderRef::new(samsung(), branch, number, Routing::default()).unwrap_err();
+        let error = OrderRef::new(samsung(), number, Routing::default())
+            .and_then(|order| order.with_branch(branch))
+            .unwrap_err();
 
         assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{branch} {number}");
         let shown = format!("{error} {error:?}");
@@ -524,8 +532,14 @@ fn kis_order_21_a_reference_is_rebuilt_only_from_well_formed_parts() {
 #[test]
 fn kis_order_22_numbers_are_kept_as_given() {
     let padded = placed();
-    let bare = OrderRef::new(samsung(), BRANCH, "12345", Routing::default()).unwrap();
-    let elsewhere = OrderRef::new(samsung(), BRANCH, ODNO, Routing::Smart).unwrap();
+    let bare = OrderRef::new(samsung(), "12345", Routing::default())
+        .unwrap()
+        .with_branch(BRANCH)
+        .unwrap();
+    let elsewhere = OrderRef::new(samsung(), ODNO, Routing::Smart)
+        .unwrap()
+        .with_branch(BRANCH)
+        .unwrap();
 
     assert_eq!(padded.number(), "0000012345");
     assert_ne!(padded, bare);
@@ -550,6 +564,24 @@ fn kis_order_23_a_reference_is_a_key_that_can_be_printed_and_serialized() {
 // ---- Amending ----
 
 #[tokio::test]
+async fn kis_order_25_a_reference_without_a_branch_is_not_sent() {
+    let server = FakeServer::start().await;
+    let kis = client(&server, [accepted()]).await;
+    let account = kis.account(account()).unwrap();
+    let bare = OrderRef::new(samsung(), ODNO, Routing::default()).unwrap();
+
+    let amend = account.amend(&bare, won(124_800)).await.unwrap_err();
+    let cancel = account.cancel(&bare).await.unwrap_err();
+
+    for error in [amend, cancel] {
+        assert_eq!(error.kind(), ErrorKind::InvalidRequest);
+        assert!(error.order_definitely_not_placed());
+        assert!(error.to_string().contains("branch number"), "{error}");
+    }
+    assert!(mutations(&server).is_empty());
+}
+
+#[tokio::test]
 async fn kis_order_30_an_amendment_needs_a_price_above_zero() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted()]).await;
@@ -570,7 +602,10 @@ async fn kis_order_30_an_amendment_needs_a_price_above_zero() {
 async fn kis_order_31_amend_and_cancel_name_the_order_and_ask_for_all_that_remains() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted_as("0000012346", "40620000"), accepted()]).await;
-    let nxt = OrderRef::new(samsung(), BRANCH, "0000012399", Venue::Nxt.into()).unwrap();
+    let nxt = OrderRef::new(samsung(), "0000012399", Venue::Nxt.into())
+        .unwrap()
+        .with_branch(BRANCH)
+        .unwrap();
 
     kis.account(account())
         .unwrap()
@@ -623,7 +658,10 @@ async fn kis_order_31_amend_and_cancel_name_the_order_and_ask_for_all_that_remai
 async fn kis_order_32_an_amendment_comes_back_as_a_new_reference() {
     let server = FakeServer::start().await;
     let kis = client(&server, [accepted_as("0000012346", "40620000")]).await;
-    let original = OrderRef::new(samsung(), BRANCH, ODNO, Routing::Smart).unwrap();
+    let original = OrderRef::new(samsung(), ODNO, Routing::Smart)
+        .unwrap()
+        .with_branch(BRANCH)
+        .unwrap();
 
     let amended = kis
         .account(account())

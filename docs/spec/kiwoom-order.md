@@ -29,51 +29,14 @@ Does not cover:
 - Amending or cancelling only part of the quantity, and the other order types Kiwoom Securities offers. None of them has been measured.
 - Realtime order updates.
 
-Following ADR-0002, the order types live in `hoga-kiwoom` for now. `Order`, `OrderBuilder`, `Side`, `OrderType` and `OrderKind` are the ones of `hoga-kis`. `OrderRef` and `OrderRecord` differ where the brokers differ: an order of Kiwoom Securities is referred to by its number and its symbol, without an account or a branch, and the order history has no filled amount and no cancelled or rejected quantity.
+The order types are the common types of `hoga-core` ([core-order](core-order.md)), which `hoga-kiwoom` re-exports (ADR-0002). They are filled where the brokers differ: an order of Kiwoom Securities is referred to by its number and its symbol, without a branch, and the order history has no filled amount and no cancelled or rejected quantity, so those are `None`. KIWOOM-ORDER-1~6 and 20~23 describe the types as they behave through this crate; the definitions are CORE-ORDER-1~9.
 
 ## Public API
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Side { Buy, Sell }   // defined in hoga-core (core-market), re-exported
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum OrderType { Limit(Price), Market }
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Order { /* symbol, side, quantity, order type, routing */ }
-
-impl Order {
-    pub fn buy(symbol: Symbol, quantity: Quantity) -> OrderBuilder;
-    pub fn sell(symbol: Symbol, quantity: Quantity) -> OrderBuilder;
-    pub fn on(self, venue: Venue) -> Self;
-    pub fn smart(self) -> Self;
-    pub fn symbol(&self) -> Symbol;
-    pub fn side(&self) -> Side;
-    pub fn quantity(&self) -> Quantity;
-    pub fn order_type(&self) -> OrderType;
-    pub fn routing(&self) -> Routing;
-}
-
-#[must_use]
-pub struct OrderBuilder { /* symbol, side, quantity */ }
-
-impl OrderBuilder {
-    pub fn limit(self, price: Price) -> Result<Order>;
-    pub fn market(self) -> Result<Order>;
-}
-
-/// A reference to an accepted order. Used to amend and cancel.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct OrderRef { /* symbol, order number, routing */ }
-
-impl OrderRef {
-    pub fn new(symbol: Symbol, number: &str, routing: Routing) -> Result<Self>;
-    pub fn symbol(&self) -> Symbol;
-    pub fn number(&self) -> &str;
-    pub fn routing(&self) -> Routing;
-}
+// `Order`, `OrderBuilder`, `OrderType`, `OrderRef`, `OrderKind` and `OrderRecord` are defined
+// in hoga-core (core-order) and re-exported. A reference from Kiwoom has no branch number,
+// and a record from Kiwoom has no `filled_amount`, `canceled_quantity` or `rejected_quantity`.
 
 impl<M: OrdersAllowed> Kiwoom<M> {
     pub async fn place(&self, order: &Order) -> Result<OrderRef>;
@@ -86,26 +49,6 @@ impl<M: Mode> Kiwoom<M> {
     pub async fn find_orders(&self, order: &Order, since: Timestamp) -> Result<Vec<OrderRecord>>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum OrderKind { New, Amend, Cancel }
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct OrderRecord {
-    pub order: OrderRef,
-    pub kind: OrderKind,
-    pub original: Option<String>,          // number of the order that was amended or cancelled
-    pub ordered_at: Timestamp,
-    pub symbol: Symbol,
-    pub name: String,
-    pub side: Side,
-    pub quantity: Quantity,
-    pub price: Option<Price>,              // none for market orders and cancellations
-    pub filled_quantity: Quantity,
-    pub fill_price: Option<Price>,         // none if there is no fill
-    pub remaining_quantity: Quantity,
-}
 ```
 
 ## Requirements
@@ -122,7 +65,7 @@ pub struct OrderRecord {
 ### Placing orders
 
 - **KIWOOM-ORDER-10**: `place`, `amend` and `cancel` exist only on clients of a mode with order permission (`Paper`, `LiveTrading`). Code that calls them on `Kiwoom<LiveReadOnly>` does not compile (ADR-0006).
-- **KIWOOM-ORDER-11**: The symbol must be on the Korean market, and the routing must be one this version knows. Otherwise an `Unsupported` error is returned without sending a request. This error reports that the order was not accepted (`order_definitely_not_placed`).
+- **KIWOOM-ORDER-11**: The symbol must be on the Korean market, and the routing and the order type must be ones this version knows. The same holds for the symbol and the routing of the `OrderRef` given to `amend` and `cancel`. Otherwise an `Unsupported` error is returned without sending a request. This error reports that the order was not accepted (`order_definitely_not_placed`).
 - **KIWOOM-ORDER-12**: The request is `POST /api/dostk/ordr`. The API ID is `kt10000` for a buy and `kt10001` for a sell, in every mode. The body is a JSON object and every value is a string.
 
   | Name | Value |
@@ -146,9 +89,9 @@ pub struct OrderRecord {
 ### Order references
 
 - **KIWOOM-ORDER-20**: `OrderRef` holds everything needed to amend and cancel: the symbol, the order number and the routing. So `amend` and `cancel` do not take a symbol or a venue separately, and a reference cannot be sent mixed with another order's values (ADR-0004).
-- **KIWOOM-ORDER-21**: `OrderRef::new` restores a value from stored parts. The order number must be 1 to 20 ASCII digits and the symbol must be on the Korean market. Otherwise the result is an `InvalidRequest` error, and its message does not contain the values received.
-- **KIWOOM-ORDER-22**: The number is stored exactly as the broker wrote it: 7 characters, left-padded with zeros. Two `OrderRef`s are equal when all three values are equal.
-- **KIWOOM-ORDER-23**: `OrderRef` is `Clone`, `Debug`, `Eq` and `Hash`. It holds no account number, so its `Debug` output shows everything.
+- **KIWOOM-ORDER-21**: `OrderRef::new` restores a value from stored parts. The order number must be 1 to 20 ASCII digits. Otherwise the result is an `InvalidRequest` error, and its message does not contain the values received.
+- **KIWOOM-ORDER-22**: The number is stored exactly as the broker wrote it: 7 characters, left-padded with zeros. Two `OrderRef`s are equal when all their values are equal; a reference from Kiwoom has no branch number.
+- **KIWOOM-ORDER-23**: `OrderRef` is `Clone`, `Debug`, `Eq`, `Hash` and `Serialize` (CORE-ORDER-9). It holds no account number, so its `Debug` output shows everything.
 
 ### Amending
 
@@ -203,14 +146,14 @@ pub struct OrderRecord {
   | `quantity` | `ord_qty` |
   | `price` | `ord_uv`. None if 0, and None for a market order (KIWOOM-ORDER-66) |
   | `filled_quantity` | `cntr_qty` |
-  | `fill_price` | `cntr_uv`. None if 0 |
+  | `average_fill_price` | `cntr_uv`. None if 0 |
   | `remaining_quantity` | `ord_remnq` |
 
 - **KIWOOM-ORDER-54**: `kind` is read from `mdfy_cncl`: `일반` is `New`, `정정` is `Amend` and `취소` is `Cancel`.
 - **KIWOOM-ORDER-55**: The routing of `order` is read from `dmst_stex_tp`. It is `KRX`, `NXT` or `SOR`. A returned `OrderRecord::order` can be passed to `amend` and `cancel` as is.
 - **KIWOOM-ORDER-56**: If a field that is read is missing or its value cannot be parsed (including a side that is neither or both, an unknown `mdfy_cncl`, an unknown venue, and a value that is not a time), the whole result is a `Decode` error. The error names the field and does not carry the value. Fields that are not read and unknown fields are ignored.
 - **KIWOOM-ORDER-57**: Numbers do not pass through floating point.
-- **KIWOOM-ORDER-58**: `OrderRecord` and `OrderKind` are `Clone`, `Debug`, `PartialEq` and `Eq`, and are `#[non_exhaustive]`.
+- **KIWOOM-ORDER-58**: `OrderRecord` and `OrderKind` are `Clone`, `Debug`, `PartialEq`, `Eq` and `Serialize`, and are `#[non_exhaustive]`. `filled_amount`, `canceled_quantity` and `rejected_quantity` are `None`.
 - **KIWOOM-ORDER-59**: The future returned by `orders` is `Send` and may be dropped partway. The contents of the orders do not appear in `tracing` or in errors.
 
 ### Reconciling an order with an unknown outcome

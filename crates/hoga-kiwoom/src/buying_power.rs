@@ -1,11 +1,12 @@
 //! Buying power query (`docs/spec/kiwoom-buying-power.md`).
 
-use hoga_core::{BuyingPower, Error, ErrorKind, Market, Mode, Price, Result, Symbol, Venue};
+use hoga_core::{
+    BuyingPower, Error, ErrorKind, Market, Mode, OrderType, Price, Result, Symbol, Venue,
+};
 use serde::Deserialize;
 
 use crate::client::Kiwoom;
 use crate::http::Request;
-use crate::order::OrderType;
 use crate::wire::{Fields, Text, text};
 
 const PATH: &str = "/api/dostk/acnt";
@@ -76,6 +77,13 @@ impl<M: Mode> Kiwoom<M> {
                     ));
                 }
                 limit
+            }
+            // Order types can grow. An unknown one is not asked about.
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "this version of hoga-kiwoom does not know this order type",
+                ));
             }
         };
 

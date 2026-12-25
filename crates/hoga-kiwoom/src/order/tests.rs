@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use hoga_core::{LiveTrading, Paper, RateLimiter};
+use hoga_core::{LiveTrading, Order, OrderRef, OrderType, Paper, Quantity, RateLimiter};
 use serde_json::{Value, json};
 
 use super::*;

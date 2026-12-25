@@ -9,7 +9,10 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use hoga_core::{Amount, Level, LiveReadOnly, LiveTrading, Paper, RateLimiter};
+use hoga_core::{
+    Amount, Level, LiveReadOnly, LiveTrading, OrderEvent, OrderKind, OrderUpdate, Paper, Price,
+    Quantity, RateLimiter, Side,
+};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
@@ -1651,8 +1654,9 @@ async fn kis_rt_63_an_order_update_is_read_by_position() {
         panic!("not a record");
     };
 
-    assert_eq!(update.account, ACCOUNT.parse().unwrap());
-    assert_eq!(update.branch, "00950");
+    assert_eq!(update.account, Some(ACCOUNT.parse().unwrap()));
+    assert_eq!(update.branch.as_deref(), Some("00950"));
+    assert_eq!(update.open_quantity, None);
     assert_eq!(update.order_number, "0000016985");
     assert_eq!(update.original.as_deref(), Some("0000016979"));
     assert_eq!(update.kind, OrderKind::Amend);

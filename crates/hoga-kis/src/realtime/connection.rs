@@ -13,7 +13,8 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use hoga_core::realtime::Publisher;
 use hoga_core::{
-    Error, ErrorKind, OrderBook, QuoteSource, Result, RetryPolicy, Secret, Symbol, Trade,
+    Error, ErrorKind, OrderBook, OrderUpdate, QuoteSource, Result, RetryPolicy, Secret, Symbol,
+    Trade,
 };
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
@@ -21,9 +22,9 @@ use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::Gap;
 use super::approval::Approver;
 use super::wire::{self, Action, Cipher, Control, Frame, Records};
-use super::{Gap, OrderUpdate};
 use crate::http::duration_millis;
 use crate::kst;
 

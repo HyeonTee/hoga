@@ -9,14 +9,14 @@ use std::str::FromStr;
 
 use hoga_core::jiff::civil::Date;
 use hoga_core::{
-    Amount, Level, OrderBook, Price, Quantity, QuoteSource, Side, Symbol, Trade, Venue,
+    Amount, Level, OrderBook, OrderEvent, OrderKind, OrderUpdate, Price, Quantity, QuoteSource,
+    Side, Symbol, Trade, Venue,
 };
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
-use super::{OrderEvent, OrderUpdate};
 use crate::kst;
-use crate::order::{OrderKind, is_number};
+use crate::order::is_number;
 use crate::wire::Text;
 
 /// The group every registration of hoga belongs to (KIWOOM-RT-13).
@@ -482,19 +482,20 @@ pub(crate) fn order_update(values: &Values<'_>, today: Date) -> Option<OrderUpda
         _ => return None,
     };
     let original = number(904)?;
-    Some(OrderUpdate {
-        order_number: number(9203)?.to_owned(),
-        // With no original order the field is filled with zeros.
-        original: original
-            .bytes()
-            .any(|byte| byte != b'0')
-            .then(|| original.to_owned()),
-        kind,
-        symbol: Symbol::kr(values.get(9001)?).ok()?,
-        side,
-        order_quantity,
-        open_quantity: plain(values.get(902))?,
-        time: kst::at(today, values.get(908)?)?,
-        event,
-    })
+    Some(
+        OrderUpdate::new(
+            number(9203)?.to_owned(),
+            original
+                .bytes()
+                .any(|byte| byte != b'0')
+                .then(|| original.to_owned()),
+            kind,
+            Symbol::kr(values.get(9001)?).ok()?,
+            side,
+            order_quantity,
+            kst::at(today, values.get(908)?)?,
+            event,
+        )
+        .with_open_quantity(plain(values.get(902))?),
+    )
 }

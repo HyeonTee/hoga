@@ -11,11 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use hoga_core::broker::{Registered, SharedKey, SharedRegistry};
-use hoga_core::jiff::Timestamp;
 use hoga_core::realtime::{Publisher, channel};
 use hoga_core::{
-    AccountId, Error, ErrorKind, Mode, OrderBook, Price, Quantity, QuoteSource, Result, Secret,
-    Side, Symbol, TokenKey, Trade, Venue,
+    Error, ErrorKind, Mode, OrderBook, OrderUpdate, QuoteSource, Result, Secret, Symbol, TokenKey,
+    Trade, Venue,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
@@ -28,7 +27,6 @@ use crate::client::Kis;
 use crate::credentials::Keys;
 use crate::environment::Site;
 use crate::http::{HttpConfig, Limiter};
-use crate::order::OrderKind;
 use crate::quote::division;
 
 /// The default number of items a subscription buffers (KIS-RT-30).
@@ -388,6 +386,19 @@ impl Realtime {
     /// symbol if it has one. It is not the account number. One subscription covers every
     /// account of that ID, and it takes one of the 41 places of the connection.
     ///
+    /// KIS sends an acceptance, each fill and a rejection, and no confirmation of an amend or
+    /// a cancel ([`OrderEvent::Confirmed`](crate::OrderEvent::Confirmed) does not occur). An update always has the
+    /// [`account`](OrderUpdate::account) and the [`branch`](OrderUpdate::branch), and never
+    /// the [`open_quantity`](OrderUpdate::open_quantity).
+    ///
+    /// An update holds the account number, so it cannot be serialized (KIS-SERDE-4, ADR-0011):
+    ///
+    /// ```compile_fail
+    /// fn serializable<T: serde::Serialize>() {}
+    ///
+    /// serializable::<hoga_kis::OrderUpdate>();
+    /// ```
+    ///
     /// An update carries a time of day and no date; hoga adds the date on which it arrived, in
     /// Korean time. Updates sent while the connection was down are lost: after
     /// [`Gap::Reconnected`], check the state of open orders with [`KisAccount::orders`](crate::KisAccount::orders).
@@ -524,70 +535,6 @@ impl fmt::Debug for Realtime {
             .field("when_full", &self.shared.when_full)
             .finish()
     }
-}
-
-/// A realtime notice about one of the account's own orders.
-///
-/// The values are exactly what KIS sent, except `time`, whose date hoga adds.
-///
-/// It holds the account number, so it cannot be serialized (KIS-SERDE-4, ADR-0011):
-///
-/// ```compile_fail
-/// fn serializable<T: serde::Serialize>() {}
-///
-/// serializable::<hoga_kis::OrderUpdate>();
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct OrderUpdate {
-    /// The account the order belongs to. Only its last four digits are printed.
-    pub account: AccountId,
-    /// The branch number. Together with the order number it identifies the order, as in
-    /// [`OrderRef`](crate::OrderRef).
-    pub branch: String,
-    /// The order number, padded with leading zeros as the broker wrote it. An amend and a
-    /// cancel have a number of their own.
-    pub order_number: String,
-    /// The number of the order that an amend or a cancel targets.
-    pub original: Option<String>,
-    /// Whether this is about a new order, an amend or a cancel.
-    pub kind: OrderKind,
-    /// The symbol.
-    pub symbol: Symbol,
-    /// Buy or sell.
-    pub side: Side,
-    /// The quantity of the order.
-    pub order_quantity: Quantity,
-    /// The time of the event, to the second. KIS sends the time of day only; the date is the
-    /// one on which the update arrived, in Korean time.
-    pub time: Timestamp,
-    /// What happened.
-    pub event: OrderEvent,
-}
-
-/// What an [`OrderUpdate`] reports.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum OrderEvent {
-    /// The order, amend or cancel was accepted. This is not a fill.
-    Accepted {
-        /// The quantity accepted.
-        quantity: Quantity,
-        /// The price of a limit order or of an amend. `None` for a market order and for a
-        /// cancel.
-        price: Option<Price>,
-    },
-    /// Part or all of the order was filled. One order can be filled in several steps, each
-    /// with an update of its own.
-    Filled {
-        /// The quantity of this fill, not the total so far.
-        quantity: Quantity,
-        /// The price of this fill.
-        price: Price,
-    },
-    /// The order, amend or cancel was rejected.
-    Rejected,
 }
 
 #[cfg(test)]

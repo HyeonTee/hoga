@@ -68,6 +68,7 @@ What must be answered before implementation. This section must be empty when the
 | [core-types.md](core-types.md) | Draft |
 | [core-rate-limiter.md](core-rate-limiter.md) | Draft |
 | [core-portfolio.md](core-portfolio.md) | Implemented |
+| [core-order.md](core-order.md) | Implemented |
 | [kis-portfolio.md](kis-portfolio.md) | Draft |
 | [kis-order.md](kis-order.md) | Draft |
 | [kis-account.md](kis-account.md) | Draft |

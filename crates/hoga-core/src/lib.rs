@@ -28,6 +28,7 @@ mod decimal;
 mod error;
 mod market;
 pub mod mode;
+mod order;
 mod portfolio;
 mod rate;
 pub mod realtime;
@@ -46,6 +47,9 @@ pub use error::{BrokerError, Error, ErrorKind, Result};
 pub use jiff;
 pub use market::{Candle, CandlePeriod, Level, MinuteCandle, OrderBook, Quote, Side, Trade};
 pub use mode::{LiveReadOnly, LiveTrading, Mode, OrdersAllowed, Paper};
+pub use order::{
+    Order, OrderBuilder, OrderEvent, OrderKind, OrderRecord, OrderRef, OrderType, OrderUpdate,
+};
 pub use portfolio::{Balance, BuyingPower, Portfolio, Position};
 pub use rate::{Priority, RateLimit, RateLimiter, WhenLimited};
 pub use retry::RetryPolicy;

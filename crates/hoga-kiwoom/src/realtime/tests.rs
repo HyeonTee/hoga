@@ -12,7 +12,10 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use hoga_core::{BoxFuture, Level, LiveReadOnly, LiveTrading, Paper, PriceChange, RateLimiter};
+use hoga_core::{
+    BoxFuture, Level, LiveReadOnly, LiveTrading, OrderEvent, OrderKind, OrderUpdate, Paper, Price,
+    PriceChange, Quantity, RateLimiter, Side,
+};
 use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -26,6 +29,7 @@ use crate::client::tests::{APP_SECRET, TOKEN, issued, paper};
 use crate::http::test_server::FakeServer;
 use crate::kst;
 use crate::test_log::capture_log;
+use hoga_core::jiff::Timestamp;
 
 /// How every app key of the test clients begins.
 const APP_KEY_PREFIX: &str = "PSclient-test-app-key";
@@ -1881,26 +1885,26 @@ async fn kiwoom_rt_63_an_order_update_is_read_from_its_values() {
     let today = kst::today(Timestamp::now());
     assert_eq!(
         first,
-        OrderUpdate {
-            order_number: "0000101".to_owned(),
-            original: None,
-            kind: OrderKind::New,
-            symbol: samsung(),
-            side: Side::Buy,
-            order_quantity: number("3"),
-            open_quantity: number("3"),
-            time: kst::at(today, "093657").unwrap(),
-            event: OrderEvent::Accepted {
+        OrderUpdate::new(
+            "0000101".to_owned(),
+            None,
+            OrderKind::New,
+            samsung(),
+            Side::Buy,
+            number("3"),
+            kst::at(today, "093657").unwrap(),
+            OrderEvent::Accepted {
                 quantity: number("3"),
                 price: Some(won("165200")),
-            },
-        }
+            }
+        )
+        .with_open_quantity(number("3"))
     );
     let amend = data(next(&mut updates).await);
     assert_eq!(amend.order_number, "0000102");
     assert_eq!(amend.original.as_deref(), Some("0000101"));
     assert_eq!((amend.kind, amend.side), (OrderKind::Amend, Side::Sell));
-    assert_eq!(amend.open_quantity, number("2"));
+    assert_eq!(amend.open_quantity, Some(number("2")));
     let cancel = data(next(&mut updates).await);
     assert_eq!((cancel.kind, cancel.side), (OrderKind::Cancel, Side::Buy));
 }
@@ -2069,8 +2073,9 @@ async fn kiwoom_rt_67_updates_are_plain_values_without_the_account() {
 
     let update = data(next(&mut updates).await);
     assert!(matches!(next(&mut updates).await, Update::Gap(_)));
-    let json = serde_json::to_string(&update).unwrap();
-    for text in [format!("{update:?}"), json, log.text()] {
+    assert_eq!(update.account, None);
+    assert_eq!(update.branch, None);
+    for text in [format!("{update:?}"), log.text()] {
         assert!(!text.contains("9876543210"), "{text}");
     }
 }
@@ -2123,10 +2128,10 @@ async fn kiwoom_rt_69_the_order_an_amend_took_is_delivered_with_nothing_open() {
     assert!(matches!(accepted.event, OrderEvent::Accepted { .. }));
     let confirmed = data(next(&mut updates).await);
     assert!(matches!(confirmed.event, OrderEvent::Confirmed { .. }));
-    assert_eq!(confirmed.open_quantity, number("3"));
+    assert_eq!(confirmed.open_quantity, Some(number("3")));
     let original = data(next(&mut updates).await);
     assert_eq!(original.order_number, "0000101");
     assert!(matches!(original.event, OrderEvent::Accepted { .. }));
-    assert_eq!(original.open_quantity, number("0"));
+    assert_eq!(original.open_quantity, Some(number("0")));
     assert!(original.time < confirmed.time);
 }

@@ -5,7 +5,10 @@
 
 use std::time::Duration;
 
-use hoga_core::{AccountId, LiveReadOnly, LiveTrading, Paper, RateLimiter, Routing, Venue};
+use hoga_core::{
+    AccountId, Amount, LiveReadOnly, LiveTrading, Order, OrderKind, OrderRecord, OrderRef, Paper,
+    Quantity, RateLimiter, Routing, Venue,
+};
 use serde_json::{Value, json};
 
 use super::*;
@@ -311,7 +314,7 @@ async fn kis_order_53_a_row_is_read_into_a_record() {
 
     let resting = &records[1];
     assert_eq!(resting.order.symbol(), samsung());
-    assert_eq!(resting.order.branch(), "00950");
+    assert_eq!(resting.order.branch(), Some("00950"));
     assert_eq!(resting.order.number(), "0000000001");
     assert_eq!(resting.original, None);
     // 09:11:53 Korean time (KST).
@@ -323,16 +326,16 @@ async fn kis_order_53_a_row_is_read_into_a_record() {
     assert_eq!(resting.price, Some(Price::from(124_700_u32)));
     assert_eq!(resting.filled_quantity, Quantity::from(0_u32));
     assert_eq!(resting.average_fill_price, None);
-    assert_eq!(resting.filled_amount, Amount::from(0_i64));
+    assert_eq!(resting.filled_amount, Some(Amount::from(0_i64)));
     assert_eq!(resting.remaining_quantity, Quantity::from(3_u32));
-    assert_eq!(resting.canceled_quantity, Quantity::from(0_u32));
-    assert_eq!(resting.rejected_quantity, Quantity::from(0_u32));
+    assert_eq!(resting.canceled_quantity, Some(Quantity::from(0_u32)));
+    assert_eq!(resting.rejected_quantity, Some(Quantity::from(0_u32)));
 
     let filled = &records[0];
     assert_eq!(filled.price, None);
     assert_eq!(filled.filled_quantity, Quantity::from(1_u32));
     assert_eq!(filled.average_fill_price, Some(Price::from(178_500_u32)));
-    assert_eq!(filled.filled_amount, Amount::from(178_500_i64));
+    assert_eq!(filled.filled_amount, Some(Amount::from(178_500_i64)));
     assert_eq!(filled.remaining_quantity, Quantity::from(0_u32));
 }
 
@@ -412,7 +415,7 @@ async fn kis_order_54_amendments_and_cancellations_point_at_their_original() {
         ]
     );
     assert_eq!(records[0].price, None);
-    assert_eq!(records[1].canceled_quantity, Quantity::from(3_u32));
+    assert_eq!(records[1].canceled_quantity, Some(Quantity::from(3_u32)));
 }
 
 #[tokio::test]
@@ -562,7 +565,10 @@ async fn kis_order_57_numbers_keep_every_digit() {
         "178500.1234"
     );
     // An f64 cannot hold this value.
-    assert_eq!(records[0].filled_amount.to_string(), "900719925474099312");
+    assert_eq!(
+        records[0].filled_amount.map(|amount| amount.to_string()),
+        Some("900719925474099312".to_owned())
+    );
 }
 
 #[tokio::test]
@@ -673,7 +679,10 @@ async fn kis_order_60_an_unknown_outcome_says_when_the_order_was_sent() {
     );
     let server = FakeServer::start().await;
     let kis = client(&server, [Reply::Close, accepted_without_numbers, refused]).await;
-    let placed = OrderRef::new(samsung(), "00950", "0000000001", Routing::default()).unwrap();
+    let placed = OrderRef::new(samsung(), "0000000001", Routing::default())
+        .unwrap()
+        .with_branch("00950")
+        .unwrap();
     let before = Timestamp::now();
 
     let cut = kis

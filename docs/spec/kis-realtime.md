@@ -69,26 +69,9 @@ impl Realtime {
     pub async fn order_updates(&self, hts_id: &str) -> Result<Subscription<OrderUpdate>>;
 }
 
-#[non_exhaustive]
-pub struct OrderUpdate {
-    pub account: AccountId,
-    pub branch: String,
-    pub order_number: String,
-    pub original: Option<String>,
-    pub kind: OrderKind,
-    pub symbol: Symbol,
-    pub side: Side,
-    pub order_quantity: Quantity,
-    pub time: Timestamp,
-    pub event: OrderEvent,
-}
-
-#[non_exhaustive]
-pub enum OrderEvent {
-    Accepted { quantity: Quantity, price: Option<Price> },
-    Filled { quantity: Quantity, price: Price },
-    Rejected,
-}
+// `OrderUpdate` and `OrderEvent` are defined in hoga-core (core-order) and re-exported.
+// From KIS, `account` and `branch` are always Some, `open_quantity` is always None, and the
+// event `Confirmed` does not occur.
 
 // `Subscription`, `Update`, `Gap` and `WhenFull` are those of hoga-core (core-realtime),
 // re-exported.
@@ -244,7 +227,7 @@ pub struct Trade {
 - **KIS-RT-64**: `event` follows positions 12 and 13. `0` and `1` is `Accepted`, with the quantity at 9 and the price at 10, where a price of 0 (a market order, a cancel) is `None`. `0` and `2` is `Filled`, with the quantity and the price of that fill; a fill without a price is unreadable. `1` at 12 is `Rejected`; this value comes from the official description and has not been measured. Any other combination is unreadable.
 - **KIS-RT-65**: The record carries no date. `time` is the time of day at 11 on the date, in Korean time, on which hoga received the record.
 - **KIS-RT-66**: Every record of the `tr_id` goes to the one subscription, in the order received; order updates are not divided by symbol or account.
-- **KIS-RT-67**: `OrderUpdate` and `OrderEvent` are `Clone`, `Debug`, `PartialEq`, `Eq` and `#[non_exhaustive]`. The `Debug` output of `OrderUpdate` shows only the last four digits of the account (ADR-0011).
+- **KIS-RT-67**: `OrderUpdate` and `OrderEvent` are `Clone`, `Debug`, `PartialEq`, `Eq` and `#[non_exhaustive]`. The `Debug` output of `OrderUpdate` shows only the last four digits of the account (ADR-0011). `account` and `branch` are always `Some`, and `open_quantity` is `None`.
 - **KIS-RT-68**: After a reconnection the subscription to order updates is made again like the others (KIS-RT-42), its records are decrypted with the key of the new answer, and it receives `Gap::Reconnected`. Updates sent while the connection was down are lost; the state of open orders is found with `orders()`.
 
 ## Errors

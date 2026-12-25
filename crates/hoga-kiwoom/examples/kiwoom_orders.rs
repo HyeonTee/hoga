@@ -35,7 +35,7 @@ async fn main() -> hoga_kiwoom::Result<()> {
             record.quantity,
             record.price,
             record.filled_quantity,
-            record.fill_price,
+            record.average_fill_price,
             record.remaining_quantity,
             record.original,
         );

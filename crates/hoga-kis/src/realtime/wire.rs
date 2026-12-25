@@ -8,12 +8,13 @@ use aes::cipher::{BlockModeDecrypt, KeyIvInit};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use hoga_core::jiff::civil::Date;
-use hoga_core::{Level, OrderBook, Price, Quantity, QuoteSource, Side, Symbol, Trade};
+use hoga_core::{
+    Level, OrderBook, OrderEvent, OrderKind, OrderUpdate, Price, Quantity, QuoteSource, Side,
+    Symbol, Trade,
+};
 use serde::{Deserialize, Serialize};
 
-use super::{OrderEvent, OrderUpdate};
 use crate::kst;
-use crate::order::OrderKind;
 
 /// The fewest fields a trade record can have: the business date is at position 33.
 const TRADE_FIELDS: usize = 34;
@@ -196,27 +197,30 @@ pub(crate) fn order_update(record: &[&str], today: Date) -> Option<OrderUpdate> 
         _ => return None,
     };
     let original = *record.get(3)?;
-    Some(OrderUpdate {
-        // KIS writes the account as 10 digits: the number and the product code.
-        account: record
-            .get(1)
-            .filter(|text| kst::digits(text, 10))?
-            .parse()
-            .ok()?,
-        branch: number(15)?.to_owned(),
-        order_number: number(2)?.to_owned(),
-        original: if original.is_empty() {
-            None
-        } else {
-            Some(number(3)?.to_owned())
-        },
-        kind,
-        symbol: Symbol::kr(record.get(8)?).ok()?,
-        side,
-        order_quantity: record.get(16)?.parse().ok()?,
-        time: kst::timestamp(today, record.get(11)?)?,
-        event,
-    })
+    Some(
+        OrderUpdate::new(
+            number(2)?.to_owned(),
+            if original.is_empty() {
+                None
+            } else {
+                Some(number(3)?.to_owned())
+            },
+            kind,
+            Symbol::kr(record.get(8)?).ok()?,
+            side,
+            record.get(16)?.parse().ok()?,
+            kst::timestamp(today, record.get(11)?)?,
+            event,
+        )
+        .with_account(
+            record
+                .get(1)
+                .filter(|text| kst::digits(text, 10))?
+                .parse()
+                .ok()?,
+        )
+        .with_branch(number(15)?.to_owned()),
+    )
 }
 
 /// A subscription or unsubscription message (KIS-RT-13).

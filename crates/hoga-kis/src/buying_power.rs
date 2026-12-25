@@ -2,13 +2,13 @@
 
 use std::str::FromStr;
 
-use hoga_core::{BuyingPower, Error, ErrorKind, Market, Mode, Price, Result, Symbol};
+use hoga_core::{BuyingPower, Error, ErrorKind, Market, Mode, OrderType, Price, Result, Symbol};
 use serde::Deserialize;
 
 use crate::account::KisAccount;
 use crate::environment::Site;
 use crate::http::{Query, Request};
-use crate::order::{OrderType, plain};
+use crate::order::plain;
 use crate::wire::{Object, Text};
 
 const PATH: &str = "/uapi/domestic-stock/v1/trading/inquire-psbl-order";
@@ -92,6 +92,13 @@ fn request(
             ("00", plain(price.as_decimal()))
         }
         OrderType::Market => ("01", "0".to_owned()),
+        // Order types can grow. An unknown one is not sent.
+        _ => {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "this version of hoga-kis does not know this order type",
+            ));
+        }
     };
     Ok(Request::get(PATH, tr_id)
         .param("CANO", number)

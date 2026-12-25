@@ -8,7 +8,8 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use hoga_core::{
-    AccountId, Amount, BuyingPower, LiveReadOnly, LiveTrading, Paper, Quantity, RateLimiter,
+    AccountId, Amount, BuyingPower, LiveReadOnly, LiveTrading, OrderType, Paper, Quantity,
+    RateLimiter,
 };
 use serde_json::{Value, json};
 
