@@ -39,6 +39,7 @@ impl<M: Mode> Kis<M> {
     pub async fn order_book_on(&self, symbol: Symbol, source: impl Into<QuoteSource>) -> Result<OrderBook>;
 }
 
+// Defined in hoga-core (core-market) and re-exported.
 #[non_exhaustive]
 pub struct OrderBook {
     pub symbol: Symbol,

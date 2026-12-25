@@ -8,13 +8,12 @@ use aes::cipher::{BlockModeDecrypt, KeyIvInit};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use hoga_core::jiff::civil::Date;
-use hoga_core::{Price, Quantity, QuoteSource, Symbol};
+use hoga_core::{Level, OrderBook, Price, Quantity, QuoteSource, Side, Symbol, Trade};
 use serde::{Deserialize, Serialize};
 
-use super::{OrderEvent, OrderUpdate, Trade};
+use super::{OrderEvent, OrderUpdate};
 use crate::kst;
-use crate::order::{OrderKind, Side};
-use crate::order_book::{Level, OrderBook};
+use crate::order::OrderKind;
 
 /// The fewest fields a trade record can have: the business date is at position 33.
 const TRADE_FIELDS: usize = 34;
@@ -114,17 +113,17 @@ pub(crate) fn trade(record: &[&str], symbol: Symbol, source: QuoteSource) -> Opt
         return None;
     }
     let date = kst::date(record.get(33)?)?;
-    Some(Trade {
+    Some(Trade::new(
         symbol,
         source,
-        time: kst::timestamp(date, record.get(1)?)?,
-        price: record.get(2)?.parse().ok()?,
-        change: record.get(4)?.parse().ok()?,
-        change_rate: record.get(5)?.parse().ok()?,
-        quantity: record.get(12)?.parse().ok()?,
-        volume: record.get(13)?.parse().ok()?,
-        turnover: record.get(14)?.parse().ok()?,
-    })
+        kst::timestamp(date, record.get(1)?)?,
+        record.get(2)?.parse().ok()?,
+        record.get(12)?.parse().ok()?,
+        record.get(4)?.parse().ok()?,
+        record.get(5)?.parse().ok()?,
+        record.get(13)?.parse().ok()?,
+        record.get(14)?.parse().ok()?,
+    ))
 }
 
 /// Reads an order book record (KIS-RT-22).
@@ -143,19 +142,19 @@ pub(crate) fn order_book(
             let quantity: Quantity = record.get(quantities.checked_add(level)?)?.parse().ok()?;
             // A level with a price of 0 holds no order (KIS-BOOK-12).
             if !price.as_decimal().is_zero() {
-                levels.push(Level { price, quantity });
+                levels.push(Level::new(price, quantity));
             }
         }
         Some(levels)
     };
-    Some(OrderBook {
+    Some(OrderBook::new(
         symbol,
         source,
-        asks: side(3, 23)?,
-        bids: side(13, 33)?,
-        total_ask_quantity: record.get(43)?.parse().ok()?,
-        total_bid_quantity: record.get(44)?.parse().ok()?,
-    })
+        side(3, 23)?,
+        side(13, 33)?,
+        record.get(43)?.parse().ok()?,
+        record.get(44)?.parse().ok()?,
+    ))
 }
 
 /// The fewest fields an order update can have: the order quantity is at position 16.

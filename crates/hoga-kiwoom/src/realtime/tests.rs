@@ -12,7 +12,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use hoga_core::{BoxFuture, LiveReadOnly, LiveTrading, Paper, RateLimiter};
+use hoga_core::{BoxFuture, Level, LiveReadOnly, LiveTrading, Paper, PriceChange, RateLimiter};
 use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -25,7 +25,6 @@ use super::*;
 use crate::client::tests::{APP_SECRET, TOKEN, issued, paper};
 use crate::http::test_server::FakeServer;
 use crate::kst;
-use crate::order_book::Level;
 use crate::test_log::capture_log;
 
 /// How every app key of the test clients begins.
@@ -1124,24 +1123,24 @@ async fn kiwoom_rt_21_a_trade_entry_is_read_from_its_values() {
     let sold = data(next(&mut trades).await);
     assert_eq!(
         sold,
-        Trade {
-            symbol: samsung(),
-            source: QuoteSource::Consolidated,
-            venue: Venue::Nxt,
-            time: kst::at(today, "170641").unwrap(),
-            price: "181400".parse().unwrap(),
-            quantity: "12".parse().unwrap(),
-            side: Some(Side::Sell),
-            change: "2500".parse().unwrap(),
-            change_rate: "1.40".parse().unwrap(),
-            volume: "15572032".parse().unwrap(),
-            turnover: "2829914000000".parse().unwrap(),
-        }
+        Trade::new(
+            samsung(),
+            QuoteSource::Consolidated,
+            kst::at(today, "170641").unwrap(),
+            "181400".parse().unwrap(),
+            "12".parse().unwrap(),
+            "2500".parse().unwrap(),
+            "1.40".parse().unwrap(),
+            "15572032".parse().unwrap(),
+            "2829914000000".parse().unwrap()
+        )
+        .with_venue(Venue::Nxt)
+        .with_side(Side::Sell)
     );
     let bought = data(next(&mut trades).await);
     assert_eq!(
         (bought.side, bought.venue, bought.price.to_string().as_str()),
-        (Some(Side::Buy), Venue::Krx, "181500")
+        (Some(Side::Buy), Some(Venue::Krx), "181500")
     );
     let unsigned = data(next(&mut trades).await);
     assert_eq!(
@@ -1154,10 +1153,8 @@ async fn kiwoom_rt_21_a_trade_entry_is_read_from_its_values() {
 async fn kiwoom_rt_22_an_order_book_entry_is_read_from_its_values() {
     let mut fixture = connected().await;
     let mut books = fixture.order_books(&[samsung()]).await;
-    let level = |price: &str, quantity: &str| Level {
-        price: price.parse().unwrap(),
-        quantity: quantity.parse().unwrap(),
-    };
+    let level =
+        |price: &str, quantity: &str| Level::new(price.parse().unwrap(), quantity.parse().unwrap());
 
     fixture
         .conn
@@ -1166,23 +1163,22 @@ async fn kiwoom_rt_22_an_order_book_entry_is_read_from_its_values() {
 
     assert_eq!(
         data(next(&mut books).await),
-        OrderBook {
-            symbol: samsung(),
-            source: Venue::Krx.into(),
-            // The seven levels with a price of 0 are left out.
-            asks: vec![
+        OrderBook::new(
+            samsung(),
+            Venue::Krx.into(),
+            vec![
                 level("181500", "10"),
                 level("181600", "11"),
                 level("181700", "12")
             ],
-            bids: vec![
+            vec![
                 level("181400", "20"),
                 level("181300", "21"),
                 level("181200", "22")
             ],
-            total_ask_quantity: "33".parse().unwrap(),
-            total_bid_quantity: "63".parse().unwrap(),
-        }
+            "33".parse().unwrap(),
+            "63".parse().unwrap()
+        )
     );
 }
 

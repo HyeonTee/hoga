@@ -27,7 +27,7 @@ Does not cover:
 - The response fields other than the 10 about price and trading (PER, 250-day high, market capitalization and so on). These are left for a separate Kiwoom-specific query.
 - Overseas stocks.
 
-Following ADR-0002, `Quote` lives in `hoga-kiwoom` for now, next to the `Quote` of `hoga-kis`. The two are the same except that this one has no `turnover`, which Kiwoom's response does not carry. The overlapping parts move up to `hoga-core` when the common interface is extracted.
+`Quote` is the common type of `hoga-core` ([core-market](core-market.md)). Kiwoom's response does not carry the cumulative turnover, so `turnover` is always `None`.
 
 ## Public API
 
@@ -40,6 +40,7 @@ impl<M: Mode> Kiwoom<M> {
     pub async fn quote_on(&self, symbol: Symbol, source: impl Into<QuoteSource>) -> Result<Quote>;
 }
 
+// Defined in hoga-core (core-market) and re-exported.
 #[non_exhaustive]
 pub struct Quote {
     pub symbol: Symbol,
@@ -54,6 +55,7 @@ pub struct Quote {
     pub upper_limit: Price,       // upper price limit
     pub lower_limit: Price,       // lower price limit
     pub volume: Quantity,         // cumulative volume
+    pub turnover: Option<Amount>, // always None: Kiwoom does not give it
 }
 ```
 
@@ -117,7 +119,7 @@ pub struct Quote {
 - **Symbol with a price of 0**: If the symbol code is present, a `Quote` is returned even when the values are 0. How a symbol looks before the market opens or while trading is halted has not been measured yet.
 - **Time of the quote**: The response carries no reference time, so `Quote` has none either. A caller that needs the time of receipt measures it itself.
 - **Prices of the consolidated quote**: `price`, `open` and the like hold the values Kiwoom computed on a consolidated basis, as is. `volume` was measured to be close to the sum of the two venues (the three calls were made 1.3 seconds apart).
-- **No turnover**: The response has no cumulative turnover, so `Quote` has no such field. hoga does not derive it from other values.
+- **No turnover**: The response has no cumulative turnover, so `Quote::turnover` is `None`. hoga does not derive it from other values.
 - **A price equal to the previous close**: It carries no prefix (`base_pric` and, in the measured response, `high_pric`).
 - **Base price**: The price from which the change from the previous close is computed. It is usually the previous close, but on days such as an ex-rights date it is an adjusted value. This is why the field is not named `previous_close`.
 - **`price - base_price` and `change`**: hoga does not check that the two are equal. It passes on the broker's values as is.
@@ -130,4 +132,3 @@ A fake server tests the shape of the request and the decoding of the response. T
 
 - How the response differs outside market hours, during a trading halt, and on the first day of listing. `exp_cntr_pric` (expected price) was empty during market hours.
 - Whether `pre_sig` (`1` upper limit, `2` up, `3` unchanged, `4` lower limit, `5` down) is worth carrying in `Quote`.
-- How `turnover` is handled when `Quote` moves to `hoga-core`: an optional field, or left out of the common type.

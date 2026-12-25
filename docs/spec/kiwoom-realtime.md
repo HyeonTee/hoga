@@ -86,11 +86,12 @@ pub enum Gap {
     Unreadable { count: u64 },
 }
 
+// Defined in hoga-core (core-market) and re-exported.
 #[non_exhaustive]
 pub struct Trade {
     pub symbol: Symbol,
     pub source: QuoteSource,
-    pub venue: Venue,             // where this trade happened
+    pub venue: Option<Venue>,     // where this trade happened; always Some
     pub time: Timestamp,          // when the trade happened
     pub price: Price,
     pub quantity: Quantity,       // quantity of this trade

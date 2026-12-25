@@ -4,7 +4,7 @@ use hoga_core::broker::ErrorExt;
 use hoga_core::jiff::Timestamp;
 use hoga_core::rust_decimal::Decimal;
 use hoga_core::{
-    Error, ErrorKind, Market, OrdersAllowed, Price, Quantity, Result, Routing, Symbol, Venue,
+    Error, ErrorKind, Market, OrdersAllowed, Price, Quantity, Result, Routing, Side, Symbol, Venue,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,18 +20,6 @@ const BUY_API_ID: &str = "kt10000";
 const SELL_API_ID: &str = "kt10001";
 const AMEND_API_ID: &str = "kt10002";
 const CANCEL_API_ID: &str = "kt10003";
-
-/// The side of an order.
-///
-/// Buy and sell are the only sides, and no more will be added (KIWOOM-ORDER-6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Side {
-    /// Buy.
-    Buy,
-    /// Sell.
-    Sell,
-}
 
 /// The type of an order.
 ///

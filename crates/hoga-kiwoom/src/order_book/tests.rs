@@ -3,7 +3,7 @@
 //!
 //! The fixtures follow responses received from the paper server on 2026-12-22.
 
-use hoga_core::{ErrorKind, LiveReadOnly, LiveTrading, Paper, RateLimiter};
+use hoga_core::{ErrorKind, LiveReadOnly, LiveTrading, Paper, Price, Quantity, RateLimiter};
 use serde_json::{Map, Value, json};
 
 use super::*;

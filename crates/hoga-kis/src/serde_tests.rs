@@ -2,14 +2,14 @@
 
 use hoga_core::jiff::Timestamp;
 use hoga_core::jiff::civil::date;
-use hoga_core::{Amount, Percent, Price, PriceChange, Quantity, QuoteSource, Symbol, Venue};
+use hoga_core::{
+    Amount, Candle, CandlePeriod, Level, MinuteCandle, OrderBook, Percent, Price, PriceChange,
+    Quantity, Quote, QuoteSource, Side, Symbol, Trade, Venue,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::{
-    Balance, BuyingPower, Candle, CandlePeriod, Gap, Level, MarketDay, MinuteCandle, OrderBook,
-    OrderEvent, OrderKind, Position, Quote, Side, Trade, Update,
-};
+use crate::{Balance, BuyingPower, Gap, MarketDay, OrderEvent, OrderKind, Position, Update};
 
 fn samsung() -> Symbol {
     Symbol::kr("005930").unwrap()
@@ -20,36 +20,36 @@ fn value(item: &impl Serialize) -> Value {
 }
 
 fn trade() -> Trade {
-    Trade {
-        symbol: samsung(),
-        source: QuoteSource::Consolidated,
-        time: "2026-12-22T00:30:05Z".parse().unwrap(),
-        price: Price::from(70_000_u32),
-        quantity: Quantity::from(3_u32),
-        change: PriceChange::from(-500_i32),
-        change_rate: "-0.71".parse().unwrap(),
-        volume: Quantity::from(1_000_u32),
-        turnover: Amount::from(70_000_000_i64),
-    }
+    Trade::new(
+        samsung(),
+        QuoteSource::Consolidated,
+        "2026-12-22T00:30:05Z".parse().unwrap(),
+        Price::from(70_000_u32),
+        Quantity::from(3_u32),
+        PriceChange::from(-500_i32),
+        "-0.71".parse().unwrap(),
+        Quantity::from(1_000_u32),
+        Amount::from(70_000_000_i64),
+    )
 }
 
 #[test]
 fn kis_serde_1_values_serialize_with_their_field_names() {
-    let quote = Quote {
-        symbol: samsung(),
-        source: QuoteSource::Venue(Venue::Krx),
-        price: Price::from(70_000_u32),
-        change: PriceChange::from(-500_i32),
-        change_rate: "-0.71".parse().unwrap(),
-        open: Price::from(70_400_u32),
-        high: Price::from(70_900_u32),
-        low: Price::from(69_800_u32),
-        base_price: Price::from(70_500_u32),
-        upper_limit: Price::from(91_600_u32),
-        lower_limit: Price::from(49_400_u32),
-        volume: Quantity::from(1_000_u32),
-        turnover: Amount::from(70_000_000_i64),
-    };
+    let quote = Quote::new(
+        samsung(),
+        QuoteSource::Venue(Venue::Krx),
+        Price::from(70_000_u32),
+        PriceChange::from(-500_i32),
+        "-0.71".parse().unwrap(),
+        Price::from(70_400_u32),
+        Price::from(70_900_u32),
+        Price::from(69_800_u32),
+        Price::from(70_500_u32),
+        Price::from(91_600_u32),
+        Price::from(49_400_u32),
+        Quantity::from(1_000_u32),
+    )
+    .with_turnover(Amount::from(70_000_000_i64));
     assert_eq!(
         value(&quote),
         json!({
@@ -69,18 +69,15 @@ fn kis_serde_1_values_serialize_with_their_field_names() {
         })
     );
 
-    let level = Level {
-        price: Price::from(70_100_u32),
-        quantity: Quantity::from(12_u32),
-    };
-    let book = OrderBook {
-        symbol: samsung(),
-        source: QuoteSource::Venue(Venue::Nxt),
-        asks: vec![level],
-        bids: Vec::new(),
-        total_ask_quantity: Quantity::from(12_u32),
-        total_bid_quantity: Quantity::ZERO,
-    };
+    let level = Level::new(Price::from(70_100_u32), Quantity::from(12_u32));
+    let book = OrderBook::new(
+        samsung(),
+        QuoteSource::Venue(Venue::Nxt),
+        vec![level],
+        Vec::new(),
+        Quantity::from(12_u32),
+        Quantity::ZERO,
+    );
     assert_eq!(
         value(&book),
         json!({
@@ -145,15 +142,15 @@ fn kis_serde_1_values_serialize_with_their_field_names() {
 
 #[test]
 fn kis_serde_2_dates_and_times_serialize_as_iso_8601_text() {
-    let candle = Candle {
-        date: date(2026, 12, 22),
-        open: Price::from(1_u32),
-        high: Price::from(3_u32),
-        low: Price::from(1_u32),
-        close: Price::from(2_u32),
-        volume: Quantity::from(10_u32),
-        turnover: Amount::from(20_i32),
-    };
+    let candle = Candle::new(
+        date(2026, 12, 22),
+        Price::from(1_u32),
+        Price::from(3_u32),
+        Price::from(1_u32),
+        Price::from(2_u32),
+        Quantity::from(10_u32),
+        Amount::from(20_i32),
+    );
     assert_eq!(
         value(&candle),
         json!({
@@ -168,14 +165,14 @@ fn kis_serde_2_dates_and_times_serialize_as_iso_8601_text() {
     );
 
     let start: Timestamp = "2026-12-22T00:30:00Z".parse().unwrap();
-    let minute = MinuteCandle {
+    let minute = MinuteCandle::new(
         start,
-        open: Price::from(1_u32),
-        high: Price::from(3_u32),
-        low: Price::from(1_u32),
-        close: Price::from(2_u32),
-        volume: Quantity::from(10_u32),
-    };
+        Price::from(1_u32),
+        Price::from(3_u32),
+        Price::from(1_u32),
+        Price::from(2_u32),
+        Quantity::from(10_u32),
+    );
     assert_eq!(value(&minute)["start"], json!("2026-12-22T00:30:00Z"));
 
     let day = MarketDay {
@@ -218,9 +215,11 @@ fn kis_serde_5_updates_and_events_name_their_variant() {
             "data": {
                 "symbol": "KR:005930",
                 "source": "consolidated",
+                "venue": null,
                 "time": "2026-12-22T00:30:05Z",
                 "price": "70000",
                 "quantity": "3",
+                "side": null,
                 "change": "-500",
                 "change_rate": "-0.71",
                 "volume": "1000",

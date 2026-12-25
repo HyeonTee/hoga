@@ -26,6 +26,7 @@ mod account;
 pub mod broker;
 mod decimal;
 mod error;
+mod market;
 pub mod mode;
 mod rate;
 pub mod realtime;
@@ -42,6 +43,7 @@ pub use decimal::{Amount, Percent, Price, PriceChange, Quantity};
 pub use error::{BrokerError, Error, ErrorKind, Result};
 /// `jiff`, used for the expiry time of a [`StoredToken`] (ADR-0015).
 pub use jiff;
+pub use market::{Candle, CandlePeriod, Level, MinuteCandle, OrderBook, Quote, Side, Trade};
 pub use mode::{LiveReadOnly, LiveTrading, Mode, OrdersAllowed, Paper};
 pub use rate::{Priority, RateLimit, RateLimiter, WhenLimited};
 pub use retry::RetryPolicy;

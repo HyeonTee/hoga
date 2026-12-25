@@ -14,8 +14,8 @@ use hoga_core::broker::{Registered, SharedKey, SharedRegistry};
 use hoga_core::jiff::Timestamp;
 use hoga_core::realtime::{Publisher, channel};
 use hoga_core::{
-    AccountId, Amount, Error, ErrorKind, Mode, Percent, Price, PriceChange, Quantity, QuoteSource,
-    Result, Secret, Symbol, TokenKey, Venue,
+    AccountId, Error, ErrorKind, Mode, OrderBook, Price, Quantity, QuoteSource, Result, Secret,
+    Side, Symbol, TokenKey, Trade, Venue,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
@@ -28,8 +28,7 @@ use crate::client::Kis;
 use crate::credentials::Keys;
 use crate::environment::Site;
 use crate::http::{HttpConfig, Limiter};
-use crate::order::{OrderKind, Side};
-use crate::order_book::OrderBook;
+use crate::order::OrderKind;
 use crate::quote::division;
 
 /// The default number of items a subscription buffers (KIS-RT-30).
@@ -319,6 +318,9 @@ impl Realtime {
     /// The subscription yields one item per trade. KIS accepts a symbol that does not exist and
     /// simply sends nothing for it.
     ///
+    /// The values of a [`Trade`] are exactly what KIS sent. KIS does not say on which venue a
+    /// trade happened or which side took it, so [`Trade::venue`] and [`Trade::side`] are `None`.
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidRequest`] if `symbols` is empty, if a subscription of this
@@ -522,32 +524,6 @@ impl fmt::Debug for Realtime {
             .field("when_full", &self.shared.when_full)
             .finish()
     }
-}
-
-/// One trade, as it happened.
-///
-/// The values are exactly what KIS sent.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Trade {
-    /// The symbol.
-    pub symbol: Symbol,
-    /// The quote source of the subscription: one venue, or consolidated.
-    pub source: QuoteSource,
-    /// When the trade happened, to the second.
-    pub time: Timestamp,
-    /// The price of the trade.
-    pub price: Price,
-    /// The quantity of the trade.
-    pub quantity: Quantity,
-    /// Change from the previous close. Negative when the price fell.
-    pub change: PriceChange,
-    /// Change rate. `3.91` means 3.91%.
-    pub change_rate: Percent,
-    /// Cumulative volume of the day, including this trade.
-    pub volume: Quantity,
-    /// Cumulative turnover of the day, including this trade.
-    pub turnover: Amount,
 }
 
 /// A realtime notice about one of the account's own orders.

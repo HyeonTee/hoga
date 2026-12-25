@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use hoga_core::{LiveReadOnly, LiveTrading, Paper, RateLimiter};
+use hoga_core::{LiveReadOnly, LiveTrading, Paper, Quantity, RateLimiter};
 use serde_json::{Value, json};
 
 use super::*;
@@ -141,10 +141,7 @@ fn without(mut output: Value, name: &str) -> Value {
 }
 
 fn level(price: u32, quantity: u32) -> Level {
-    Level {
-        price: Price::from(price),
-        quantity: Quantity::from(quantity),
-    }
+    Level::new(Price::from(price), Quantity::from(quantity))
 }
 
 // ---- Requests ----

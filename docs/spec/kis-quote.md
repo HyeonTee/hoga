@@ -38,6 +38,7 @@ impl<M: Mode> Kis<M> {
     pub async fn quote_on(&self, symbol: Symbol, source: impl Into<QuoteSource>) -> Result<Quote>;
 }
 
+// Defined in hoga-core (core-market) and re-exported.
 #[non_exhaustive]
 pub struct Quote {
     pub symbol: Symbol,
@@ -52,7 +53,7 @@ pub struct Quote {
     pub upper_limit: Price,       // upper price limit
     pub lower_limit: Price,       // lower price limit
     pub volume: Quantity,         // cumulative volume
-    pub turnover: Amount,         // cumulative turnover
+    pub turnover: Option<Amount>, // cumulative turnover; KIS always gives it
 }
 ```
 
@@ -83,7 +84,7 @@ pub struct Quote {
   | `upper_limit` | `stck_mxpr` | `Price` |
   | `lower_limit` | `stck_llam` | `Price` |
   | `volume` | `acml_vol` | `Quantity` |
-  | `turnover` | `acml_tr_pbmn` | `Amount` |
+  | `turnover` | `acml_tr_pbmn` | `Amount`, always `Some` |
 
 - **KIS-QUOTE-11**: Values are converted from the string straight to a decimal type. They do not pass through floating point (ADR-0005).
 - **KIS-QUOTE-12**: The sign of `change` follows the sign of `prdy_vrss`. `prdy_vrss_sign` is not read.

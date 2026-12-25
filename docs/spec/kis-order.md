@@ -34,7 +34,7 @@ Following ADR-0002, the order and response types live in `hoga-kis` for now. Onc
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Side { Buy, Sell }
+pub enum Side { Buy, Sell }   // defined in hoga-core (core-market), re-exported
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]

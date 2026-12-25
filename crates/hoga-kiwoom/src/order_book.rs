@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 
 #[cfg(doc)]
 use hoga_core::ErrorKind;
-use hoga_core::{Mode, Price, Quantity, QuoteSource, Result, Symbol, Venue};
+use hoga_core::{Level, Mode, OrderBook, QuoteSource, Result, Symbol, Venue};
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 
@@ -24,40 +24,6 @@ const DEPTH: usize = 10;
 /// The level numbers as they appear in field names. The best level has its own field names
 /// and no number.
 const LEVEL_NUMBERS: [&str; DEPTH] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
-
-/// The order book of one symbol: the orders waiting at each price.
-///
-/// The values are what Kiwoom Securities sent, with the direction prefix of each price
-/// dropped. This type carries no time: the response has only a time of day, without a date.
-///
-/// hoga does not check that the best bid is below the best ask. During a call auction the two
-/// can cross.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct OrderBook {
-    /// The symbol that was queried.
-    pub symbol: Symbol,
-    /// The quote source that was queried: one venue, or consolidated.
-    pub source: QuoteSource,
-    /// Asks, lowest price first. At most 10 levels; levels without orders are left out.
-    pub asks: Vec<Level>,
-    /// Bids, highest price first. At most 10 levels; levels without orders are left out.
-    pub bids: Vec<Level>,
-    /// Total ask quantity.
-    pub total_ask_quantity: Quantity,
-    /// Total bid quantity.
-    pub total_bid_quantity: Quantity,
-}
-
-/// One level of an order book: a price and the quantity waiting at it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Level {
-    /// The price of the level.
-    pub price: Price,
-    /// The quantity waiting at that price.
-    pub quantity: Quantity,
-}
 
 impl<M: Mode> Kiwoom<M> {
     /// Queries the order book on KRX.
@@ -98,6 +64,9 @@ impl<M: Mode> Kiwoom<M> {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// The values are what Kiwoom Securities sent, with the direction prefix of each price
+    /// dropped. There are up to 10 levels a side; levels without orders are left out.
     ///
     /// # Errors
     ///
@@ -234,14 +203,14 @@ impl<'a> Levels<'a> {
             return Err(not_found());
         }
 
-        Ok(OrderBook {
+        Ok(OrderBook::new(
             symbol,
             source,
-            asks: side(BookSide::Ask, &self.ask_prices, &self.ask_quantities)?,
-            bids: side(BookSide::Bid, &self.bid_prices, &self.bid_quantities)?,
-            total_ask_quantity: FIELDS.plain("tot_sel_req", &self.total_ask_quantity)?,
-            total_bid_quantity: FIELDS.plain("tot_buy_req", &self.total_bid_quantity)?,
-        })
+            side(BookSide::Ask, &self.ask_prices, &self.ask_quantities)?,
+            side(BookSide::Bid, &self.bid_prices, &self.bid_quantities)?,
+            FIELDS.plain("tot_sel_req", &self.total_ask_quantity)?,
+            FIELDS.plain("tot_buy_req", &self.total_bid_quantity)?,
+        ))
     }
 }
 
@@ -286,7 +255,7 @@ fn side(
         let price = FIELDS.price(&field_name(side, index, "bid"), price)?;
         let quantity = FIELDS.plain(&field_name(side, index, "req"), quantity)?;
         if !price.as_decimal().is_zero() {
-            levels.push(Level { price, quantity });
+            levels.push(Level::new(price, quantity));
         }
     }
     Ok(levels)

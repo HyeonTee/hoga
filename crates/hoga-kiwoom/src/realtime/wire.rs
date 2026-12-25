@@ -8,14 +8,15 @@ use std::fmt;
 use std::str::FromStr;
 
 use hoga_core::jiff::civil::Date;
-use hoga_core::{Amount, Price, Quantity, QuoteSource, Symbol, Venue};
+use hoga_core::{
+    Amount, Level, OrderBook, Price, Quantity, QuoteSource, Side, Symbol, Trade, Venue,
+};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
-use super::{OrderEvent, OrderUpdate, Trade};
+use super::{OrderEvent, OrderUpdate};
 use crate::kst;
-use crate::order::{OrderKind, Side, is_number};
-use crate::order_book::{Level, OrderBook};
+use crate::order::{OrderKind, is_number};
 use crate::wire::Text;
 
 /// The group every registration of hoga belongs to (KIWOOM-RT-13).
@@ -393,18 +394,21 @@ pub(crate) fn trade(
         b'-' => (Some(Side::Sell), traded.get(1..)),
         _ => (None, Some(traded)),
     };
-    Some(Trade {
+    let trade = Trade::new(
         symbol,
         source,
-        venue,
-        time: kst::at(today, values.get(20)?)?,
-        price: price(values.get(10))?,
-        quantity: plain::<Quantity>(quantity)?,
-        side,
-        change: signed(values.get(11))?,
-        change_rate: signed(values.get(12))?,
-        volume: plain(values.get(13))?,
-        turnover: millions(values.get(14))?,
+        kst::at(today, values.get(20)?)?,
+        price(values.get(10))?,
+        plain::<Quantity>(quantity)?,
+        signed(values.get(11))?,
+        signed(values.get(12))?,
+        plain(values.get(13))?,
+        millions(values.get(14))?,
+    )
+    .with_venue(venue);
+    Some(match side {
+        Some(side) => trade.with_side(side),
+        None => trade,
     })
 }
 
@@ -414,14 +418,14 @@ pub(crate) fn order_book(
     symbol: Symbol,
     source: QuoteSource,
 ) -> Option<OrderBook> {
-    Some(OrderBook {
+    Some(OrderBook::new(
         symbol,
         source,
-        asks: levels(values, 41, 61)?,
-        bids: levels(values, 51, 71)?,
-        total_ask_quantity: plain(values.get(121))?,
-        total_bid_quantity: plain(values.get(125))?,
-    })
+        levels(values, 41, 61)?,
+        levels(values, 51, 71)?,
+        plain(values.get(121))?,
+        plain(values.get(125))?,
+    ))
 }
 
 /// The levels of one side, whose prices start at the ID `prices` and quantities at
@@ -432,7 +436,7 @@ fn levels(values: &Values<'_>, prices: u16, quantities: u16) -> Option<Vec<Level
         let price = price(values.get(prices.checked_add(level)?))?;
         let quantity = plain(values.get(quantities.checked_add(level)?))?;
         if price != Price::ZERO {
-            levels.push(Level { price, quantity });
+            levels.push(Level::new(price, quantity));
         }
     }
     Some(levels)

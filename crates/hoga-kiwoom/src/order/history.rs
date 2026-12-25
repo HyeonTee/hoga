@@ -2,10 +2,10 @@
 
 use hoga_core::jiff::Timestamp;
 use hoga_core::jiff::civil::Date;
-use hoga_core::{Error, ErrorKind, Mode, Price, Quantity, Result, Symbol};
+use hoga_core::{Error, ErrorKind, Mode, Price, Quantity, Result, Side, Symbol};
 use serde::{Deserialize, Serialize};
 
-use super::{Order, OrderRef, OrderType, Side, is_number, routing_of};
+use super::{Order, OrderRef, OrderType, is_number, routing_of};
 use crate::client::Kiwoom;
 use crate::http::{NextKey, Request};
 use crate::kst;

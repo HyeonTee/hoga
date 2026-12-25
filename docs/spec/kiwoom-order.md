@@ -35,7 +35,7 @@ Following ADR-0002, the order types live in `hoga-kiwoom` for now. `Order`, `Ord
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Side { Buy, Sell }
+pub enum Side { Buy, Sell }   // defined in hoga-core (core-market), re-exported
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]

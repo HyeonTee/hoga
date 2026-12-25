@@ -2,10 +2,7 @@
 
 use std::str::FromStr;
 
-use hoga_core::{
-    Amount, Error, ErrorKind, Market, Mode, Percent, Price, PriceChange, Quantity, QuoteSource,
-    Result, Symbol, Venue,
-};
+use hoga_core::{Error, ErrorKind, Market, Mode, Quote, QuoteSource, Result, Symbol, Venue};
 use serde::Deserialize;
 
 use crate::client::Kis;
@@ -14,44 +11,6 @@ use crate::wire::{Object, Text};
 
 const PATH: &str = "/uapi/domestic-stock/v1/quotations/inquire-price";
 const TR_ID: &str = "FHKST01010100";
-
-/// The last price of one symbol and the summary that comes with it.
-///
-/// The values are exactly what Korea Investment & Securities (KIS) sent. The response carries no
-/// timestamp for the quote, so neither does this type.
-///
-/// hoga does not check that `price - base_price` equals `change`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Quote {
-    /// The symbol that was queried.
-    pub symbol: Symbol,
-    /// The quote source that was queried: one venue, or consolidated.
-    pub source: QuoteSource,
-    /// Last price: the price of the most recent trade.
-    pub price: Price,
-    /// Change from the previous close. Negative when the price fell.
-    pub change: PriceChange,
-    /// Change rate. `3.91` means 3.91%.
-    pub change_rate: Percent,
-    /// Open.
-    pub open: Price,
-    /// High.
-    pub high: Price,
-    /// Low.
-    pub low: Price,
-    /// Base price. The change from the previous close and the upper and lower price limits are
-    /// computed from it. It is usually the previous close.
-    pub base_price: Price,
-    /// Upper price limit.
-    pub upper_limit: Price,
-    /// Lower price limit.
-    pub lower_limit: Price,
-    /// Cumulative volume. In a consolidated quote, the sum over the venues.
-    pub volume: Quantity,
-    /// Cumulative turnover. In a consolidated quote, the sum over the venues.
-    pub turnover: Amount,
-}
 
 impl<M: Mode> Kis<M> {
     /// Queries the quote on KRX.
@@ -96,6 +55,8 @@ impl<M: Mode> Kis<M> {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// The values are exactly what KIS sent. [`Quote::turnover`] is always `Some`.
     ///
     /// # Errors
     ///
@@ -217,21 +178,21 @@ impl Wire<'_> {
             Some(_) => {}
         }
 
-        Ok(Quote {
+        Ok(Quote::new(
             symbol,
             source,
-            price: field("stck_prpr", &output.stck_prpr)?,
-            change: field("prdy_vrss", &output.prdy_vrss)?,
-            change_rate: field("prdy_ctrt", &output.prdy_ctrt)?,
-            open: field("stck_oprc", &output.stck_oprc)?,
-            high: field("stck_hgpr", &output.stck_hgpr)?,
-            low: field("stck_lwpr", &output.stck_lwpr)?,
-            base_price: field("stck_sdpr", &output.stck_sdpr)?,
-            upper_limit: field("stck_mxpr", &output.stck_mxpr)?,
-            lower_limit: field("stck_llam", &output.stck_llam)?,
-            volume: field("acml_vol", &output.acml_vol)?,
-            turnover: field("acml_tr_pbmn", &output.acml_tr_pbmn)?,
-        })
+            field("stck_prpr", &output.stck_prpr)?,
+            field("prdy_vrss", &output.prdy_vrss)?,
+            field("prdy_ctrt", &output.prdy_ctrt)?,
+            field("stck_oprc", &output.stck_oprc)?,
+            field("stck_hgpr", &output.stck_hgpr)?,
+            field("stck_lwpr", &output.stck_lwpr)?,
+            field("stck_sdpr", &output.stck_sdpr)?,
+            field("stck_mxpr", &output.stck_mxpr)?,
+            field("stck_llam", &output.stck_llam)?,
+            field("acml_vol", &output.acml_vol)?,
+        )
+        .with_turnover(field("acml_tr_pbmn", &output.acml_tr_pbmn)?))
     }
 }
 

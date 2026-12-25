@@ -4,7 +4,9 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::str::FromStr;
 
-use hoga_core::{Error, ErrorKind, Mode, Price, Quantity, QuoteSource, Result, Symbol, Venue};
+use hoga_core::{
+    Error, ErrorKind, Level, Mode, OrderBook, Price, QuoteSource, Result, Symbol, Venue,
+};
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 
@@ -20,39 +22,6 @@ const TR_ID: &str = "FHKST01010200";
 const DEPTH: usize = 10;
 /// How the level number is spelled in field names: `askp1` through `askp10`.
 const LEVEL_NUMBERS: [&str; DEPTH] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
-
-/// The order book of one symbol: a table of the sell and buy orders resting at each price.
-///
-/// The values are exactly what KIS sent. hoga does not check that ask and bid prices do not
-/// cross. During a call auction, a bid price can be higher than or equal to an ask price.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct OrderBook {
-    /// The symbol that was queried.
-    pub symbol: Symbol,
-    /// The quote source that was queried: one venue, or consolidated.
-    pub source: QuoteSource,
-    /// Asks: up to 10 levels, starting from the lowest price (the best ask).
-    pub asks: Vec<Level>,
-    /// Bids: up to 10 levels, starting from the highest price (the best bid).
-    pub bids: Vec<Level>,
-    /// Total ask quantity. It is the value KIS gave; hoga does not check that it equals the sum
-    /// of `asks`.
-    pub total_ask_quantity: Quantity,
-    /// Total bid quantity. It is the value KIS gave; hoga does not check that it equals the sum
-    /// of `bids`.
-    pub total_bid_quantity: Quantity,
-}
-
-/// One level of an order book: the quantity of the orders resting at one price.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Level {
-    /// Price.
-    pub price: Price,
-    /// The quantity resting at that price.
-    pub quantity: Quantity,
-}
 
 impl<M: Mode> Kis<M> {
     /// Queries the order book on KRX.
@@ -97,6 +66,9 @@ impl<M: Mode> Kis<M> {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// The values are exactly what KIS sent, with up to 10 levels a side; levels without orders
+    /// are left out.
     ///
     /// # Errors
     ///
@@ -251,16 +223,14 @@ impl Wire<'_> {
             ));
         };
 
-        Ok(OrderBook {
+        Ok(OrderBook::new(
             symbol,
             source,
-            asks: side("askp", &levels.ask_prices, &levels.ask_quantities)?,
-            bids: side("bidp", &levels.bid_prices, &levels.bid_quantities)?,
-            total_ask_quantity: field(&levels.total_ask_quantity)
-                .ok_or_else(|| unreadable("total_askp_rsqn"))?,
-            total_bid_quantity: field(&levels.total_bid_quantity)
-                .ok_or_else(|| unreadable("total_bidp_rsqn"))?,
-        })
+            side("askp", &levels.ask_prices, &levels.ask_quantities)?,
+            side("bidp", &levels.bid_prices, &levels.bid_quantities)?,
+            field(&levels.total_ask_quantity).ok_or_else(|| unreadable("total_askp_rsqn"))?,
+            field(&levels.total_bid_quantity).ok_or_else(|| unreadable("total_bidp_rsqn"))?,
+        ))
     }
 }
 
@@ -277,7 +247,7 @@ fn side(
         let quantity =
             field(quantity).ok_or_else(|| unreadable(&format!("{prefix}_rsqn{number}")))?;
         if !price.as_decimal().is_zero() {
-            levels.push(Level { price, quantity });
+            levels.push(Level::new(price, quantity));
         }
     }
     Ok(levels)

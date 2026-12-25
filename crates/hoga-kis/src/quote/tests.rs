@@ -6,7 +6,9 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use hoga_core::{LiveReadOnly, LiveTrading, Paper, RateLimiter};
+use hoga_core::{
+    Amount, LiveReadOnly, LiveTrading, Paper, Percent, Price, PriceChange, Quantity, RateLimiter,
+};
 use serde_json::{Value, json};
 
 use super::*;
@@ -289,7 +291,7 @@ async fn kis_quote_10_the_measured_response_becomes_a_quote() {
     assert_eq!(quote.upper_limit, Price::from(226_000_u32));
     assert_eq!(quote.lower_limit, Price::from(121_800_u32));
     assert_eq!(quote.volume, Quantity::from(17_556_721_u32));
-    assert_eq!(quote.turnover, Amount::from(3_130_572_104_020_i64));
+    assert_eq!(quote.turnover, Some(Amount::from(3_130_572_104_020_i64)));
     assert_eq!(quote.price - quote.base_price, quote.change);
 }
 

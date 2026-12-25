@@ -4,8 +4,8 @@ use hoga_core::broker::ErrorExt;
 use hoga_core::jiff::Timestamp;
 use hoga_core::rust_decimal::Decimal;
 use hoga_core::{
-    AccountId, Error, ErrorKind, Market, OrdersAllowed, Price, Quantity, Result, Routing, Symbol,
-    Venue,
+    AccountId, Error, ErrorKind, Market, OrdersAllowed, Price, Quantity, Result, Routing, Side,
+    Symbol, Venue,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,18 +20,6 @@ pub use history::{OrderKind, OrderRecord};
 
 const PLACE_PATH: &str = "/uapi/domestic-stock/v1/trading/order-cash";
 const REVISE_PATH: &str = "/uapi/domestic-stock/v1/trading/order-rvsecncl";
-
-/// The side of an order.
-///
-/// Buy and sell are the only sides, and no more will be added (KIS-ORDER-6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Side {
-    /// Buy.
-    Buy,
-    /// Sell.
-    Sell,
-}
 
 /// The type of an order.
 ///

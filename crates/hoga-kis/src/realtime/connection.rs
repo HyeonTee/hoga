@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use hoga_core::realtime::Publisher;
-use hoga_core::{Error, ErrorKind, QuoteSource, Result, RetryPolicy, Secret, Symbol};
+use hoga_core::{
+    Error, ErrorKind, OrderBook, QuoteSource, Result, RetryPolicy, Secret, Symbol, Trade,
+};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -21,10 +23,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::approval::Approver;
 use super::wire::{self, Action, Cipher, Control, Frame, Records};
-use super::{Gap, OrderUpdate, Trade};
+use super::{Gap, OrderUpdate};
 use crate::http::duration_millis;
 use crate::kst;
-use crate::order_book::OrderBook;
 
 /// The most subscriptions one connection carries (KIS-RT-16).
 pub(crate) const MAX_SUBSCRIPTIONS: usize = 41;

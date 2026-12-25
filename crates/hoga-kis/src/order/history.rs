@@ -3,10 +3,10 @@
 use std::str::FromStr;
 
 use hoga_core::jiff::Timestamp;
-use hoga_core::{AccountId, Amount, Error, ErrorKind, Mode, Price, Quantity, Result, Symbol};
+use hoga_core::{AccountId, Amount, Error, ErrorKind, Mode, Price, Quantity, Result, Side, Symbol};
 use serde::Deserialize;
 
-use super::{Order, OrderRef, OrderType, Side, is_number, routing_of};
+use super::{Order, OrderRef, OrderType, is_number, routing_of};
 use crate::client::Kis;
 use crate::environment::Site;
 use crate::http::{Query, Request};

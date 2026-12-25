@@ -65,6 +65,7 @@ impl<M: Mode> Kiwoom<M> {
     ) -> Result<Vec<MinuteCandle>>;
 }
 
+// Defined in hoga-core (core-market) and re-exported.
 #[non_exhaustive]
 pub enum CandlePeriod { Day, Week, Month, Year }
 
@@ -98,7 +99,7 @@ pub struct MinuteCandle {
 
 - **KIWOOM-CANDLE-1**: The four methods are available in every mode. The future is `Send`, and dropping it partway does not corrupt the client's state.
 - **KIWOOM-CANDLE-2**: `candles(symbol, period, dates)` is the same as `candles_on(symbol, Venue::Krx, period, dates)`, and `minute_candles(symbol, date)` is the same as `minute_candles_on(symbol, Venue::Krx, date)` (ADR-0004).
-- **KIWOOM-CANDLE-4**: A symbol that is not on the Korean market, or a venue or quote source this version does not know, returns an `Unsupported` error without sending a request. The value of `stk_cd` is the same as in KIWOOM-QUOTE-4.
+- **KIWOOM-CANDLE-4**: A symbol that is not on the Korean market, or a venue, quote source or candle period this version does not know, returns an `Unsupported` error without sending a request. The value of `stk_cd` is the same as in KIWOOM-QUOTE-4.
 - **KIWOOM-CANDLE-5**: If the year of a date is not between 1 and 9999 inclusive, an `InvalidRequest` error is returned without sending a request. This applies to both ends of the range and to the date of minute candles.
 
 ### Request for daily, weekly, monthly and yearly candles

@@ -16,7 +16,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use hoga_core::jiff::civil::Date;
 use hoga_core::realtime::Publisher;
-use hoga_core::{Error, ErrorKind, QuoteSource, Result, RetryPolicy, Symbol};
+use hoga_core::{Error, ErrorKind, OrderBook, QuoteSource, Result, RetryPolicy, Symbol, Trade};
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
@@ -28,10 +28,9 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::wire::{self, Asked, Kind, Notice, Values};
-use super::{Gap, OrderUpdate, Trade};
+use super::{Gap, OrderUpdate};
 use crate::http::{TokenSource, duration_millis};
 use crate::kst;
-use crate::order_book::OrderBook;
 use hoga_transport::tokens::Clock;
 
 /// The most items one connection carries (KIWOOM-RT-16).

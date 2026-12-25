@@ -1,9 +1,6 @@
 //! Quote query (`docs/spec/kiwoom-quote.md`).
 
-use hoga_core::{
-    Error, ErrorKind, Market, Mode, Percent, Price, PriceChange, Quantity, QuoteSource, Result,
-    Symbol, Venue,
-};
+use hoga_core::{Error, ErrorKind, Market, Mode, Quote, QuoteSource, Result, Symbol, Venue};
 use serde::Deserialize;
 
 use crate::client::Kiwoom;
@@ -13,43 +10,6 @@ use crate::wire::{Fields, Text};
 const PATH: &str = "/api/dostk/stkinfo";
 const API_ID: &str = "ka10001";
 const FIELDS: Fields = Fields("quote");
-
-/// The last price of one symbol and the summary that comes with it.
-///
-/// The values are what Kiwoom Securities sent, with one exception: Kiwoom prefixes a price with
-/// `+` or `-` to show its direction against the previous close, and that prefix is dropped. The
-/// response carries no timestamp and no turnover, so neither does this type.
-///
-/// hoga does not check that `price - base_price` equals `change`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Quote {
-    /// The symbol that was queried.
-    pub symbol: Symbol,
-    /// The quote source that was queried: one venue, or consolidated.
-    pub source: QuoteSource,
-    /// Last price: the price of the most recent trade.
-    pub price: Price,
-    /// Change from the previous close. Negative when the price fell.
-    pub change: PriceChange,
-    /// Change rate. `3.91` means 3.91%.
-    pub change_rate: Percent,
-    /// Open.
-    pub open: Price,
-    /// High.
-    pub high: Price,
-    /// Low.
-    pub low: Price,
-    /// Base price. The change from the previous close and the upper and lower price limits are
-    /// computed from it. It is usually the previous close.
-    pub base_price: Price,
-    /// Upper price limit.
-    pub upper_limit: Price,
-    /// Lower price limit.
-    pub lower_limit: Price,
-    /// Cumulative volume. In a consolidated quote, the sum over the venues.
-    pub volume: Quantity,
-}
 
 impl<M: Mode> Kiwoom<M> {
     /// Queries the quote on KRX.
@@ -94,6 +54,9 @@ impl<M: Mode> Kiwoom<M> {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// The values are what Kiwoom Securities sent, with the direction prefix of each price
+    /// dropped. [`Quote::turnover`] is always `None`: the response does not carry it.
     ///
     /// # Errors
     ///
@@ -217,20 +180,20 @@ impl Wire<'_> {
     fn into_quote(self, symbol: Symbol, source: QuoteSource) -> Result<Quote> {
         self.check_code(symbol, source)?;
 
-        Ok(Quote {
+        Ok(Quote::new(
             symbol,
             source,
-            price: FIELDS.price("cur_prc", &self.cur_prc)?,
-            change: FIELDS.signed("pred_pre", &self.pred_pre)?,
-            change_rate: FIELDS.signed("flu_rt", &self.flu_rt)?,
-            open: FIELDS.price("open_pric", &self.open_pric)?,
-            high: FIELDS.price("high_pric", &self.high_pric)?,
-            low: FIELDS.price("low_pric", &self.low_pric)?,
-            base_price: FIELDS.price("base_pric", &self.base_pric)?,
-            upper_limit: FIELDS.price("upl_pric", &self.upl_pric)?,
-            lower_limit: FIELDS.price("lst_pric", &self.lst_pric)?,
-            volume: FIELDS.plain("trde_qty", &self.trde_qty)?,
-        })
+            FIELDS.price("cur_prc", &self.cur_prc)?,
+            FIELDS.signed("pred_pre", &self.pred_pre)?,
+            FIELDS.signed("flu_rt", &self.flu_rt)?,
+            FIELDS.price("open_pric", &self.open_pric)?,
+            FIELDS.price("high_pric", &self.high_pric)?,
+            FIELDS.price("low_pric", &self.low_pric)?,
+            FIELDS.price("base_pric", &self.base_pric)?,
+            FIELDS.price("upl_pric", &self.upl_pric)?,
+            FIELDS.price("lst_pric", &self.lst_pric)?,
+            FIELDS.plain("trde_qty", &self.trde_qty)?,
+        ))
     }
 }
 

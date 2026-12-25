@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use hoga_core::jiff::Timestamp;
 use hoga_core::jiff::civil::Date;
 use hoga_core::{
-    Amount, Error, ErrorKind, Mode, Price, Quantity, QuoteSource, Result, Symbol, Venue,
+    Candle, CandlePeriod, Error, ErrorKind, MinuteCandle, Mode, QuoteSource, Result, Symbol, Venue,
 };
 use serde::Deserialize;
 
@@ -29,22 +29,30 @@ const ONE_MINUTE: &str = "1";
 /// here.
 const MAX_REQUESTS: usize = 200;
 
-/// The span one candle covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum CandlePeriod {
-    /// One trading day.
+/// The periods this version serves. Matching on it has no catch-all arm, unlike the public
+/// [`CandlePeriod`], which may grow.
+#[derive(Clone, Copy)]
+enum Period {
     Day,
-    /// One week.
     Week,
-    /// One month.
     Month,
-    /// One year.
     Year,
 }
 
-impl CandlePeriod {
+impl Period {
+    fn of(period: CandlePeriod) -> Result<Self> {
+        match period {
+            CandlePeriod::Day => Ok(Self::Day),
+            CandlePeriod::Week => Ok(Self::Week),
+            CandlePeriod::Month => Ok(Self::Month),
+            CandlePeriod::Year => Ok(Self::Year),
+            _ => Err(Error::new(
+                ErrorKind::Unsupported,
+                "this version does not know the candle period",
+            )),
+        }
+    }
+
     /// The API that serves candles of this period.
     const fn api_id(self) -> &'static str {
         match self {
@@ -54,49 +62,6 @@ impl CandlePeriod {
             Self::Year => "ka10094",
         }
     }
-}
-
-/// A daily, weekly, monthly or yearly candle.
-///
-/// The values are what Kiwoom Securities sent. Prices are adjusted prices. hoga does not check
-/// that `low <= open, close <= high`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Candle {
-    /// The candle's date. For a daily candle it is that day; for a weekly, monthly or yearly
-    /// candle it is the first trading day of the period.
-    pub date: Date,
-    /// Open.
-    pub open: Price,
-    /// High.
-    pub high: Price,
-    /// Low.
-    pub low: Price,
-    /// Close. For a period that has not ended, the last price so far.
-    pub close: Price,
-    /// Volume.
-    pub volume: Quantity,
-    /// Turnover. Kiwoom Securities reports the turnover of a daily candle in millions of won,
-    /// so for [`CandlePeriod::Day`] the last six digits are always zero.
-    pub turnover: Amount,
-}
-
-/// A one-minute candle.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct MinuteCandle {
-    /// The time the candle starts.
-    pub start: Timestamp,
-    /// Open.
-    pub open: Price,
-    /// High.
-    pub high: Price,
-    /// Low.
-    pub low: Price,
-    /// Close.
-    pub close: Price,
-    /// Volume traded in that minute.
-    pub volume: Quantity,
 }
 
 impl<M: Mode> Kiwoom<M> {
@@ -154,6 +119,11 @@ impl<M: Mode> Kiwoom<M> {
     /// # }
     /// ```
     ///
+    /// [`Candle::date`] is the day for a daily candle and the first trading day of the period for
+    /// a weekly, monthly or yearly candle. Kiwoom Securities reports the turnover of a daily
+    /// candle in millions of won, so for [`CandlePeriod::Day`] the last six digits of
+    /// [`Candle::turnover`] are always zero.
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::NotFound`]: there is no such symbol, or it does not trade on the chosen
@@ -172,6 +142,7 @@ impl<M: Mode> Kiwoom<M> {
         dates: RangeInclusive<Date>,
     ) -> Result<Vec<Candle>> {
         let source = source.into();
+        let period = Period::of(period)?;
         let code = wire_code(symbol, source)?;
         let (from, to) = (*dates.start(), *dates.end());
         if kst::compact(from).is_none() {
@@ -434,16 +405,16 @@ impl PeriodWire<'_> {
     fn collect(
         &self,
         code: &str,
-        period: CandlePeriod,
+        period: Period,
         dates: &RangeInclusive<Date>,
         scan: &mut Scan<Candle, Date>,
     ) -> Result<bool> {
         check_code(code, &self.stk_cd)?;
         let (name, list) = match period {
-            CandlePeriod::Day => ("stk_dt_pole_chart_qry", &self.stk_dt_pole_chart_qry),
-            CandlePeriod::Week => ("stk_stk_pole_chart_qry", &self.stk_stk_pole_chart_qry),
-            CandlePeriod::Month => ("stk_mth_pole_chart_qry", &self.stk_mth_pole_chart_qry),
-            CandlePeriod::Year => ("stk_yr_pole_chart_qry", &self.stk_yr_pole_chart_qry),
+            Period::Day => ("stk_dt_pole_chart_qry", &self.stk_dt_pole_chart_qry),
+            Period::Week => ("stk_stk_pole_chart_qry", &self.stk_stk_pole_chart_qry),
+            Period::Month => ("stk_mth_pole_chart_qry", &self.stk_mth_pole_chart_qry),
+            Period::Year => ("stk_yr_pole_chart_qry", &self.stk_yr_pole_chart_qry),
         };
         let rows = rows(name, list)?;
 
@@ -479,25 +450,24 @@ impl PeriodRow<'_> {
         ])
     }
 
-    fn to_candle(&self, period: CandlePeriod) -> Result<Candle> {
+    fn to_candle(&self, period: Period) -> Result<Candle> {
         let date = text(&self.dt)
             .and_then(kst::date)
             .ok_or_else(|| FIELDS.unreadable("dt"))?;
-        Ok(Candle {
+        Ok(Candle::new(
             date,
-            open: FIELDS.price("open_pric", &self.open_pric)?,
-            high: FIELDS.price("high_pric", &self.high_pric)?,
-            low: FIELDS.price("low_pric", &self.low_pric)?,
-            close: FIELDS.price("cur_prc", &self.cur_prc)?,
-            volume: FIELDS.plain("trde_qty", &self.trde_qty)?,
-            turnover: match period {
-                // The daily response reports turnover in millions of won; the others in won.
-                CandlePeriod::Day => FIELDS.millions("trde_prica", &self.trde_prica)?,
-                CandlePeriod::Week | CandlePeriod::Month | CandlePeriod::Year => {
+            FIELDS.price("open_pric", &self.open_pric)?,
+            FIELDS.price("high_pric", &self.high_pric)?,
+            FIELDS.price("low_pric", &self.low_pric)?,
+            FIELDS.price("cur_prc", &self.cur_prc)?,
+            FIELDS.plain("trde_qty", &self.trde_qty)?,
+            match period {
+                Period::Day => FIELDS.millions("trde_prica", &self.trde_prica)?,
+                Period::Week | Period::Month | Period::Year => {
                     FIELDS.plain("trde_prica", &self.trde_prica)?
                 }
             },
-        })
+        ))
     }
 }
 
@@ -574,14 +544,14 @@ impl MinuteRow<'_> {
         let (day, start) = text(&self.cntr_tm)
             .and_then(kst::instant)
             .ok_or_else(|| FIELDS.unreadable("cntr_tm"))?;
-        let candle = MinuteCandle {
+        let candle = MinuteCandle::new(
             start,
-            open: FIELDS.price("open_pric", &self.open_pric)?,
-            high: FIELDS.price("high_pric", &self.high_pric)?,
-            low: FIELDS.price("low_pric", &self.low_pric)?,
-            close: FIELDS.price("cur_prc", &self.cur_prc)?,
-            volume: FIELDS.plain("trde_qty", &self.trde_qty)?,
-        };
+            FIELDS.price("open_pric", &self.open_pric)?,
+            FIELDS.price("high_pric", &self.high_pric)?,
+            FIELDS.price("low_pric", &self.low_pric)?,
+            FIELDS.price("cur_prc", &self.cur_prc)?,
+            FIELDS.plain("trde_qty", &self.trde_qty)?,
+        );
         Ok((day, candle))
     }
 }

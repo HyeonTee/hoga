@@ -13,8 +13,8 @@ use hoga_core::broker::{Registered, SharedKey, SharedRegistry};
 use hoga_core::jiff::Timestamp;
 use hoga_core::realtime::{Publisher, channel};
 use hoga_core::{
-    Amount, Error, ErrorKind, Mode, Percent, Price, PriceChange, Quantity, QuoteSource, Result,
-    Symbol, TokenKey, Venue,
+    Error, ErrorKind, Mode, OrderBook, Price, Quantity, QuoteSource, Result, Side, Symbol,
+    TokenKey, Trade, Venue,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
@@ -25,8 +25,7 @@ use self::connection::{Address, Command, Item, LoginFailure, Sink, Status, Task,
 use crate::client::Kiwoom;
 use crate::environment::Site;
 use crate::http::TokenSource;
-use crate::order::{OrderKind, Side};
-use crate::order_book::OrderBook;
+use crate::order::OrderKind;
 use crate::quote::wire_code;
 use hoga_transport::tokens::Clock;
 
@@ -333,6 +332,12 @@ impl Realtime {
     /// trades of every venue, each naming its own in [`Trade::venue`]. Kiwoom accepts a symbol
     /// that does not exist and simply sends nothing for it.
     ///
+    /// The values of a [`Trade`] are what Kiwoom sent, with the direction prefix of the price
+    /// dropped. [`Trade::venue`] is always `Some`. [`Trade::side`] comes from the sign of the
+    /// quantity and is `None` when Kiwoom sent the quantity without a sign. [`Trade::time`] has
+    /// the date on which hoga received the trade, because Kiwoom sends only the time of day, and
+    /// [`Trade::turnover`] is in millions of won, so its last six digits are always zero.
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidRequest`] if `symbols` is empty, if a subscription of this
@@ -529,43 +534,6 @@ impl fmt::Debug for Realtime {
             .field("when_full", &self.shared.when_full)
             .finish()
     }
-}
-
-/// One trade, as it happened.
-///
-/// The values are what Kiwoom Securities sent, with the direction prefix of the price dropped
-/// and the sign of the quantity turned into [`side`](Self::side). `time` has the date on which
-/// hoga received the trade: Kiwoom sends only the time of day.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Trade {
-    /// The symbol.
-    pub symbol: Symbol,
-    /// The quote source of the subscription: one venue, or consolidated.
-    pub source: QuoteSource,
-    /// The venue on which this trade happened. For a consolidated subscription it differs
-    /// from trade to trade.
-    pub venue: Venue,
-    /// When the trade happened, to the second.
-    pub time: Timestamp,
-    /// The price of the trade.
-    pub price: Price,
-    /// The quantity of the trade.
-    pub quantity: Quantity,
-    /// The side that took the trade: [`Side::Buy`] when a buyer met a waiting sell order,
-    /// [`Side::Sell`] when a seller met a waiting buy order. `None` when Kiwoom sent the
-    /// quantity without a sign.
-    pub side: Option<Side>,
-    /// Change from the previous close. Negative when the price fell.
-    pub change: PriceChange,
-    /// Change rate. `3.91` means 3.91%.
-    pub change_rate: Percent,
-    /// Cumulative volume of the day, including this trade. For a consolidated subscription it
-    /// is the sum over the venues.
-    pub volume: Quantity,
-    /// Cumulative turnover of the day. Kiwoom reports it in millions of won, so the last six
-    /// digits are always zero.
-    pub turnover: Amount,
 }
 
 /// A realtime notice about one of the account's own orders.

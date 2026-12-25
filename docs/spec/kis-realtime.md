@@ -113,13 +113,16 @@ pub enum Gap {
     Unreadable { count: u64 },
 }
 
+// Defined in hoga-core (core-market) and re-exported.
 #[non_exhaustive]
 pub struct Trade {
     pub symbol: Symbol,
     pub source: QuoteSource,
+    pub venue: Option<Venue>,     // always None: KIS does not say
     pub time: Timestamp,          // when the trade happened
     pub price: Price,
     pub quantity: Quantity,       // quantity of this trade
+    pub side: Option<Side>,       // always None: KIS does not say
     pub change: PriceChange,      // change from the previous close
     pub change_rate: Percent,
     pub volume: Quantity,         // cumulative volume

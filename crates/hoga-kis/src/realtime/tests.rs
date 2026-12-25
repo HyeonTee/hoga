@@ -9,7 +9,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use hoga_core::{LiveReadOnly, LiveTrading, Paper, RateLimiter};
+use hoga_core::{Amount, Level, LiveReadOnly, LiveTrading, Paper, RateLimiter};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
@@ -21,7 +21,6 @@ use super::connection::Timing;
 use super::*;
 use crate::client::tests::{APP_SECRET, issued, paper};
 use crate::http::test_server::{FakeServer, Reply};
-use crate::order_book::Level;
 use crate::test_log::capture_log;
 
 const APPROVAL_KEY: &str = "0a1b2c3d-1111-2222-3333-444455556666";
@@ -822,10 +821,8 @@ async fn kis_rt_22_an_order_book_record_is_read_by_position() {
     let Update::Data(book) = next(&mut books).await else {
         panic!("not a record");
     };
-    let level = |price: u32, quantity: u32| Level {
-        price: Price::from(price),
-        quantity: Quantity::from(quantity),
-    };
+    let level =
+        |price: u32, quantity: u32| Level::new(Price::from(price), Quantity::from(quantity));
     // Levels with a price of 0 are left out.
     assert_eq!(
         book.asks,

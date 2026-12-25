@@ -6,7 +6,7 @@ use std::str::FromStr;
 use hoga_core::jiff::Timestamp;
 use hoga_core::jiff::civil::Date;
 use hoga_core::{
-    Amount, Error, ErrorKind, Mode, Price, Quantity, QuoteSource, Result, Symbol, Venue,
+    Candle, CandlePeriod, Error, ErrorKind, MinuteCandle, Mode, QuoteSource, Result, Symbol, Venue,
 };
 use serde::Deserialize;
 
@@ -28,81 +28,15 @@ const MINUTE_PAGE: usize = 120;
 /// The time the first minute candle request asks from. Fetching starts at the day's last candle.
 const END_OF_DAY: &str = "235959";
 
-/// The period one candle covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum CandlePeriod {
-    /// One day.
-    Day,
-    /// One week.
-    Week,
-    /// One month.
-    Month,
-    /// One year.
-    Year,
-}
-
-impl CandlePeriod {
-    /// The value of `FID_PERIOD_DIV_CODE`.
-    const fn code(self) -> &'static str {
-        match self {
-            Self::Day => "D",
-            Self::Week => "W",
-            Self::Month => "M",
-            Self::Year => "Y",
-        }
+/// The value of `FID_PERIOD_DIV_CODE`.
+fn period_code(period: CandlePeriod) -> Result<&'static str> {
+    match period {
+        CandlePeriod::Day => Ok("D"),
+        CandlePeriod::Week => Ok("W"),
+        CandlePeriod::Month => Ok("M"),
+        CandlePeriod::Year => Ok("Y"),
+        _ => Err(unknown_period()),
     }
-}
-
-/// One daily, weekly, monthly or yearly candle.
-///
-/// Prices are adjusted prices. Candles from before a stock split or an ex-rights date are
-/// adjusted to the current share count. A candle for a period that has not ended (today's daily
-/// candle, this month's monthly candle) holds the values up to the time of the query.
-///
-/// hoga does not check that `low <= open, close <= high`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Candle {
-    /// The candle's date. For a daily candle it is that day. For a weekly candle it is the first
-    /// trading day of the week. For a monthly or yearly candle it is the last trading day of the
-    /// period, or the most recent trading day if the period has not ended.
-    pub date: Date,
-    /// Open.
-    pub open: Price,
-    /// High.
-    pub high: Price,
-    /// Low.
-    pub low: Price,
-    /// Close.
-    pub close: Price,
-    /// Volume.
-    pub volume: Quantity,
-    /// Turnover.
-    pub turnover: Amount,
-}
-
-/// One one-minute candle.
-///
-/// There is no turnover. For minute candles, Korea Investment & Securities (KIS) gives only the
-/// day's cumulative turnover.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct MinuteCandle {
-    /// When the candle starts. A candle that starts at `09:00:00` holds the trades up to
-    /// `09:00:59`.
-    pub start: Timestamp,
-    /// Open.
-    pub open: Price,
-    /// High.
-    pub high: Price,
-    /// Low.
-    pub low: Price,
-    /// Close.
-    pub close: Price,
-    /// Volume.
-    pub volume: Quantity,
 }
 
 impl<M: Mode> Kis<M> {
@@ -164,12 +98,16 @@ impl<M: Mode> Kis<M> {
     /// # }
     /// ```
     ///
+    /// [`Candle::date`] is the day for a daily candle, the first trading day of the week for a
+    /// weekly candle, and the last trading day of the period for a monthly or yearly candle (the
+    /// most recent trading day if the period has not ended).
+    ///
     /// # Errors
     ///
     /// - [`ErrorKind::NotFound`]: there is no such symbol, or it does not trade on the chosen
     ///   venue.
     /// - [`ErrorKind::Unsupported`]: the symbol is not on the Korean market, or this version does
-    ///   not know the venue. No request is sent.
+    ///   not know the venue or the period. No request is sent.
     /// - [`ErrorKind::InvalidRequest`]: the year of a date is outside 1 to 9999. No request is
     ///   sent.
     /// - [`ErrorKind::Decode`]: the response does not have the expected shape, or the query has
@@ -205,7 +143,7 @@ impl<M: Mode> Kis<M> {
                 .param("FID_INPUT_ISCD", symbol.code())
                 .param("FID_INPUT_DATE_1", from_text.as_str())
                 .param("FID_INPUT_DATE_2", end_text)
-                .param("FID_PERIOD_DIV_CODE", period.code())
+                .param("FID_PERIOD_DIV_CODE", period_code(period)?)
                 .param("FID_ORG_ADJ_PRC", "0");
             let raw = self.query(request).await?;
             let earliest = raw
@@ -443,15 +381,15 @@ impl PeriodRow<'_> {
     fn to_candle(&self) -> Result<Candle> {
         let date = text("stck_bsop_date", &self.stck_bsop_date)
             .and_then(|text| kst::date(text).ok_or_else(|| unreadable("stck_bsop_date")))?;
-        Ok(Candle {
+        Ok(Candle::new(
             date,
-            open: field("stck_oprc", &self.stck_oprc)?,
-            high: field("stck_hgpr", &self.stck_hgpr)?,
-            low: field("stck_lwpr", &self.stck_lwpr)?,
-            close: field("stck_clpr", &self.stck_clpr)?,
-            volume: field("acml_vol", &self.acml_vol)?,
-            turnover: field("acml_tr_pbmn", &self.acml_tr_pbmn)?,
-        })
+            field("stck_oprc", &self.stck_oprc)?,
+            field("stck_hgpr", &self.stck_hgpr)?,
+            field("stck_lwpr", &self.stck_lwpr)?,
+            field("stck_clpr", &self.stck_clpr)?,
+            field("acml_vol", &self.acml_vol)?,
+            field("acml_tr_pbmn", &self.acml_tr_pbmn)?,
+        ))
     }
 }
 
@@ -556,14 +494,14 @@ impl MinuteRow<'_> {
         let start = text("stck_cntg_hour", &self.stck_cntg_hour).and_then(|time| {
             kst::timestamp(day, time).ok_or_else(|| unreadable("stck_cntg_hour"))
         })?;
-        let candle = MinuteCandle {
+        let candle = MinuteCandle::new(
             start,
-            open: field("stck_oprc", &self.stck_oprc)?,
-            high: field("stck_hgpr", &self.stck_hgpr)?,
-            low: field("stck_lwpr", &self.stck_lwpr)?,
-            close: field("stck_prpr", &self.stck_prpr)?,
-            volume: field("cntg_vol", &self.cntg_vol)?,
-        };
+            field("stck_oprc", &self.stck_oprc)?,
+            field("stck_hgpr", &self.stck_hgpr)?,
+            field("stck_lwpr", &self.stck_lwpr)?,
+            field("stck_prpr", &self.stck_prpr)?,
+            field("cntg_vol", &self.cntg_vol)?,
+        );
         Ok((day == date).then_some(candle))
     }
 }
@@ -611,3 +549,10 @@ fn unreadable(name: &'static str) -> Error {
 
 #[cfg(test)]
 mod tests;
+
+fn unknown_period() -> Error {
+    Error::new(
+        ErrorKind::Unsupported,
+        "this version does not know the candle period",
+    )
+}

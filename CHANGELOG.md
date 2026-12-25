@@ -5,6 +5,8 @@ Notable changes to the crates of this repository. The crates share one version n
 ## Unreleased
 
 - `hoga-transport`, a new crate for what the broker crates share below their public API. It holds obtaining and refreshing access tokens and the HTTP transport (connections, timeouts, sending an order once, retries), which `hoga-kis` and `hoga-kiwoom` now take from it; nothing changes for users of those crates. It is not meant for use by programs and may break compatibility in any release
+- The market data types are now defined once, in `hoga-core`, and every broker crate returns the same ones: `Quote`, `OrderBook`, `Level`, `Candle`, `MinuteCandle`, `CandlePeriod`, `Trade` and `Side`. `hoga-kis` re-exports them under the same names. Each has a `new` constructor, and a value only some brokers give is an `Option` set with a `with_*` method
+- **Breaking** for `hoga-kis`: `Quote::turnover` is `Option<Amount>` (KIS always gives it). `Trade` gains `venue` and `side`, both `None` from KIS, and they appear as `null` in its JSON
 - `hoga_core::realtime`: `Subscription`, `Update`, `Gap` and `WhenFull` are now defined in `hoga-core`, so every broker crate returns the same subscription type. `hoga-kis` re-exports them under the same names as before. New there are `channel` and `Publisher`, the writing end of a subscription, for a crate that implements a broker and for fakes in tests
 - The `Debug` output of a `Subscription` shows its buffer size and full-buffer setting instead of an internal number
 - `hoga-kis` log events: the warnings about a retried query and about a rejected token name the API in the field `api` and the broker's code in `code` (they were `tr_id` and `msg_cd`). The fields of the `kis_http` span are unchanged
