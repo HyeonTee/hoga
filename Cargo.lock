@@ -407,7 +407,6 @@ dependencies = [
  "jiff",
  "miniz_oxide",
  "reqwest",
- "rustls",
  "serde",
  "serde_json",
  "tempfile",
@@ -416,7 +415,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
- "webpki-roots",
 ]
 
 [[package]]
@@ -439,7 +437,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
- "webpki-roots",
 ]
 
 [[package]]
@@ -449,9 +446,14 @@ dependencies = [
  "hoga-core",
  "jiff",
  "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]

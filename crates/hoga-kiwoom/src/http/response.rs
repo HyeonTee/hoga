@@ -4,23 +4,12 @@
 
 use std::fmt;
 
-use hoga_core::broker::ErrorExt;
 use hoga_core::{BrokerError, Error, ErrorKind};
+use hoga_transport::http::Judgement;
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::wire::Text;
-
-/// The result of judging one response.
-#[derive(Debug)]
-pub(crate) enum Judgement {
-    /// Success (KIWOOM-HTTP-30).
-    Success,
-    /// The broker answered with an error (KIWOOM-HTTP-31). The request was not processed.
-    Rejected(Error),
-    /// Whether it is a success or an error cannot be judged (KIWOOM-HTTP-34).
-    Unjudged(Error),
-}
 
 /// The fields used for judging. Parsing does not fail when a type is not the expected one.
 #[derive(Deserialize)]
@@ -102,7 +91,7 @@ impl<'de> Visitor<'de> for ReturnCodeVisitor {
 /// Judges one response. Queries, mutations and token issuance all use this table.
 pub(crate) fn judge(http_status: u16, body: &[u8]) -> Judgement {
     let Some(envelope) = parse_object(body) else {
-        return unjudged(http_status);
+        return Judgement::unjudged(http_status);
     };
     match envelope.return_code {
         Some(ReturnCode::Code(0)) => {
@@ -110,13 +99,13 @@ pub(crate) fn judge(http_status: u16, body: &[u8]) -> Judgement {
             if http_status == 200 {
                 Judgement::Success
             } else {
-                unjudged(http_status)
+                Judgement::unjudged(http_status)
             }
         }
         Some(ReturnCode::Code(category)) => {
             rejected(http_status, category, as_str(&envelope.return_msg))
         }
-        Some(ReturnCode::NotACode) | None => unjudged(http_status),
+        Some(ReturnCode::NotACode) | None => Judgement::unjudged(http_status),
     }
 }
 
@@ -163,23 +152,6 @@ fn rejected(http_status: u16, category: u64, message: Option<&str>) -> Judgement
             message,
             Some(http_status),
         )),
-    )
-}
-
-fn unjudged(http_status: u16) -> Judgement {
-    let kind = match http_status {
-        200 => ErrorKind::Decode,
-        401 | 403 => ErrorKind::Auth,
-        429 => ErrorKind::RateLimited,
-        500..=599 => ErrorKind::Transport,
-        _ => ErrorKind::Other,
-    };
-    Judgement::Unjudged(
-        Error::new(
-            kind,
-            format!("cannot judge the broker response (HTTP {http_status})"),
-        )
-        .with_http_status(http_status),
     )
 }
 

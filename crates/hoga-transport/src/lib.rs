@@ -5,6 +5,7 @@
 //! compatibility in any release (ADR-0016).
 //!
 //! - [`tokens`]: obtaining and refreshing access tokens (`docs/spec/transport-auth.md`).
+//! - [`http`]: the HTTP transport (`docs/spec/transport-http.md`).
 //! - [`limit`]: the interface between a request and the rate limiter.
 
 #![cfg_attr(
@@ -17,6 +18,7 @@
     )
 )]
 
+pub mod http;
 pub mod limit;
 #[cfg(test)]
 mod test_log;

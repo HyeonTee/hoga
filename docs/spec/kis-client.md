@@ -113,10 +113,10 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 - **KIS-CLIENT-11**: Code that calls `build()` on a builder for which no token storage option was chosen does not compile (KIS-AUTH-48).
 - **KIS-CLIENT-12**: Credentials and the token storage option can each be set only once. Code that sets either twice does not compile.
 - **KIS-CLIENT-13**: `token_cache_dir` performs the same checks as `FileTokenStore::new` and returns the same errors (KIS-AUTH-44).
-- **KIS-CLIENT-14**: Setting methods store the value without checking it. An invalid value becomes a `Configuration` error in `build()`. This applies to the base URL (KIS-HTTP-2), a timeout of 0 (KIS-HTTP-20) and a refresh margin of 6 hours or more.
+- **KIS-CLIENT-14**: Setting methods store the value without checking it. An invalid value becomes a `Configuration` error in `build()`. This applies to the base URL (TRANSPORT-HTTP-2), a timeout of 0 (TRANSPORT-HTTP-20) and a refresh margin of 6 hours or more.
 - **KIS-CLIENT-15**: When `rate_limit` sets a request interval shorter than the default, `build()` records a `tracing` warning (ADR-0009). A longer interval is accepted without a warning.
 - **KIS-CLIENT-16**: When a limiter is given directly with `rate_limiter`, that limiter is used and the registry's limiter is not. The values of `rate_limit` and `when_limited` are not used. This is for turning the limiter off or isolating it in tests (ADR-0009).
-- **KIS-CLIENT-17**: The `Debug` output of the builder and the client shows no part of the app key, the app secret or the token (KIS-AUTH-5). The base URL given to the builder is shown only when it passes the checks of KIS-HTTP-2; otherwise it is shown as `<invalid address>`. This keeps user information that may be embedded in the URL from being exposed.
+- **KIS-CLIENT-17**: The `Debug` output of the builder and the client shows no part of the app key, the app secret or the token (KIS-AUTH-5). The base URL given to the builder is shown only when it passes the checks of TRANSPORT-HTTP-2; otherwise it is shown as `<invalid address>`. This keeps user information that may be embedded in the URL from being exposed.
 - **KIS-CLIENT-18**: When the base URL is the official URL (KIS-HTTP-1) of an environment other than the mode's, `build()` returns a `Configuration` error. This keeps a live client's requests from going to the paper server, and the reverse.
 
 ### `build()`
@@ -130,7 +130,7 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 ### Client
 
 - **KIS-CLIENT-30**: The client can be cloned. A clone shares the connections, the token and the rate limiter with the original.
-- **KIS-CLIENT-31**: When the client and all of its clones are dropped, the connections are closed and a token refresh in progress ends (KIS-HTTP-13, TRANSPORT-AUTH-39). There is no separate cleanup function to call.
+- **KIS-CLIENT-31**: When the client and all of its clones are dropped, the connections are closed and a token refresh in progress ends (TRANSPORT-HTTP-13, TRANSPORT-AUTH-39). There is no separate cleanup function to call.
 - **KIS-CLIENT-32**: The client is `Send` and `Sync`.
 - **KIS-CLIENT-33**: hoga does not read the mode from an environment variable or a configuration file (ADR-0006).
 

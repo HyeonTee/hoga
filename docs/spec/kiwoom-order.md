@@ -135,12 +135,12 @@ pub struct OrderRecord {
   | `cond_uv` | Empty |
 
 - **KIWOOM-ORDER-24**: `ord_qty`, `ord_uv` and `mdfy_uv` are written in decimal notation without trailing zeros after the decimal point, and without the decimal point when nothing follows it. A value keeps the scale it was written with (CORE-TYPE-26). This applies to placing and to amending.
-- **KIWOOM-ORDER-13**: Placing, amending and cancelling are mutations. They are sent once and are never resent under any circumstances (ADR-0007, KIWOOM-HTTP-43~49). The retry policy does not apply.
+- **KIWOOM-ORDER-13**: Placing, amending and cancelling are mutations. They are sent once and are never resent under any circumstances (ADR-0007, TRANSPORT-HTTP-43~49). The retry policy does not apply.
 - **KIWOOM-ORDER-14**: When the broker accepts the order, `ord_no` (the order number) is read from the response and an `OrderRef` is returned. The symbol and the routing are the ones that were sent. Accepted does not mean filled. A market order gets the same response, and fills are checked with `orders`.
-- **KIWOOM-ORDER-15**: If the order number cannot be read from the acceptance response (missing, not a string, or not 1 to 20 digits), the result is an `OrderOutcomeUnknown` error, because the order was accepted but the number that refers to it is unknown (KIWOOM-HTTP-47).
+- **KIWOOM-ORDER-15**: If the order number cannot be read from the acceptance response (missing, not a string, or not 1 to 20 digits), the result is an `OrderOutcomeUnknown` error, because the order was accepted but the number that refers to it is unknown (TRANSPORT-HTTP-47).
 - **KIWOOM-ORDER-16**: If the broker rejects a mutation and its code is not in the common classification of kiwoom-http, the result is `OrderRejected`. The broker's code and message are carried in `Error::broker` as is. A rejected order was not accepted (`order_definitely_not_placed` is true). A code that is in the common classification (rate limit, authentication and so on) follows that classification, and in that case too the order was not accepted.
 - **KIWOOM-ORDER-17**: hoga does not check in advance whether the symbol trades on that venue or whether the mode supports that venue (ADR-0004).
-- **KIWOOM-ORDER-18**: The futures of the three methods are `Send`. If one is dropped before sending, the request does not go out. If it is dropped after sending has started, the response is still received and the result is logged (KIWOOM-HTTP-48, 49).
+- **KIWOOM-ORDER-18**: The futures of the three methods are `Send`. If one is dropped before sending, the request does not go out. If it is dropped after sending has started, the response is still received and the result is logged (TRANSPORT-HTTP-48, 49).
 - **KIWOOM-ORDER-19**: When a mutation that was dropped after being sent is accepted, its order number is written to `tracing` at the `warn` level (ADR-0007). hoga does not log the order number of a request that was not dropped. That is decided by whoever receives it.
 
 ### Order references
@@ -215,7 +215,7 @@ pub struct OrderRecord {
 
 ### Reconciling an order with an unknown outcome
 
-- **KIWOOM-ORDER-60**: The `OrderOutcomeUnknown` error of placing, amending and cancelling carries the time at which sending the request started (`Error::order_sent_at`, KIWOOM-HTTP-58). The same holds when the number could not be read from the acceptance response (KIWOOM-ORDER-15). The error does not carry the contents of the order.
+- **KIWOOM-ORDER-60**: The `OrderOutcomeUnknown` error of placing, amending and cancelling carries the time at which sending the request started (`Error::order_sent_at`, TRANSPORT-HTTP-58). The same holds when the number could not be read from the acceptance response (KIWOOM-ORDER-15). The error does not carry the contents of the order.
 - **KIWOOM-ORDER-61**: `find_orders` returns only the rows of the `orders` result for which all of the following hold: it is a new order (`OrderKind::New`), the symbol, side and quantity are the same, and the price is the same (that price for a limit order, no price for a market order). The order is the same as in `orders`.
 - **KIWOOM-ORDER-66**: A row whose `trde_tp` is `시장가` (market) has no price, whatever `ord_uv` holds. For any other value, and when `trde_tp` is missing, the price is `ord_uv`, with 0 meaning no price. `trde_tp` is not a required field (KIWOOM-ORDER-56 does not apply to it).
 - **KIWOOM-ORDER-62**: Rows whose order time is more than 60 seconds earlier than `since` are left out. The 60 seconds are a margin that covers the difference between this program's clock and the broker's clock. The broker's order time has a resolution of one second.
@@ -242,7 +242,7 @@ The paper server refused an order with `return_code` `20` and a message of the s
 - **An amended order**: The amendment replaces the order. Its row in `orders` then shows a remaining quantity of 0, and the remaining quantity is on the row of the amendment.
 - **A cancellation**: It appears in `orders` as a row whose `kind` is `Cancel`, without a price. Its `original` is the order that was named in the request.
 - **Stale `OrderRef`**: `amend` does not consume the value because the original order's value is still needed when the amendment is rejected or its outcome is unknown.
-- **A token replaced by another process**: A key has one valid token. When another process that shares the key refreshes it, an order on its way with the old token is refused and is not resent (KIWOOM-AUTH-52); the error says the order was not placed.
+- **A token replaced by another process**: A key has one valid token. When another process that shares the key refreshes it, an order on its way with the old token is refused and is not resent (TRANSPORT-HTTP-72); the error says the order was not placed.
 - **`orders` around midnight**: "Today" is the Korean date at the time the request is built, and the order times are read on that date.
 - **Timing of reconciliation**: An order with an unknown outcome may appear in the history only a little later. On the paper server a query 2 seconds after the order contained it.
 - **Limits of reconciliation**: If several orders with the same terms were placed within 60 seconds, there are several candidates. After midnight, yesterday's orders are not in `orders`.

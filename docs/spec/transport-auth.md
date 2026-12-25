@@ -13,7 +13,7 @@ Does not cover:
 - The behaviour of the stores. [core-token-store](core-token-store.md) covers it.
 - What a request does after its token was rejected (resending a query, never resending an order). Each broker's auth and HTTP specs cover it.
 
-The requirements were moved here from KIS-AUTH and KIWOOM-AUTH when the code of the two crates was merged, and keep their numbers: TRANSPORT-AUTH-20 is what TRANSPORT-AUTH-20 and TRANSPORT-AUTH-20 were. Numbers that stayed with the brokers are not used here.
+The requirements were moved here from KIS-AUTH and KIWOOM-AUTH when the code of the two crates was merged, and keep their numbers: TRANSPORT-AUTH-20 is what KIS-AUTH-20 and KIWOOM-AUTH-20 were. Numbers that stayed with the brokers are not used here.
 
 ## Public API
 

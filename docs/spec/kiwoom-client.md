@@ -115,10 +115,10 @@ impl<M: Mode> KiwoomBuilder<M, HasCredentials, HasTokenStore> {
 - **KIWOOM-CLIENT-11**: Code that calls `build()` on a builder for which no token storage option was chosen does not compile (KIWOOM-AUTH-48).
 - **KIWOOM-CLIENT-12**: Credentials and the token storage option can each be set only once. Code that sets either twice does not compile.
 - **KIWOOM-CLIENT-13**: `token_cache_dir` performs the same checks as `FileTokenStore::new` and returns the same errors (CORE-TOKEN-2~8 in [core-token-store](core-token-store.md)).
-- **KIWOOM-CLIENT-14**: Setting methods store the value without checking it. An invalid value becomes a `Configuration` error in `build()`. This applies to the base URL (KIWOOM-HTTP-2), a timeout of 0 (KIWOOM-HTTP-20) and a refresh margin of 6 hours or more. A token lives for 24 hours and a valid one is returned again when issuance is requested, so a margin that is a large part of the lifetime only produces issuance requests that yield nothing new.
+- **KIWOOM-CLIENT-14**: Setting methods store the value without checking it. An invalid value becomes a `Configuration` error in `build()`. This applies to the base URL (TRANSPORT-HTTP-2), a timeout of 0 (TRANSPORT-HTTP-20) and a refresh margin of 6 hours or more. A token lives for 24 hours and a valid one is returned again when issuance is requested, so a margin that is a large part of the lifetime only produces issuance requests that yield nothing new.
 - **KIWOOM-CLIENT-15**: When `rate_limit` sets a request interval shorter than the default, `build()` records a `tracing` warning (ADR-0009). A longer interval is accepted without a warning. The interval applies to each API on its own (KIWOOM-HTTP-64).
 - **KIWOOM-CLIENT-16**: When a limiter is given directly with `rate_limiter`, that one limiter is used for every API and the registry's limiters are not. The values of `rate_limit` and `when_limited` are not used. This is for turning the limiter off or isolating it in tests (ADR-0009).
-- **KIWOOM-CLIENT-17**: The `Debug` output of the builder and the client shows no part of the app key, the app secret or the token (KIWOOM-AUTH-5). The base URL given to the builder is shown only when it passes the checks of KIWOOM-HTTP-2; otherwise it is shown as `<invalid address>`. This keeps user information that may be embedded in the URL from being exposed.
+- **KIWOOM-CLIENT-17**: The `Debug` output of the builder and the client shows no part of the app key, the app secret or the token (KIWOOM-AUTH-5). The base URL given to the builder is shown only when it passes the checks of TRANSPORT-HTTP-2; otherwise it is shown as `<invalid address>`. This keeps user information that may be embedded in the URL from being exposed.
 - **KIWOOM-CLIENT-18**: When the base URL is the official URL (KIWOOM-HTTP-1) of an environment other than the mode's, `build()` returns a `Configuration` error. This keeps a live client's requests from going to the paper server, and the reverse.
 
 ### `build()`
@@ -132,7 +132,7 @@ impl<M: Mode> KiwoomBuilder<M, HasCredentials, HasTokenStore> {
 ### Client
 
 - **KIWOOM-CLIENT-30**: The client can be cloned. A clone shares the connections, the token and the rate limiter with the original.
-- **KIWOOM-CLIENT-31**: When the client and all of its clones are dropped, the connections are closed and a token refresh in progress ends (KIWOOM-HTTP-13, TRANSPORT-AUTH-39). There is no separate cleanup function to call.
+- **KIWOOM-CLIENT-31**: When the client and all of its clones are dropped, the connections are closed and a token refresh in progress ends (TRANSPORT-HTTP-13, TRANSPORT-AUTH-39). There is no separate cleanup function to call.
 - **KIWOOM-CLIENT-32**: The client is `Send` and `Sync`.
 - **KIWOOM-CLIENT-33**: hoga does not read the mode from an environment variable or a configuration file (ADR-0006).
 

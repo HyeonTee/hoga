@@ -10,9 +10,10 @@ The document as a whole is `Draft` because open questions remain. The requiremen
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-AUTH-1~5, 10~14, 25, 26, 40, 48, 50~52, 54, 58, the classification of token issuance errors |
+| Implemented | KIS-AUTH-1~5, 10~14, 25, 26, 40, 48, 50, 54, 58, the classification of token issuance errors |
 | Moved | KIS-AUTH-41~47 → CORE-TOKEN-2~8 in [core-token-store](core-token-store.md) |
 | Moved | KIS-AUTH-15, 16, 20~24, 30~39, 53, 55~57, 59~62 → the same numbers of TRANSPORT-AUTH in [transport-auth](transport-auth.md) |
+| Moved | KIS-AUTH-51, 52 → TRANSPORT-HTTP-71, 72 in [transport-http](transport-http.md) |
 
 How a token is looked for, refreshed and discarded is the same at every broker, so it is specified once in [transport-auth](transport-auth.md). The identifiers that moved there are not reused. This spec keeps what is particular to KIS: the credentials, the issuance request and its response, and which responses count as a token rejection.
 
@@ -89,7 +90,7 @@ The full builder is in [kis-client](kis-client.md) and the token store types are
 - **KIS-AUTH-11**: The response's `access_token` is used as the token and `access_token_token_expired` as the expiry time. `expires_in` is not read.
 - **KIS-AUTH-12**: `access_token_token_expired` is parsed as Korean time (KST, UTC+9) in the format `YYYY-MM-DD HH:MM:SS` and converted to a `jiff::Timestamp` (ADR-0015).
 - **KIS-AUTH-13**: An HTTP 200 response is a `Decode` error, and its token is not used, when `access_token` is missing, is empty or contains a character that cannot be used in an HTTP header (CORE-TOKEN-10), or when the expiry time is missing, cannot be parsed or is earlier than the current time.
-- **KIS-AUTH-14**: hoga does not resend an issuance request automatically. This includes timeouts. Every issuance request goes out on a new connection, so the HTTP library does not resend it either (for the same reason as KIS-HTTP-43).
+- **KIS-AUTH-14**: hoga does not resend an issuance request automatically. This includes timeouts. Every issuance request goes out on a new connection, so the HTTP library does not resend it either (for the same reason as TRANSPORT-HTTP-43).
 
 ### Using a token
 
@@ -105,9 +106,7 @@ The full builder is in [kis-client](kis-client.md) and the token store types are
 
 A "token rejection" means that the error code of an API response is `EGW00121` (invalid token) or `EGW00123` (expired token). Both are classified as `Auth`.
 
-- **KIS-AUTH-50**: Only a token rejection as defined above counts as one. On a token rejection, the token that was attached to that request is reported as rejected and discarded (TRANSPORT-AUTH-50, TRANSPORT-AUTH-60). No other error discards a token.
-- **KIS-AUTH-51**: If the request that received a token rejection is a query, the query is resent exactly once after a new token is obtained. This resend does not count toward the query's retry attempts (CORE-RETRY-1) and happens only once per query. If a token rejection is received again, an `Auth` error is returned. If a new token cannot be obtained, that error is returned.
-- **KIS-AUTH-52**: If the request that received a token rejection is an order, amend or cancel request, it is not resent and an `Auth` error is returned (ADR-0007). This error carries the "order definitely not placed" mark. The token is removed per KIS-AUTH-50, so the next request goes out with a new token. The token is removed even if the response arrives after the caller has stopped waiting.
+- **KIS-AUTH-50**: Only a token rejection as defined above counts as one. On a token rejection, the token that was attached to that request is reported as rejected and discarded (TRANSPORT-AUTH-50, TRANSPORT-AUTH-60). No other error discards a token. What a request does next (a query is sent once more with a new token, a mutation never is) is the shared transport's behaviour: TRANSPORT-HTTP-70~72 in [transport-http](transport-http.md).
 
 ### Store
 
@@ -154,15 +153,15 @@ Errors related to authentication in API requests. The response is HTTP 500 and i
 
 | Response | Kind | What hoga does |
 |---|---|---|
-| `EGW00121` invalid token | `Auth` | KIS-AUTH-50~52 |
-| `EGW00123` expired token | `Auth` | KIS-AUTH-50~52 |
+| `EGW00121` invalid token | `Auth` | TRANSPORT-HTTP-70~72 |
+| `EGW00123` expired token | `Auth` | TRANSPORT-HTTP-70~72 |
 | `EGW00205` malformed authorization header | `Auth` | Nothing. It is a defect in hoga and should be reported |
 
 Every error preserves the broker's original code and message (ADR-0010). "Retryable" is the value of `Error::is_retryable()`; it does not mean that hoga retries automatically.
 
 ## Edge cases
 
-- **Clock**: Expiry is judged with the system clock. Tests inject the time (ADR-0015). If the clock is behind the KIS server, an expired token can be judged usable. The refresh margin absorbs this difference, and anything beyond it is handled by KIS-AUTH-50~52.
+- **Clock**: Expiry is judged with the system clock. Tests inject the time (ADR-0015). If the clock is behind the KIS server, an expired token can be judged usable. The refresh margin absorbs this difference, and anything beyond it is handled by TRANSPORT-HTTP-70~72.
 - **A refresh margin that is too large**: When the margin is close to the token's lifetime, a token is due for refresh from the moment it is issued. Even then, because of TRANSPORT-AUTH-15 and TRANSPORT-AUTH-35, issuance requests do not exceed one per 61 seconds. The builder returns a `Configuration` error when the margin is 6 hours or more.
 - **A token rejected right after issuance**: If a token that was just issued is rejected, TRANSPORT-AUTH-15 prevents a new issuance for 61 seconds. Requests during that time receive an error saying that issuance is blocked. KIS returns the same token again within 6 hours of issuance, so a token rejected as invalid may be the same after reissuance. In that case each request ends after one query and one resend, and issuance does not exceed one per 61 seconds.
 - **A client that has been idle for a long time**: The first request after the token expires waits until issuance finishes (TRANSPORT-AUTH-31). Issuance was measured to take 2–5 seconds. This is the same when that request is an order.
@@ -170,7 +169,7 @@ Every error preserves the broker's original code and message (ADR-0010). "Retrya
 - **Several processes that do not share a store**: They cannot know about each other's issuance and can fail with `EGW00133`. The same applies to a program that chose in-memory storage and is restarted within 1 minute (KIS-AUTH-26). The documentation of `token_in_memory()` states this.
 - **Several clients created with the same key**: Within one process they share the issuance state, so issuance requests do not overlap (TRANSPORT-AUTH-15, TRANSPORT-AUTH-32). If they chose different storage options, an issued token is saved only to the store of the client that performed the issuance.
 - **Edge cases of stores and files**: See [core-token-store](core-token-store.md).
-- **The token of a request that waited a long time**: A request that waits a long time in the limiter after receiving a token can go out with a token that expired in the meantime. This does not happen when the refresh margin (10 minutes by default) is longer than the wait in the limiter, and when it does happen KIS-AUTH-50~52 handle it.
+- **The token of a request that waited a long time**: A request that waits a long time in the limiter after receiving a token can go out with a token that expired in the meantime. This does not happen when the refresh margin (10 minutes by default) is longer than the wait in the limiter, and when it does happen TRANSPORT-HTTP-70~72 handle it.
 
 ## Verification
 
@@ -180,6 +179,6 @@ KIS-AUTH-48 is checked with a `compile_fail` example in the public documentation
 
 ## Open questions
 
-- Whether the existing token stays valid until its original expiry time after a new token is issued. It was measured to be usable up to ten and a half hours after reissuance (5 hours before the original expiry), which is the premise of TRANSPORT-AUTH-30. Whether such a displaced token works right up to its expiry has not been verified. Even if it does not, KIS-AUTH-50~52 handle it.
+- Whether the existing token stays valid until its original expiry time after a new token is issued. It was measured to be usable up to ten and a half hours after reissuance (5 hours before the original expiry), which is the premise of TRANSPORT-AUTH-30. Whether such a displaced token works right up to its expiry has not been verified. Even if it does not, TRANSPORT-HTTP-70~72 handle it.
 - The default refresh margin of 10 minutes. A token that was not displaced is accepted until its stated expiry time and rejected within 5 seconds after it (Measured 2026-12-22), so the stated expiry can be trusted and any margin longer than a request's duration plus the clock difference is enough. Ten minutes leaves room for about nine issuance attempts under TRANSPORT-AUTH-15 and is kept. It would need revisiting only if a displaced token turns out to be rejected early.
 - Whether the behaviour above is the same in the live environment. To be verified with a live key.

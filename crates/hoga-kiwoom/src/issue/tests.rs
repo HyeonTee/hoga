@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use super::*;
-use crate::http::test_server::{FakeServer, Reply};
+use crate::http::test_server::{FakeServer, Reply, ok};
 use crate::http::{BaseUrl, Query, Request, Transport};
 use crate::test_log::capture_log;
 use hoga_transport::tokens::{Sources, Tokens};
@@ -272,7 +272,7 @@ struct Output {
 #[tokio::test]
 async fn kiwoom_auth_25_a_request_carries_the_token_that_was_issued_for_it() {
     let server = FakeServer::start().await;
-    server.script([Reply::json(200, ISSUED), Reply::ok(), Reply::ok()]);
+    server.script([Reply::json(200, ISSUED), ok(), ok()]);
     let config = config(&server);
     let limiter = Arc::new(RateLimiter::unlimited());
     let clock: Arc<dyn Clock> = Arc::new(FixedClock);

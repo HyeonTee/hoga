@@ -147,7 +147,7 @@ A "turn" means an `acquire` that completes successfully.
 | An interval of 0 or longer than 1 hour passed to `RateLimit::every` | `Configuration` |
 | A turn is not available immediately under the `Reject` setting | `RateLimited` |
 
-`acquire` under the `Wait` setting returns no error. Errors from `acquire` do not carry the "order definitely not placed" mark. The layer that sends requests attaches it (KIS-HTTP-44).
+`acquire` under the `Wait` setting returns no error. Errors from `acquire` do not carry the "order definitely not placed" mark. The layer that sends requests attaches it (TRANSPORT-HTTP-44).
 
 ## Edge cases
 

@@ -4,7 +4,8 @@ Notable changes to the crates of this repository. The crates share one version n
 
 ## Unreleased
 
-- `hoga-transport`, a new crate for what the broker crates share below their public API. It starts with obtaining and refreshing access tokens, which `hoga-kis` and `hoga-kiwoom` now take from it; nothing changes for users of those crates. It is not meant for use by programs and may break compatibility in any release
+- `hoga-transport`, a new crate for what the broker crates share below their public API. It holds obtaining and refreshing access tokens and the HTTP transport (connections, timeouts, sending an order once, retries), which `hoga-kis` and `hoga-kiwoom` now take from it; nothing changes for users of those crates. It is not meant for use by programs and may break compatibility in any release
+- `hoga-kis` log events: the warnings about a retried query and about a rejected token name the API in the field `api` and the broker's code in `code` (they were `tr_id` and `msg_cd`). The fields of the `kis_http` span are unchanged
 - `hoga-kiwoom`, a client for the REST and realtime APIs of Kiwoom Securities, is under way and not yet published. So far: the builder and modes, access tokens, a rate limiter per API, the account of a key (`Kiwoom::account`), the quote (`Kiwoom::quote`), the order book (`Kiwoom::order_book`) and daily to yearly and one-minute candles (`Kiwoom::candles`, `Kiwoom::minute_candles`), each for KRX, NXT or the consolidated feed, buying power (`Kiwoom::buying_power`), the balance and positions (`Kiwoom::portfolio`), the list of listed symbols with each symbol's state (`Kiwoom::symbols`), and limit and market orders with amending, cancelling and today's orders (`Kiwoom::place`, `Kiwoom::amend`, `Kiwoom::cancel`, `Kiwoom::orders`, `Kiwoom::find_orders`), and realtime trades, order books and order updates over the WebSocket connection, with reconnection (`Kiwoom::realtime`)
 
 ## 0.1.1 (2026-12-22)

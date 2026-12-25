@@ -29,9 +29,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 url = "2"
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
-webpki-roots = "1"
 
 [dev-dependencies]
+hoga-transport = { path = "../hoga-transport", features = ["test-util"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "time", "test-util"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt"] }

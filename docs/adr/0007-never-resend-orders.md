@@ -37,7 +37,7 @@ Which of the three cases applies can be asked without listing error kinds one by
 Dropping an order future part-way is handled as follows.
 
 - If it is dropped before sending (while waiting in the rate limiter), the order is not sent.
-- If it is dropped after sending has started, a separate task receives the response and records the result in `tracing`. It records the verdict (success, rejected, unknown outcome) and, if the order was accepted, the order number (KIS-HTTP-49, KIS-ORDER-19). Dropping the future does not cancel the order.
+- If it is dropped after sending has started, a separate task receives the response and records the result in `tracing`. It records the verdict (success, rejected, unknown outcome) and, if the order was accepted, the order number (TRANSPORT-HTTP-49, KIS-ORDER-19). Dropping the future does not cancel the order.
 
 An unknown outcome is handled as follows.
 

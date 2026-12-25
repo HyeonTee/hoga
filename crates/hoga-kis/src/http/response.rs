@@ -2,22 +2,11 @@
 //!
 //! This module only interprets the status code and body it is given.
 
-use hoga_core::broker::ErrorExt;
 use hoga_core::{BrokerError, Error, ErrorKind};
+use hoga_transport::http::Judgement;
 use serde::Deserialize;
 
 use crate::wire::Text;
-
-/// The result of judging one response.
-#[derive(Debug)]
-pub(crate) enum Judgement {
-    /// Success (KIS-HTTP-30).
-    Success,
-    /// The broker answered with an error (KIS-HTTP-31, 32). The request was not processed.
-    Rejected(Error),
-    /// Whether it is a success or an error cannot be judged (KIS-HTTP-34).
-    Unjudged(Error),
-}
 
 /// The fields used for judging. Parsing does not fail when a type is not the expected one.
 /// Strings are borrowed from the body.
@@ -38,7 +27,7 @@ struct Envelope<'a> {
 /// Judges one response. Queries, mutations and token issuance all use this table.
 pub(crate) fn judge(http_status: u16, body: &[u8]) -> Judgement {
     let Some(envelope) = parse_object(body) else {
-        return unjudged(http_status);
+        return Judgement::unjudged(http_status);
     };
 
     match (as_str(&envelope.rt_cd), as_str(&envelope.error_code)) {
@@ -47,7 +36,7 @@ pub(crate) fn judge(http_status: u16, body: &[u8]) -> Judgement {
             if http_status == 200 {
                 Judgement::Success
             } else {
-                unjudged(http_status)
+                Judgement::unjudged(http_status)
             }
         }
         (Some(_), _) => rejected(http_status, &envelope.msg_cd, &envelope.msg1),
@@ -56,7 +45,7 @@ pub(crate) fn judge(http_status: u16, body: &[u8]) -> Judgement {
             &envelope.error_code,
             &envelope.error_description,
         ),
-        (None, _) => unjudged(http_status),
+        (None, _) => Judgement::unjudged(http_status),
     }
 }
 
@@ -85,23 +74,6 @@ fn rejected(http_status: u16, code: &Option<Text<'_>>, message: &Option<Text<'_>
             as_str(message).unwrap_or_default(),
             Some(http_status),
         )),
-    )
-}
-
-fn unjudged(http_status: u16) -> Judgement {
-    let kind = match http_status {
-        200 => ErrorKind::Decode,
-        401 | 403 => ErrorKind::Auth,
-        429 => ErrorKind::RateLimited,
-        500..=599 => ErrorKind::Transport,
-        _ => ErrorKind::Other,
-    };
-    Judgement::Unjudged(
-        Error::new(
-            kind,
-            format!("cannot judge the broker response (HTTP {http_status})"),
-        )
-        .with_http_status(http_status),
     )
 }
 

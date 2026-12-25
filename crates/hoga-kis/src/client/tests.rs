@@ -10,7 +10,7 @@ use hoga_core::OrdersAllowed;
 use hoga_core::mode::Environment;
 
 use super::*;
-use crate::http::test_server::{FakeServer, Reply};
+use crate::http::test_server::{FakeServer, Reply, ok};
 use crate::test_log::capture_log;
 
 pub(crate) const APP_SECRET: &str = "app-secret-that-must-never-be-logged";
@@ -433,7 +433,7 @@ async fn kis_auth_58_the_same_key_with_another_secret_is_refused() {
 #[tokio::test]
 async fn kis_client_6_clients_that_may_order_send_mutations_once() {
     let server = FakeServer::start().await;
-    server.script([issued(), Reply::ok()]);
+    server.script([issued(), ok()]);
     let kis = paper(&server)
         .rate_limiter(RateLimiter::unlimited())
         .token_in_memory()

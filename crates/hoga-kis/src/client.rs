@@ -574,11 +574,11 @@ impl<M: Mode> KisBuilder<M, HasCredentials, HasTokenStore> {
 
         let base_url = match &settings.base_url {
             Some(url) => BaseUrl::parse(url)?,
-            None => BaseUrl::official(site)?,
+            None => crate::http::official(site)?,
         };
         // Keep requests from going to the server of an environment other than the mode's
         // (KIS-CLIENT-18).
-        if base_url.is_official(site.other()) {
+        if crate::http::is_official(&base_url, site.other()) {
             return Err(Error::new(
                 ErrorKind::Configuration,
                 "the endpoint address is the official address of an environment other than the mode's",

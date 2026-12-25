@@ -1,22 +1,16 @@
-//! The representation of a request. Queries and mutations are distinct types (KIS-HTTP-40).
+//! The representation of a request. Queries and mutations are distinct types (TRANSPORT-HTTP-40).
 
 use hoga_core::broker::ErrorExt;
 use hoga_core::{Error, ErrorKind, Result};
 use serde::Serialize;
 
-use super::RequestClass;
-
 /// The kind of a request. Only [`Query`] and [`Mutation`] implement it.
 ///
-/// Each kind fixes its payload, priority and HTTP method. Code that attaches a query's
-/// parameters to a mutation, or the reverse, does not compile.
+/// Each kind fixes its payload. Code that attaches a query's parameters to a mutation, or the
+/// reverse, does not compile.
 pub(crate) trait Kind {
     /// What the request carries.
     type Payload: std::fmt::Debug + Send;
-    /// The class used by the rate limiter and in logs.
-    const CLASS: RequestClass;
-    /// The name of the HTTP method.
-    const METHOD: &'static str;
 }
 
 /// Marker for a query. The type has no values.
@@ -29,15 +23,11 @@ pub(crate) enum Mutation {}
 
 impl Kind for Query {
     type Payload = QueryPayload;
-    const CLASS: RequestClass = RequestClass::Query;
-    const METHOD: &'static str = "GET";
 }
 
 impl Kind for Mutation {
     /// The JSON sent as the `POST` body.
     type Payload = Vec<u8>;
-    const CLASS: RequestClass = RequestClass::Mutation;
-    const METHOD: &'static str = "POST";
 }
 
 /// What a query carries.
