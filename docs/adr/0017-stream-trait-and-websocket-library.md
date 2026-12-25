@@ -13,7 +13,7 @@ The realtime connection also needs a WebSocket client. As with the HTTP client (
 
 ## Decision
 
-- `Subscription<T>` implements `futures_core::Stream`. `futures-core` is a public dependency of the broker crates.
+- `Subscription<T>` implements `futures_core::Stream`. `Subscription<T>` is defined in `hoga-core` and re-exported by the broker crates (ADR-0002), so `futures-core` is a public dependency of `hoga-core` and, through it, of the broker crates.
 - `Subscription<T>` also has an inherent `async fn next()`, so that reading a subscription needs no extension trait and no extra dependency in the user's `Cargo.toml`.
 - No other type from the `futures` family appears in the public API. `futures-util` is an internal dependency.
 - `tokio-tungstenite` is the WebSocket client, as an internal dependency. Its types do not appear in the public API or in errors. It is built without its TLS features: the only realtime address KIS offers is plaintext (ADR-0012), and the TCP connection is opened by hoga and handed to it.

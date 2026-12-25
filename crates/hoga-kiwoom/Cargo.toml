@@ -20,7 +20,6 @@ hoga-transport = { path = "../hoga-transport", version = "0.1.1" }
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-futures-core = { version = "0.3", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tokio-rustls = { version = "0.26", default-features = false }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

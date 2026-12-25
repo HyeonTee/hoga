@@ -85,5 +85,6 @@ What must be answered before implementation. This section must be empty when the
 | [core-mode.md](core-mode.md) | Implemented |
 | [core-error.md](core-error.md) | Implemented |
 | [core-retry.md](core-retry.md) | Implemented |
+| [core-realtime.md](core-realtime.md) | Implemented |
 | [transport-auth.md](transport-auth.md) | Implemented |
 | [transport-http.md](transport-http.md) | Implemented |

@@ -2,20 +2,17 @@
 
 mod approval;
 mod connection;
-mod queue;
 mod wire;
 
 use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
-use std::task::{Context, Poll};
 
-use futures_core::Stream;
 use hoga_core::broker::{Registered, SharedKey, SharedRegistry};
 use hoga_core::jiff::Timestamp;
+use hoga_core::realtime::{Publisher, channel};
 use hoga_core::{
     AccountId, Amount, Error, ErrorKind, Mode, Percent, Price, PriceChange, Quantity, QuoteSource,
     Result, Secret, Symbol, TokenKey, Venue,
@@ -23,9 +20,10 @@ use hoga_core::{
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
+pub use hoga_core::realtime::{Gap, Subscription, Update, WhenFull};
+
 use self::approval::Approver;
 use self::connection::{Address, Command, Key, Sink, Status, Task, Timing};
-use self::queue::Queue;
 use crate::client::Kis;
 use crate::credentials::Keys;
 use crate::environment::Site;
@@ -57,20 +55,6 @@ pub struct NoPlaintext;
 /// The state of a [`RealtimeBuilder`] on which an unencrypted connection has been allowed.
 #[derive(Debug, Clone, Copy)]
 pub struct PlaintextAllowed;
-
-/// What a subscription does with a record that arrives while its buffer is full.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum WhenFull {
-    /// Drop the oldest buffered record and tell the consumer with [`Gap::Dropped`]. The other
-    /// subscriptions and the connection are not affected.
-    #[default]
-    DropOldest,
-    /// Wait for the consumer. Nothing is dropped, but the connection is shared: while it waits,
-    /// no other subscription receives anything and the keepalive is not answered, so the broker
-    /// may close the connection.
-    Wait,
-}
 
 /// Sets up the realtime connection. Create one with [`Kis::realtime`].
 ///
@@ -244,7 +228,7 @@ impl RealtimeBuilder<PlaintextAllowed> {
                 next_id: AtomicU64::new(0),
                 address: shown,
                 site: seed.site,
-                buffer: self.buffer.get(),
+                buffer: self.buffer,
                 when_full: self.when_full,
                 _slot: slot,
             }),
@@ -295,7 +279,7 @@ struct Shared {
     next_id: AtomicU64,
     address: String,
     site: Site,
-    buffer: usize,
+    buffer: NonZeroUsize,
     when_full: WhenFull,
     /// Keeps this process from opening a second connection for the same key (KIS-RT-6).
     _slot: Arc<Registered<()>>,
@@ -453,7 +437,7 @@ impl Realtime {
         symbols: &[Symbol],
         source: QuoteSource,
         tr_id: &'static str,
-        sink: impl FnOnce(Arc<Queue<T>>) -> Sink,
+        sink: impl FnOnce(Publisher<T>) -> Sink,
     ) -> Result<Subscription<T>> {
         let mut keys: Vec<Key> = Vec::with_capacity(symbols.len());
         let mut seen: Vec<Symbol> = Vec::with_capacity(symbols.len());
@@ -478,23 +462,25 @@ impl Realtime {
         &self,
         tr_id: &'static str,
         keys: Vec<Key>,
-        sink: impl FnOnce(Arc<Queue<T>>) -> Sink,
+        sink: impl FnOnce(Publisher<T>) -> Sink,
     ) -> Result<Subscription<T>> {
         let shared = &self.shared;
-        let queue = Arc::new(Queue::new(shared.buffer, shared.when_full));
+        let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let (publisher, subscription) = channel(shared.buffer, shared.when_full);
         // From here on, dropping this value (including when this future is dropped) takes the
-        // subscription back (KIS-RT-15).
-        let subscription = Subscription {
-            id: shared.next_id.fetch_add(1, Ordering::Relaxed),
-            queue: Arc::clone(&queue),
-            shared: Arc::clone(shared),
-        };
+        // subscription back (KIS-RT-15, KIS-RT-19). If the task is gone there is nothing to remove.
+        let subscription = subscription.on_drop({
+            let shared = Arc::clone(shared);
+            move || {
+                let _ = shared.commands.send(Command::Unsubscribe { id });
+            }
+        });
         let (reply, answer) = oneshot::channel();
         let command = Command::Subscribe {
-            id: subscription.id,
+            id,
             tr_id,
             keys,
-            sink: sink(queue),
+            sink: sink(publisher),
             reply,
         };
         if shared.commands.send(command).is_err() {
@@ -536,88 +522,6 @@ impl fmt::Debug for Realtime {
             .field("when_full", &self.shared.when_full)
             .finish()
     }
-}
-
-/// The records of one subscription, as a stream.
-///
-/// Each item is a record ([`Update::Data`]) or a note that records may be missing
-/// ([`Update::Gap`]). An `Err` item means the subscription has ended, and `None` follows it.
-/// Dropping the subscription unsubscribes.
-///
-/// It implements [`Stream`]; [`next`](Self::next) gives the same items without a stream
-/// extension trait.
-#[must_use = "dropping a subscription unsubscribes"]
-pub struct Subscription<T> {
-    id: u64,
-    queue: Arc<Queue<T>>,
-    shared: Arc<Shared>,
-}
-
-impl<T> Subscription<T> {
-    /// Waits for the next item. Returns `None` once the subscription has ended.
-    pub async fn next(&mut self) -> Option<Result<Update<T>>> {
-        std::future::poll_fn(|context| self.queue.poll_next(context)).await
-    }
-}
-
-impl<T> Stream for Subscription<T> {
-    type Item = Result<Update<T>>;
-
-    fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.queue.poll_next(context)
-    }
-}
-
-impl<T> Drop for Subscription<T> {
-    fn drop(&mut self) {
-        // Release a connection that is waiting for room in this buffer (KIS-RT-36), then have
-        // the subscription removed (KIS-RT-19). If the task is gone there is nothing to remove.
-        self.queue.abandon();
-        let _ = self
-            .shared
-            .commands
-            .send(Command::Unsubscribe { id: self.id });
-    }
-}
-
-impl<T> fmt::Debug for Subscription<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Subscription")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
-    }
-}
-
-/// One item of a [`Subscription`].
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum Update<T> {
-    /// A record.
-    Data(T),
-    /// Records may be missing between the items before and after this one.
-    Gap(Gap),
-}
-
-/// Why records may be missing from a [`Subscription`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum Gap {
-    /// The connection was lost and has been restored. What the broker sent in between is lost;
-    /// hoga does not fetch it. A consumer that keeps state should query the current values.
-    Reconnected,
-    /// The consumer was too slow and the buffer was full, so this many of the oldest records
-    /// were dropped ([`WhenFull::DropOldest`]).
-    Dropped {
-        /// The number of records dropped.
-        count: u64,
-    },
-    /// This many records arrived in a shape hoga could not read.
-    Unreadable {
-        /// The number of records that could not be read.
-        count: u64,
-    },
 }
 
 /// One trade, as it happened.

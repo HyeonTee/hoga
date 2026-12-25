@@ -1,7 +1,8 @@
 //! Foundation types for hoga.
 //!
 //! This crate holds the types whose shape does not depend on any broker (ADR-0002): errors,
-//! secrets, modes, symbols and amounts, token stores, the rate limiter and the retry policy.
+//! secrets, modes, symbols and amounts, token stores, the rate limiter, the retry policy and
+//! realtime subscriptions.
 //! Broker crates re-export the public types of this crate, so a program that uses a broker
 //! crate does not need to depend on this crate directly (ADR-0016).
 //!
@@ -27,6 +28,7 @@ mod decimal;
 mod error;
 pub mod mode;
 mod rate;
+pub mod realtime;
 mod retry;
 mod secret;
 mod shared;

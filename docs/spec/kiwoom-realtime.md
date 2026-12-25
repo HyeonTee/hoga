@@ -2,14 +2,15 @@
 
 - Status: Draft
 - Related ADRs: ADR-0002, ADR-0004, ADR-0005, ADR-0009, ADR-0011, ADR-0012, ADR-0015, ADR-0017
-- Related specs: [core-types](core-types.md), [kiwoom-auth](kiwoom-auth.md), [kiwoom-http](kiwoom-http.md), [kiwoom-quote](kiwoom-quote.md), [kiwoom-order-book](kiwoom-order-book.md), [kis-realtime](kis-realtime.md)
+- Related specs: [core-types](core-types.md), [core-realtime](core-realtime.md), [kiwoom-auth](kiwoom-auth.md), [kiwoom-http](kiwoom-http.md), [kiwoom-quote](kiwoom-quote.md), [kiwoom-order-book](kiwoom-order-book.md), [kis-realtime](kis-realtime.md)
 - Broker facts: "Realtime" in [docs/brokers/kiwoom.md](../brokers/kiwoom.md)
 
 ## Requirement status
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIWOOM-RT-1~8, 10~19, 20~26, 28~34, 36~38, 40~48, 50, 52~54, 57, 60, 63~69 |
+| Implemented | KIWOOM-RT-1~8, 10~19, 20~26, 28~30, 33, 34, 36, 38, 40~48, 50, 52~54, 57, 60, 63~69 |
+| Moved | KIWOOM-RT-31, 32, 37 → the same numbers of CORE-RT in [core-realtime](core-realtime.md) |
 | Not implemented | The balance item, expected trades, market status, the time of an order book |
 
 The numbering follows [kis-realtime](kis-realtime.md): a requirement with the same number covers the same subject at both brokers. KIWOOM-RT-27, 61 and 62 are not used: Kiwoom encrypts nothing beyond TLS and asks for no ID of the customer. KIWOOM-RT-48 and KIWOOM-RT-69 have no counterpart at KIS.
@@ -61,6 +62,9 @@ impl Realtime {
     pub async fn order_books_on(&self, symbols: &[Symbol], source: impl Into<QuoteSource>) -> Result<Subscription<OrderBook>>;
     pub async fn order_updates(&self) -> Result<Subscription<OrderUpdate>>;
 }
+
+// `Subscription`, `Update`, `Gap` and `WhenFull` are those of hoga-core (core-realtime),
+// re-exported.
 
 /// `Stream<Item = Result<Update<T>>>`. Dropping it unsubscribes.
 pub struct Subscription<T> { /* ... */ }
@@ -176,13 +180,10 @@ Unlike `hoga-kis`, there is no `allow_plaintext()` step: the connection is encry
 
 ### Slow consumers
 
-- **KIWOOM-RT-30**: Each subscription has its own buffer of `buffer` entries (default 1024). `buffer` takes a `NonZeroUsize`, so a buffer of 0 cannot be written. `buffer` and `when_full` are settings of the connection and apply to every subscription made from it.
-- **KIWOOM-RT-31**: With `WhenFull::DropOldest` (the default), an entry that arrives while the buffer is full replaces the oldest entry in it. The consumer then receives `Gap::Dropped` with the number of entries dropped, placed where the dropped entries were, before the entries that follow them.
-- **KIWOOM-RT-32**: A `Gap` item never takes a place away from an entry and is never dropped. Consecutive gaps of the same kind are merged into one item: counts are added, and several `Gap::Reconnected` in a row become one.
+- **KIWOOM-RT-30**: Each subscription has its own buffer of `buffer` entries (default 1024). `buffer` takes a `NonZeroUsize`, so a buffer of 0 cannot be written. `buffer` and `when_full` are settings of the connection and apply to every subscription made from it. What the buffer does when it is full, how gaps are placed and merged, and how a subscription is read are CORE-RT-30 to 43 in [core-realtime](core-realtime.md).
 - **KIWOOM-RT-33**: A slow consumer under `DropOldest` does not delay the other subscriptions or the keepalive.
 - **KIWOOM-RT-34**: With `WhenFull::Wait`, an entry that arrives while the buffer is full waits for the consumer, and nothing is dropped. The connection is shared, so while it waits no other subscription receives anything, `PING` is not answered, and Kiwoom closes the connection after 40 seconds without an answer.
 - **KIWOOM-RT-36**: Dropping a `Subscription` whose buffer is full releases a connection that was waiting on it.
-- **KIWOOM-RT-37**: `Subscription<T>` implements `Stream` (ADR-0017) and is `Unpin`. `next()` gives the same items without importing a stream extension trait.
 - **KIWOOM-RT-38**: `Update<T>`, `Gap` and `Trade` are `Clone`, `Debug`, `PartialEq` and `Eq`, and are `#[non_exhaustive]`. `WhenFull` is `Clone`, `Copy`, `Debug`, `PartialEq` and `Eq`.
 
 ### Keeping the connection

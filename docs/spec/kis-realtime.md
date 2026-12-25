@@ -2,14 +2,15 @@
 
 - Status: Draft
 - Related ADRs: ADR-0002, ADR-0004, ADR-0005, ADR-0009, ADR-0011, ADR-0012, ADR-0015, ADR-0017
-- Related specs: [core-types](core-types.md), [kis-auth](kis-auth.md), [kis-quote](kis-quote.md), [kis-order-book](kis-order-book.md)
+- Related specs: [core-types](core-types.md), [core-realtime](core-realtime.md), [kis-auth](kis-auth.md), [kis-quote](kis-quote.md), [kis-order-book](kis-order-book.md)
 - Broker facts: "Realtime" in [docs/brokers/kis.md](../brokers/kis.md)
 
 ## Requirement status
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-RT-1~8, 10~19, 20~29, 30~34, 36~38, 40~47, 50, 52~54, 57, 60~68 |
+| Implemented | KIS-RT-1~8, 10~19, 20~29, 30, 33, 34, 36, 38, 40~47, 50, 52~54, 57, 60~68 |
+| Moved | KIS-RT-31, 32, 37 → the same numbers of CORE-RT in [core-realtime](core-realtime.md) |
 | Not implemented | Expected trades, market status, the side of a trade, the time of an order book |
 
 ## Scope
@@ -88,6 +89,9 @@ pub enum OrderEvent {
     Filled { quantity: Quantity, price: Price },
     Rejected,
 }
+
+// `Subscription`, `Update`, `Gap` and `WhenFull` are those of hoga-core (core-realtime),
+// re-exported.
 
 /// `Stream<Item = Result<Update<T>>>`. Dropping it unsubscribes.
 pub struct Subscription<T> { /* ... */ }
@@ -186,13 +190,10 @@ pub struct Trade {
 
 ### Slow consumers
 
-- **KIS-RT-30**: Each subscription has its own buffer of `buffer` records (default 1024). `buffer` takes a `NonZeroUsize`, so a buffer of 0 cannot be written. `buffer` and `when_full` are settings of the connection and apply to every subscription made from it.
-- **KIS-RT-31**: With `WhenFull::DropOldest` (the default), a record that arrives while the buffer is full replaces the oldest record in it. The consumer then receives `Gap::Dropped` with the number of records dropped, placed where the dropped records were, before the records that follow them.
-- **KIS-RT-32**: A `Gap` item never takes a place away from a record and is never dropped. Consecutive gaps of the same kind are merged into one item: counts are added, and several `Gap::Reconnected` in a row become one.
+- **KIS-RT-30**: Each subscription has its own buffer of `buffer` records (default 1024). `buffer` takes a `NonZeroUsize`, so a buffer of 0 cannot be written. `buffer` and `when_full` are settings of the connection and apply to every subscription made from it. What the buffer does when it is full, how gaps are placed and merged, and how a subscription is read are CORE-RT-30 to 43 in [core-realtime](core-realtime.md).
 - **KIS-RT-33**: A slow consumer under `DropOldest` does not delay the other subscriptions or the keepalive.
 - **KIS-RT-34**: With `WhenFull::Wait`, a record that arrives while the buffer is full waits for the consumer, and nothing is dropped. The connection is shared, so while it waits no other subscription receives anything, `PINGPONG` is not answered, and KIS may close the connection.
 - **KIS-RT-36**: Dropping a `Subscription` whose buffer is full releases a connection that was waiting on it.
-- **KIS-RT-37**: `Subscription<T>` implements `Stream` (ADR-0017) and is `Unpin`. `next()` gives the same items without importing a stream extension trait.
 - **KIS-RT-38**: `Update<T>`, `Gap` and `Trade` are `Clone`, `Debug`, `PartialEq` and `Eq`, and are `#[non_exhaustive]`. `WhenFull` is `Clone`, `Copy`, `Debug`, `PartialEq` and `Eq`.
 
 ### Keeping the connection

@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use hoga_core::jiff::civil::Date;
+use hoga_core::realtime::Publisher;
 use hoga_core::{Error, ErrorKind, QuoteSource, Result, RetryPolicy, Symbol};
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -26,7 +27,6 @@ use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::queue::Queue;
 use super::wire::{self, Asked, Kind, Notice, Values};
 use super::{Gap, OrderUpdate, Trade};
 use crate::http::{TokenSource, duration_millis};
@@ -161,12 +161,13 @@ impl Item {
     };
 }
 
-/// Where the entries of a subscription go.
+/// Where the entries of a subscription go. The subscription and each of its routes hold the
+/// same publisher.
 #[derive(Clone)]
 pub(crate) enum Sink {
-    Trades(Arc<Queue<Trade>>, QuoteSource),
-    OrderBooks(Arc<Queue<OrderBook>>, QuoteSource),
-    OrderUpdates(Arc<Queue<OrderUpdate>>),
+    Trades(Arc<Publisher<Trade>>, QuoteSource),
+    OrderBooks(Arc<Publisher<OrderBook>>, QuoteSource),
+    OrderUpdates(Arc<Publisher<OrderUpdate>>),
 }
 
 impl Sink {
@@ -183,18 +184,18 @@ impl Sink {
         match self {
             Self::Trades(queue, source) => {
                 match symbol.and_then(|symbol| wire::trade(values, symbol, *source, today)) {
-                    Some(trade) => queue.push(trade).await,
+                    Some(trade) => queue.send(trade).await,
                     None => return false,
                 }
             }
             Self::OrderBooks(queue, source) => {
                 match symbol.and_then(|symbol| wire::order_book(values, symbol, *source)) {
-                    Some(book) => queue.push(book).await,
+                    Some(book) => queue.send(book).await,
                     None => return false,
                 }
             }
             Self::OrderUpdates(queue) => match wire::order_update(values, today) {
-                Some(update) => queue.push(update).await,
+                Some(update) => queue.send(update).await,
                 None => return false,
             },
         }

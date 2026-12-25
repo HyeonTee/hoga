@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use hoga_core::realtime::Publisher;
 use hoga_core::{Error, ErrorKind, QuoteSource, Result, RetryPolicy, Secret, Symbol};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
@@ -19,7 +20,6 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::approval::Approver;
-use super::queue::Queue;
 use super::wire::{self, Action, Cipher, Control, Frame, Records};
 use super::{Gap, OrderUpdate, Trade};
 use crate::http::duration_millis;
@@ -120,9 +120,9 @@ enum Route {
 
 /// Where the records of a subscription go.
 pub(crate) enum Sink {
-    Trades(Arc<Queue<Trade>>, QuoteSource),
-    OrderBooks(Arc<Queue<OrderBook>>, QuoteSource),
-    OrderUpdates(Arc<Queue<OrderUpdate>>),
+    Trades(Publisher<Trade>, QuoteSource),
+    OrderBooks(Publisher<OrderBook>, QuoteSource),
+    OrderUpdates(Publisher<OrderUpdate>),
 }
 
 impl Sink {
@@ -131,18 +131,18 @@ impl Sink {
         match self {
             Self::Trades(queue, source) => {
                 match symbol.and_then(|symbol| wire::trade(record, symbol, *source)) {
-                    Some(trade) => queue.push(trade).await,
+                    Some(trade) => queue.send(trade).await,
                     None => return false,
                 }
             }
             Self::OrderBooks(queue, source) => {
                 match symbol.and_then(|symbol| wire::order_book(record, symbol, *source)) {
-                    Some(book) => queue.push(book).await,
+                    Some(book) => queue.send(book).await,
                     None => return false,
                 }
             }
             Self::OrderUpdates(queue) => match wire::order_update(record, kst::today()) {
-                Some(update) => queue.push(update).await,
+                Some(update) => queue.send(update).await,
                 None => return false,
             },
         }

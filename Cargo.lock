@@ -380,6 +380,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 name = "hoga-core"
 version = "0.1.1"
 dependencies = [
+ "futures-core",
  "jiff",
  "rust_decimal",
  "serde",
@@ -400,7 +401,6 @@ dependencies = [
  "base64",
  "cbc",
  "encoding_rs",
- "futures-core",
  "futures-util",
  "hoga-core",
  "hoga-transport",
@@ -421,7 +421,6 @@ dependencies = [
 name = "hoga-kiwoom"
 version = "0.1.1"
 dependencies = [
- "futures-core",
  "futures-util",
  "hoga-core",
  "hoga-transport",

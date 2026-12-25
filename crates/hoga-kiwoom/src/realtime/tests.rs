@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Mutex as StdMutex;
-use std::task::Waker;
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -1384,45 +1384,6 @@ async fn kiwoom_rt_30_each_subscription_buffers_up_to_its_capacity() {
 }
 
 #[tokio::test]
-async fn kiwoom_rt_31_a_full_buffer_drops_its_oldest_entries_and_says_how_many() {
-    let mut fixture = connected_with(buffer_of(2, WhenFull::DropOldest)).await;
-    let mut trades = fixture.trades(&[samsung()]).await;
-
-    send_trades(&mut fixture.conn, "005930", 1..=5).await;
-    fixture.conn.flush().await;
-
-    assert_eq!(
-        next(&mut trades).await,
-        Update::Gap(Gap::Dropped { count: 3 })
-    );
-    assert_eq!(price_of(&next(&mut trades).await), 4);
-    assert_eq!(price_of(&next(&mut trades).await), 5);
-    // Having caught up, it loses nothing more.
-    send_trades(&mut fixture.conn, "005930", 6..=6).await;
-    assert_eq!(price_of(&next(&mut trades).await), 6);
-}
-
-#[tokio::test]
-async fn kiwoom_rt_32_a_gap_does_not_take_the_place_of_an_entry() {
-    let mut fixture = connected_with(buffer_of(2, WhenFull::DropOldest)).await;
-    let mut trades = fixture.trades(&[samsung()]).await;
-
-    send_trades(&mut fixture.conn, "005930", 1..=1).await;
-    fixture.conn.send("broken").await;
-    fixture.conn.send("broken").await;
-    send_trades(&mut fixture.conn, "005930", 2..=2).await;
-    fixture.conn.flush().await;
-
-    // Two entries and a gap fit in a buffer of two.
-    assert_eq!(price_of(&next(&mut trades).await), 1);
-    assert_eq!(
-        next(&mut trades).await,
-        Update::Gap(Gap::Unreadable { count: 2 })
-    );
-    assert_eq!(price_of(&next(&mut trades).await), 2);
-}
-
-#[tokio::test]
 async fn kiwoom_rt_33_a_slow_consumer_does_not_hold_up_the_others() {
     let mut fixture = connected_with(buffer_of(2, WhenFull::DropOldest)).await;
     let _slow = fixture.trades(&[samsung()]).await;
@@ -1464,20 +1425,6 @@ async fn kiwoom_rt_36_dropping_a_full_subscription_releases_the_connection() {
     let seen = [fixture.conn.text().await, fixture.conn.text().await];
     assert!(seen.iter().any(|text| text == PING), "{seen:?}");
     assert!(seen.iter().any(|text| text.contains("REMOVE")), "{seen:?}");
-}
-
-#[tokio::test]
-async fn kiwoom_rt_37_a_subscription_is_a_stream() {
-    fn assert_stream<S: Stream<Item = Result<Update<Trade>>> + Unpin>(_: &S) {}
-    let mut fixture = connected().await;
-    let mut trades = fixture.trades(&[samsung()]).await;
-    assert_stream(&trades);
-    send_trades(&mut fixture.conn, "005930", 1..=2).await;
-
-    let first = StreamExt::next(&mut trades).await.unwrap().unwrap();
-    let second = trades.next().await.unwrap().unwrap();
-
-    assert_eq!((price_of(&first), price_of(&second)), (1, 2));
 }
 
 #[test]

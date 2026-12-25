@@ -24,7 +24,6 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 url = "2"
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
-futures-core = { version = "0.3", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 aes = { version = "0.9.4", default-features = false }

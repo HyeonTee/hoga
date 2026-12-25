@@ -5,7 +5,7 @@
 //! messages have the shape measured on the paper server on 2026-12-22; the values are made up.
 
 use std::net::SocketAddr;
-use std::task::Waker;
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -1097,46 +1097,6 @@ async fn kis_rt_30_each_subscription_buffers_up_to_its_capacity() {
 }
 
 #[tokio::test]
-async fn kis_rt_31_a_full_buffer_drops_its_oldest_records_and_says_how_many() {
-    let mut fixture = connected_with(buffer_of(2, WhenFull::DropOldest)).await;
-    let mut trades = fixture.trades(&[samsung()]).await;
-
-    send_trades(&mut fixture.conn, "005930", 1..=5).await;
-    flush(&mut fixture.conn).await;
-
-    assert_eq!(
-        next(&mut trades).await,
-        Update::Gap(Gap::Dropped { count: 3 })
-    );
-    assert_eq!(price_of(&next(&mut trades).await), 4);
-    assert_eq!(price_of(&next(&mut trades).await), 5);
-    // Having caught up, it loses nothing more.
-    send_trades(&mut fixture.conn, "005930", 6..=6).await;
-    assert_eq!(price_of(&next(&mut trades).await), 6);
-}
-
-#[tokio::test]
-async fn kis_rt_32_a_gap_does_not_take_the_place_of_a_record() {
-    let mut fixture = connected_with(buffer_of(2, WhenFull::DropOldest)).await;
-    let mut trades = fixture.trades(&[samsung()]).await;
-    let broken = format!("0|{TRADES}|x|1");
-
-    send_trades(&mut fixture.conn, "005930", 1..=1).await;
-    fixture.conn.send(&broken).await;
-    fixture.conn.send(&broken).await;
-    send_trades(&mut fixture.conn, "005930", 2..=2).await;
-    flush(&mut fixture.conn).await;
-
-    // Two records and a gap fit in a buffer of two.
-    assert_eq!(price_of(&next(&mut trades).await), 1);
-    assert_eq!(
-        next(&mut trades).await,
-        Update::Gap(Gap::Unreadable { count: 2 })
-    );
-    assert_eq!(price_of(&next(&mut trades).await), 2);
-}
-
-#[tokio::test]
 async fn kis_rt_33_a_slow_consumer_does_not_hold_up_the_others() {
     let mut fixture = connected_with(buffer_of(2, WhenFull::DropOldest)).await;
     let _slow = fixture.trades(&[samsung()]).await;
@@ -1179,20 +1139,6 @@ async fn kis_rt_36_dropping_a_full_subscription_releases_the_connection() {
 
     assert_eq!(fixture.conn.request().await.0, "2");
     assert_eq!(fixture.conn.text().await, ping);
-}
-
-#[tokio::test]
-async fn kis_rt_37_a_subscription_is_a_stream() {
-    fn assert_stream<S: Stream<Item = Result<Update<Trade>>> + Unpin>(_: &S) {}
-    let mut fixture = connected().await;
-    let mut trades = fixture.trades(&[samsung()]).await;
-    assert_stream(&trades);
-    send_trades(&mut fixture.conn, "005930", 1..=2).await;
-
-    let first = StreamExt::next(&mut trades).await.unwrap().unwrap();
-    let second = trades.next().await.unwrap().unwrap();
-
-    assert_eq!((price_of(&first), price_of(&second)), (1, 2));
 }
 
 #[test]
@@ -1685,6 +1631,8 @@ async fn kis_rt_62_updates_are_decrypted_with_the_key_of_the_answer() {
         .conn
         .send(&update_message(&update_fields(), AES_KEY))
         .await;
+    // Wait until all three have been handled, so that the gaps have been merged.
+    flush(&mut fixture.conn).await;
 
     // A wrong key gives either bad padding or text that is not a record.
     let Update::Gap(Gap::Unreadable { count }) = next(&mut updates).await else {

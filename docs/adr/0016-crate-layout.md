@@ -11,8 +11,8 @@ Foundation types are built in `hoga-core` first (ADR-0002). That means several c
 
 | Crate | Contents | First release |
 |---|---|---|
-| `hoga-core` | Foundation types (ADR-0002). From v0.2, the common traits and response types | v0.1 |
-| `hoga-transport` | What broker implementations share below the public API: the HTTP transport, token issue and refresh, the realtime queue and subscription, and the test server | v0.2 |
+| `hoga-core` | Foundation types (ADR-0002). From v0.2, the common traits and response types, and the realtime subscription with its writing end | v0.1 |
+| `hoga-transport` | What broker implementations share below the public API: the HTTP transport, token issue and refresh, and the test server | v0.2 |
 | `hoga-kis`, `hoga-kiwoom`, … | Per-broker implementations | Per broker |
 | `hoga` | A thin crate that re-exports the broker crates and `hoga-core` | v0.2 |
 
