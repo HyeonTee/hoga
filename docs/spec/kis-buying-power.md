@@ -24,7 +24,7 @@ Does not cover:
 - The quantity that can be sold. It is `Position::orderable_quantity`.
 - Overseas stocks, derivatives, and the query variants that include CMA or overseas balances.
 
-Following ADR-0002, `BuyingPower` lives in `hoga-kis` for now.
+`BuyingPower` is the common type of `hoga-core` ([core-portfolio](core-portfolio.md)), which `hoga-kis` re-exports (ADR-0002).
 
 ## Public API
 
@@ -33,6 +33,7 @@ impl<M: Mode> Kis<M> {
     pub async fn buying_power(&self, account: &AccountId, symbol: Symbol, order_type: OrderType) -> Result<BuyingPower>;
 }
 
+// Defined in hoga-core (core-portfolio) and re-exported.
 #[non_exhaustive]
 pub struct BuyingPower {
     pub symbol: Symbol,

@@ -27,7 +27,7 @@ Does not cover:
 - The amounts and quantities at margin rates other than the applied one, which the response also carries.
 - Overseas stocks, gold and credit orders.
 
-Following ADR-0002, `BuyingPower` and `OrderType` live in `hoga-kiwoom` for now, with the same shape as those of `hoga-kis`.
+`BuyingPower` is the common type of `hoga-core` ([core-portfolio](core-portfolio.md)), which `hoga-kiwoom` re-exports. Following ADR-0002, `OrderType` lives in `hoga-kiwoom` for now, with the same shape as that of `hoga-kis`.
 
 ## Public API
 
@@ -39,6 +39,7 @@ impl<M: Mode> Kiwoom<M> {
 #[non_exhaustive]
 pub enum OrderType { Limit(Price), Market }
 
+// Defined in hoga-core (core-portfolio) and re-exported.
 #[non_exhaustive]
 pub struct BuyingPower {
     pub symbol: Symbol,

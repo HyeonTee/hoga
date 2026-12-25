@@ -2,7 +2,7 @@
 
 - Status: Draft
 - Related ADRs: ADR-0002, ADR-0003, ADR-0005, ADR-0011
-- Related specs: [core-types](core-types.md), [kiwoom-http](kiwoom-http.md), [kiwoom-account](kiwoom-account.md), [kiwoom-buying-power](kiwoom-buying-power.md)
+- Related specs: [core-types](core-types.md), [core-portfolio](core-portfolio.md), [kiwoom-http](kiwoom-http.md), [kiwoom-account](kiwoom-account.md), [kiwoom-buying-power](kiwoom-buying-power.md)
 - Broker facts: "Buying power and balance" in [docs/brokers/kiwoom.md](../brokers/kiwoom.md)
 
 ## Requirement status
@@ -25,7 +25,7 @@ Does not cover:
 - Choosing an account. An app key of Kiwoom Securities belongs to one account ([kiwoom-account](kiwoom-account.md)).
 - How much can be bought ([kiwoom-buying-power](kiwoom-buying-power.md)).
 
-Following ADR-0002, `Portfolio`, `Balance` and `Position` live in `hoga-kiwoom` for now. `Position` has the fields of the one in `hoga-kis`. `Balance` differs where the brokers differ: Kiwoom Securities sends no total valuation and no net assets in the sense Korea Investment & Securities (KIS) does, and sends the estimated assets and the deposit after settlement instead. A value is not put under the name of a different value.
+`Portfolio`, `Balance` and `Position` are the common types of `hoga-core` ([core-portfolio](core-portfolio.md)), which `hoga-kiwoom` re-exports (ADR-0002). `Balance` is filled where the brokers differ: Kiwoom Securities sends no net assets, so `net_assets` is `None`, and it sends the deposit after settlement, which Korea Investment & Securities (KIS) does not. `total_assets` is the estimated assets (추정예탁자산), which are after the costs of selling, where the total valuation of KIS is before them. The two share one field because both answer what the account is worth.
 
 ## Public API
 
@@ -34,6 +34,7 @@ impl<M: Mode> Kiwoom<M> {
     pub async fn portfolio(&self) -> Result<Portfolio>;
 }
 
+// Defined in hoga-core (core-portfolio) and re-exported.
 #[non_exhaustive]
 pub struct Portfolio {
     pub balance: Balance,
@@ -43,11 +44,12 @@ pub struct Portfolio {
 #[non_exhaustive]
 pub struct Balance {
     pub deposit: Amount,
-    pub settled_deposit: Amount,
     pub purchase_amount: Amount,
     pub valuation: Amount,
     pub profit_loss: Amount,
-    pub estimated_assets: Amount,
+    pub total_assets: Amount,             // the estimated assets (추정예탁자산)
+    pub settled_deposit: Option<Amount>,  // always Some from Kiwoom
+    pub net_assets: Option<Amount>,       // always None from Kiwoom
 }
 
 #[non_exhaustive]
@@ -84,11 +86,11 @@ pub struct Position {
   | `Balance` field | Response | Field | Sign |
   |---|---|---|---|
   | `deposit` | `kt00004` | `entr` | may be negative |
-  | `settled_deposit` | `kt00004` | `d2_entra` | may be negative |
+  | `settled_deposit` | `kt00004` | `d2_entra` | may be negative; always `Some` |
   | `purchase_amount` | `kt00018` | `tot_pur_amt` | none |
   | `valuation` | `kt00018` | `tot_evlt_amt` | none |
   | `profit_loss` | `kt00018` | `tot_evlt_pl` | may be negative |
-  | `estimated_assets` | `kt00018` | `prsm_dpst_aset_amt` | may be negative |
+  | `total_assets` | `kt00018` | `prsm_dpst_aset_amt` | may be negative |
 
 - **KIWOOM-PORTFOLIO-11**: The positions are the `acnt_evlt_remn_indv_tot` arrays of all `kt00018` pages joined in the order received. If the array is missing, `null` or empty, there are no positions. An element that is not an object is a `Decode` error.
 
@@ -115,7 +117,7 @@ pub struct Position {
 
 ### Types
 
-- **KIWOOM-PORTFOLIO-20**: `Portfolio`, `Balance` and `Position` are `Clone`, `Debug`, `PartialEq`, `Eq` and `Serialize`, and are `#[non_exhaustive]`. A portfolio holds no account number, so unlike the one of `hoga-kis` it can be serialized.
+- **KIWOOM-PORTFOLIO-20**: `Portfolio`, `Balance` and `Position` are `Clone`, `Debug`, `PartialEq`, `Eq` and `Serialize`, and are `#[non_exhaustive]`. A portfolio holds no account number, so it can be serialized (CORE-PORTFOLIO-6).
 - **KIWOOM-PORTFOLIO-22**: hoga does not write the contents of a response or of `Portfolio` to `tracing` (ADR-0011).
 
 Requirements verified by code review: KIWOOM-PORTFOLIO-13
@@ -125,7 +127,7 @@ Requirements verified by code review: KIWOOM-PORTFOLIO-13
 Measured on the paper server on 2026-12-23, after one share was bought at 185,250 with a deposit of 10,000,000:
 
 - `deposit` stayed 10,000,000: it does not change until the purchase is settled two business days later. `settled_deposit` was 9,814,110, the deposit less the purchase and its fee.
-- `profit_loss` of a position and `estimated_assets` are after the costs of selling. Kiwoom Securities takes off the fee already paid, the fee a sale would cost and the tax on it, so a position bought a moment ago shows a loss.
+- `profit_loss` of a position and `total_assets` are after the costs of selling. Kiwoom Securities takes off the fee already paid, the fee a sale would cost and the tax on it, so a position bought a moment ago shows a loss.
 - `valuation` is the quantity times the price, with nothing taken off.
 - `profit_loss` of the balance differed from the sum over the positions by 2 won. hoga passes both on and does not check how the fields relate.
 

@@ -37,10 +37,10 @@ async fn main() -> hoga_kis::Result<()> {
     let balance = &portfolio.balance;
     println!("Account {account}");
     println!("  deposit {}", balance.deposit);
-    println!(
-        "  total valuation {} (net assets {})",
-        balance.total_valuation, balance.net_assets
-    );
+    println!("  total assets {}", balance.total_assets);
+    if let Some(net_assets) = balance.net_assets {
+        println!("  net assets {net_assets}");
+    }
     println!(
         "  {} positions: purchase amount {}, valuation {}, profit and loss {}",
         portfolio.positions.len(),

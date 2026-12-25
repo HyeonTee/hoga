@@ -213,6 +213,14 @@ impl OrderBuilder {
 /// # Ok(())
 /// # }
 /// ```
+///
+/// It holds the account number, so it cannot be serialized (KIS-SERDE-4, ADR-0011):
+///
+/// ```compile_fail
+/// fn serializable<T: serde::Serialize>() {}
+///
+/// serializable::<hoga_kis::OrderRef>();
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OrderRef {
     account: AccountId,

@@ -10,7 +10,10 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use hoga_core::{LiveReadOnly, LiveTrading, Paper, RateLimiter};
+use hoga_core::{
+    Amount, Balance, LiveReadOnly, LiveTrading, Paper, Portfolio, Position, Price, Quantity,
+    RateLimiter,
+};
 use serde_json::{Value, json};
 
 use super::*;
@@ -410,8 +413,9 @@ async fn kis_portfolio_10_the_balance_is_read_from_the_first_summary() {
     assert_eq!(portfolio.balance.purchase_amount, amount(1_057_500));
     assert_eq!(portfolio.balance.valuation, amount(1_084_800));
     assert_eq!(portfolio.balance.profit_loss, amount(27_300));
-    assert_eq!(portfolio.balance.total_valuation, amount(10_359_400));
-    assert_eq!(portfolio.balance.net_assets, amount(10_359_400));
+    assert_eq!(portfolio.balance.total_assets, amount(10_359_400));
+    assert_eq!(portfolio.balance.net_assets, Some(amount(10_359_400)));
+    assert_eq!(portfolio.balance.settled_deposit, None);
 }
 
 #[tokio::test]
@@ -598,14 +602,6 @@ async fn kis_portfolio_15_unknown_fields_are_ignored() {
 }
 
 #[tokio::test]
-async fn kis_portfolio_16_the_account_is_the_one_asked_for() {
-    let portfolio = portfolio_of([last(&[])]).await.unwrap();
-
-    assert_eq!(portfolio.account, account());
-    assert_eq!(portfolio.account.expose(), "5012345601");
-}
-
-#[tokio::test]
 async fn kis_portfolio_17_names_lose_the_padding_around_them() {
     let portfolio = portfolio_of([last(&[holding("005935", "  삼성전자우   ")])])
         .await
@@ -618,22 +614,11 @@ async fn kis_portfolio_17_names_lose_the_padding_around_them() {
 
 #[test]
 fn kis_portfolio_20_the_results_are_plain_values() {
-    fn assert_value<T: Clone + std::fmt::Debug + Eq + Send + Sync>() {}
+    fn assert_value<T: Clone + std::fmt::Debug + Eq + serde::Serialize + Send + Sync>() {}
 
     assert_value::<Portfolio>();
     assert_value::<Balance>();
     assert_value::<Position>();
-}
-
-#[tokio::test]
-async fn kis_portfolio_21_debug_output_hides_all_but_the_end_of_the_account_number() {
-    let portfolio = portfolio_of([last(&[samsung()])]).await.unwrap();
-
-    let shown = format!("{portfolio:?} {portfolio:#?}");
-
-    assert!(shown.contains("****5601"), "{shown}");
-    assert!(!shown.contains(NUMBER), "{shown}");
-    assert!(!shown.contains("501234"), "{shown}");
 }
 
 #[tokio::test]

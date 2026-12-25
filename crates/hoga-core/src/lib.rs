@@ -28,6 +28,7 @@ mod decimal;
 mod error;
 mod market;
 pub mod mode;
+mod portfolio;
 mod rate;
 pub mod realtime;
 mod retry;
@@ -45,6 +46,7 @@ pub use error::{BrokerError, Error, ErrorKind, Result};
 pub use jiff;
 pub use market::{Candle, CandlePeriod, Level, MinuteCandle, OrderBook, Quote, Side, Trade};
 pub use mode::{LiveReadOnly, LiveTrading, Mode, OrdersAllowed, Paper};
+pub use portfolio::{Balance, BuyingPower, Portfolio, Position};
 pub use rate::{Priority, RateLimit, RateLimiter, WhenLimited};
 pub use retry::RetryPolicy;
 /// `rust_decimal`, used to convert [`Price`] and the other decimal types to and from decimals

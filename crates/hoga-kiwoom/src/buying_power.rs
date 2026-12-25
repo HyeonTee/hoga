@@ -1,6 +1,6 @@
 //! Buying power query (`docs/spec/kiwoom-buying-power.md`).
 
-use hoga_core::{Amount, Error, ErrorKind, Market, Mode, Price, Quantity, Result, Symbol, Venue};
+use hoga_core::{BuyingPower, Error, ErrorKind, Market, Mode, Price, Result, Symbol, Venue};
 use serde::Deserialize;
 
 use crate::client::Kiwoom;
@@ -12,34 +12,6 @@ const PATH: &str = "/api/dostk/acnt";
 const API_ID: &str = "kt00011";
 const FIELDS: Fields = Fields("buying power");
 
-/// How much of a symbol the account of the key can buy now.
-///
-/// The values are what Kiwoom Securities sent. `amount` and `quantity` use only the money the
-/// account has. `margin_amount` and `margin_quantity` are larger because they also use margin
-/// buying (미수): the part not covered by cash must be paid by the settlement date, or Kiwoom
-/// Securities sells the shares. Use them only if that is what you mean to do.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct BuyingPower {
-    /// The symbol that was asked about.
-    pub symbol: Symbol,
-    /// The cash that can be used for orders.
-    pub cash: Amount,
-    /// The amount that can be bought without margin buying.
-    pub amount: Amount,
-    /// The quantity that can be bought without margin buying, at `unit_price`.
-    pub quantity: Quantity,
-    /// The price per share the quantities were worked out with. For a limit order it is the
-    /// price asked about. For a market order it is the upper price limit, so the quantity is
-    /// what can be bought in the worst case.
-    pub unit_price: Price,
-    /// The largest amount that can be bought with margin buying, at the margin rate Kiwoom
-    /// Securities applies to this symbol and account.
-    pub margin_amount: Amount,
-    /// The largest quantity that can be bought with margin buying, at `unit_price`.
-    pub margin_quantity: Quantity,
-}
-
 impl<M: Mode> Kiwoom<M> {
     /// Queries how much of a symbol the account of the key can buy with an order of the given
     /// type.
@@ -47,6 +19,9 @@ impl<M: Mode> Kiwoom<M> {
     /// Nothing is ordered. Pass the same [`OrderType`] as the order you are about to place: the
     /// quantity depends on the price. Kiwoom Securities works a quantity out only for a price,
     /// so for a market order hoga first asks for the quote and uses the KRX upper price limit.
+    ///
+    /// `margin_amount` is worked out at the margin rate Kiwoom Securities applies to this
+    /// symbol and account.
     ///
     /// ```no_run
     /// use hoga_kiwoom::{Kiwoom, OrderType, Symbol};
@@ -227,15 +202,15 @@ impl Wire<'_> {
             ),
             Some(_) | None => return Err(FIELDS.unreadable("aplc_rt")),
         };
-        Ok(BuyingPower {
+        Ok(BuyingPower::new(
             symbol,
-            cash: FIELDS.plain("ord_alowa", &self.ord_alowa)?,
-            amount: FIELDS.plain("min_ord_alow_amt", &self.min_ord_alow_amt)?,
-            quantity: FIELDS.plain("min_ord_alowq", &self.min_ord_alowq)?,
+            FIELDS.plain("ord_alowa", &self.ord_alowa)?,
+            FIELDS.plain("min_ord_alow_amt", &self.min_ord_alow_amt)?,
+            FIELDS.plain("min_ord_alowq", &self.min_ord_alowq)?,
             unit_price,
-            margin_amount: FIELDS.plain(amount_name, amount)?,
-            margin_quantity: FIELDS.plain(quantity_name, quantity)?,
-        })
+            FIELDS.plain(amount_name, amount)?,
+            FIELDS.plain(quantity_name, quantity)?,
+        ))
     }
 }
 

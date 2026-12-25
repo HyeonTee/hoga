@@ -7,7 +7,7 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use hoga_core::{LiveReadOnly, LiveTrading, Paper, RateLimiter};
+use hoga_core::{Amount, BuyingPower, LiveReadOnly, LiveTrading, Paper, Quantity, RateLimiter};
 use serde_json::{Value, json};
 
 use super::*;
@@ -194,15 +194,15 @@ async fn kis_power_5_the_response_is_read_field_by_field() {
 
     assert_eq!(
         power,
-        BuyingPower {
-            symbol: samsung(),
-            cash: Amount::from(9_770_836_i64),
-            amount: Amount::from(9_818_546_i64),
-            quantity: Quantity::from(40_u32),
-            unit_price: Price::from(241_000_u32),
-            margin_amount: Amount::from(49_810_775_i64),
-            margin_quantity: Quantity::from(206_u32),
-        }
+        BuyingPower::new(
+            samsung(),
+            Amount::from(9_770_836_i64),
+            Amount::from(9_818_546_i64),
+            Quantity::from(40_u32),
+            Price::from(241_000_u32),
+            Amount::from(49_810_775_i64),
+            Quantity::from(206_u32)
+        )
     );
 }
 

@@ -2,9 +2,7 @@
 
 use std::str::FromStr;
 
-use hoga_core::{
-    AccountId, Amount, Error, ErrorKind, Mode, Percent, Price, Quantity, Result, Symbol,
-};
+use hoga_core::{AccountId, Balance, Error, ErrorKind, Mode, Portfolio, Position, Result, Symbol};
 use serde::Deserialize;
 
 use crate::client::Kis;
@@ -17,84 +15,19 @@ const PATH: &str = "/uapi/domestic-stock/v1/trading/inquire-balance";
 /// The most pages fetched (KIS-PORTFOLIO-6).
 const MAX_PAGES: usize = 100;
 
-/// The balance and positions of one account.
-///
-/// When the positions fit in one page (20 on the paper server, 50 on the live server), the values
-/// come from a single response and so from the same moment. Past that, each page is a separate
-/// request, so fills that happen in between can be mixed in.
-///
-/// A portfolio holds the account number, so it cannot be serialized (KIS-SERDE-4, ADR-0011).
-/// Its [`Balance`] and each [`Position`] can.
-///
-/// ```compile_fail
-/// fn serializable<T: serde::Serialize>() {}
-///
-/// serializable::<hoga_kis::Portfolio>();
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Portfolio {
-    /// The account that was queried. Only its last four digits show when printed.
-    pub account: AccountId,
-    /// Cash and valuation.
-    pub balance: Balance,
-    /// The positions, in the order the broker gave them. A symbol sold out during the day can be
-    /// included with a quantity of 0.
-    pub positions: Vec<Position>,
-}
-
-/// The cash and valuation of an account.
-///
-/// The values are exactly what Korea Investment & Securities (KIS) sent. hoga does not check how
-/// the fields relate to one another.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Balance {
-    /// Deposit.
-    pub deposit: Amount,
-    /// Total purchase amount of the positions.
-    pub purchase_amount: Amount,
-    /// Total valuation of the positions.
-    pub valuation: Amount,
-    /// Total unrealized profit and loss of the positions. Negative for a loss.
-    pub profit_loss: Amount,
-    /// Total valuation of the account: cash and positions valued together.
-    pub total_valuation: Amount,
-    /// Net assets.
-    pub net_assets: Amount,
-}
-
-/// One position.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct Position {
-    /// The symbol.
-    pub symbol: Symbol,
-    /// The symbol's name.
-    pub name: String,
-    /// The quantity held.
-    pub quantity: Quantity,
-    /// The quantity that can be ordered (sold) now.
-    pub orderable_quantity: Quantity,
-    /// The average purchase price.
-    pub average_price: Price,
-    /// The purchase amount.
-    pub purchase_amount: Amount,
-    /// The last price.
-    pub price: Price,
-    /// The valuation.
-    pub valuation: Amount,
-    /// The unrealized profit and loss. Negative for a loss.
-    pub profit_loss: Amount,
-    /// The unrealized profit and loss rate. `3.91` means 3.91%.
-    pub profit_loss_rate: Percent,
-}
-
 impl<M: Mode> Kis<M> {
     /// Queries the balance and positions of an account.
     ///
     /// The account number is 10 digits: the 8-digit account number (`CANO`) followed by the
     /// 2-digit product code. The product code of a general account is `01`.
+    ///
+    /// When the positions fit in one page (20 on the paper server, 50 on the live server), the
+    /// values come from a single response and so from the same moment. Past that, each page is
+    /// a separate request, so fills that happen in between can be mixed in. A symbol sold out
+    /// during the day can be included with a quantity of 0.
+    ///
+    /// Korea Investment & Securities (KIS) gives the totals of the [`Balance`] before the costs
+    /// of selling. `net_assets` is always present and `settled_deposit` never is.
     ///
     /// ```no_run
     /// use hoga_kis::{AccountId, Kis};
@@ -142,11 +75,7 @@ impl<M: Mode> Kis<M> {
                         "balance response: field `output2` is missing",
                     )
                 })?;
-                return Ok(Portfolio {
-                    account: account.clone(),
-                    balance,
-                    positions,
-                });
+                return Ok(Portfolio::new(balance, positions));
             }
             let position = page.continuation()?;
             // Asking again from the same position would return the same page (KIS-PORTFOLIO-9).
@@ -335,31 +264,31 @@ impl Holding<'_> {
     fn to_position(&self) -> Result<Position> {
         let symbol = text("pdno", &self.pdno)
             .and_then(|code| Symbol::kr(code).map_err(|_| unreadable("pdno")))?;
-        Ok(Position {
+        Ok(Position::new(
             symbol,
-            name: text("prdt_name", &self.prdt_name)?.trim().to_owned(),
-            quantity: field("hldg_qty", &self.hldg_qty)?,
-            orderable_quantity: field("ord_psbl_qty", &self.ord_psbl_qty)?,
-            average_price: field("pchs_avg_pric", &self.pchs_avg_pric)?,
-            purchase_amount: field("pchs_amt", &self.pchs_amt)?,
-            price: field("prpr", &self.prpr)?,
-            valuation: field("evlu_amt", &self.evlu_amt)?,
-            profit_loss: field("evlu_pfls_amt", &self.evlu_pfls_amt)?,
-            profit_loss_rate: field("evlu_pfls_rt", &self.evlu_pfls_rt)?,
-        })
+            text("prdt_name", &self.prdt_name)?.trim().to_owned(),
+            field("hldg_qty", &self.hldg_qty)?,
+            field("ord_psbl_qty", &self.ord_psbl_qty)?,
+            field("pchs_avg_pric", &self.pchs_avg_pric)?,
+            field("pchs_amt", &self.pchs_amt)?,
+            field("prpr", &self.prpr)?,
+            field("evlu_amt", &self.evlu_amt)?,
+            field("evlu_pfls_amt", &self.evlu_pfls_amt)?,
+            field("evlu_pfls_rt", &self.evlu_pfls_rt)?,
+        ))
     }
 }
 
 impl Summary<'_> {
     fn to_balance(&self) -> Result<Balance> {
-        Ok(Balance {
-            deposit: field("dnca_tot_amt", &self.dnca_tot_amt)?,
-            purchase_amount: field("pchs_amt_smtl_amt", &self.pchs_amt_smtl_amt)?,
-            valuation: field("evlu_amt_smtl_amt", &self.evlu_amt_smtl_amt)?,
-            profit_loss: field("evlu_pfls_smtl_amt", &self.evlu_pfls_smtl_amt)?,
-            total_valuation: field("tot_evlu_amt", &self.tot_evlu_amt)?,
-            net_assets: field("nass_amt", &self.nass_amt)?,
-        })
+        Ok(Balance::new(
+            field("dnca_tot_amt", &self.dnca_tot_amt)?,
+            field("pchs_amt_smtl_amt", &self.pchs_amt_smtl_amt)?,
+            field("evlu_amt_smtl_amt", &self.evlu_amt_smtl_amt)?,
+            field("evlu_pfls_smtl_amt", &self.evlu_pfls_smtl_amt)?,
+            field("tot_evlu_amt", &self.tot_evlu_amt)?,
+        )
+        .with_net_assets(field("nass_amt", &self.nass_amt)?))
     }
 }
 

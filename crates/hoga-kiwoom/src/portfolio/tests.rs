@@ -3,7 +3,7 @@
 //!
 //! The fixtures follow responses received from the paper server on 2026-12-23.
 
-use hoga_core::{LiveReadOnly, LiveTrading, Paper, RateLimiter};
+use hoga_core::{Balance, LiveReadOnly, LiveTrading, Paper, Portfolio, Position, RateLimiter};
 use serde_json::{Value, json};
 
 use super::*;
@@ -335,11 +335,12 @@ async fn kiwoom_portfolio_10_the_balance_is_read_from_both_answers() {
         serde_json::to_value(&portfolio.balance).unwrap(),
         json!({
             "deposit": "10000000",
-            "settled_deposit": "9814110",
             "purchase_amount": "185250",
             "valuation": "185200",
             "profit_loss": "-1701",
-            "estimated_assets": "9998299"
+            "total_assets": "9998299",
+            "settled_deposit": "9814110",
+            "net_assets": null,
         })
     );
 }
@@ -569,7 +570,13 @@ async fn kiwoom_portfolio_24_a_minus_replaces_the_first_zero_of_a_negative_numbe
 
     let deposit = with(deposit_body(), "d2_entra", json!("-00000185890"));
     let portfolio = answered(&holdings_body(&[]), &deposit).await.unwrap();
-    assert_eq!(portfolio.balance.settled_deposit.to_string(), "-185890");
+    assert_eq!(
+        portfolio
+            .balance
+            .settled_deposit
+            .map(|amount| amount.to_string()),
+        Some("-185890".to_owned())
+    );
 
     // A field that carries no sign.
     for field in [

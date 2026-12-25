@@ -90,42 +90,42 @@ fn kis_serde_1_values_serialize_with_their_field_names() {
         })
     );
 
-    let balance = Balance {
-        deposit: Amount::from(1_000_i32),
-        purchase_amount: Amount::from(2_000_i32),
-        valuation: Amount::from(1_900_i32),
-        profit_loss: Amount::from(-100_i32),
-        total_valuation: Amount::from(2_900_i32),
-        net_assets: Amount::from(2_900_i32),
-    };
+    let balance = Balance::new(
+        Amount::from(1_000_i32),
+        Amount::from(2_000_i32),
+        Amount::from(1_900_i32),
+        Amount::from(-100_i32),
+        Amount::from(2_900_i32),
+    )
+    .with_net_assets(Amount::from(2_900_i32));
     assert_eq!(value(&balance)["profit_loss"], json!("-100"));
 
-    let position = Position {
-        symbol: samsung(),
-        name: "삼성전자".to_owned(),
-        quantity: Quantity::from(2_u32),
-        orderable_quantity: Quantity::from(2_u32),
-        average_price: Price::from(1_000_u32),
-        purchase_amount: Amount::from(2_000_i32),
-        price: Price::from(950_u32),
-        valuation: Amount::from(1_900_i32),
-        profit_loss: Amount::from(-100_i32),
-        profit_loss_rate: Percent::from(-5_i32),
-    };
+    let position = Position::new(
+        samsung(),
+        "삼성전자".to_owned(),
+        Quantity::from(2_u32),
+        Quantity::from(2_u32),
+        Price::from(1_000_u32),
+        Amount::from(2_000_i32),
+        Price::from(950_u32),
+        Amount::from(1_900_i32),
+        Amount::from(-100_i32),
+        Percent::from(-5_i32),
+    );
     let position = value(&position);
     assert_eq!(position["symbol"], json!("KR:005930"));
     assert_eq!(position["name"], json!("삼성전자"));
     assert_eq!(position["profit_loss_rate"], json!("-5"));
 
-    let power = BuyingPower {
-        symbol: samsung(),
-        cash: Amount::from(10_000_i32),
-        amount: Amount::from(9_000_i32),
-        quantity: Quantity::from(9_u32),
-        unit_price: Price::from(1_000_u32),
-        margin_amount: Amount::from(20_000_i32),
-        margin_quantity: Quantity::from(20_u32),
-    };
+    let power = BuyingPower::new(
+        samsung(),
+        Amount::from(10_000_i32),
+        Amount::from(9_000_i32),
+        Quantity::from(9_u32),
+        Price::from(1_000_u32),
+        Amount::from(20_000_i32),
+        Quantity::from(20_u32),
+    );
     assert_eq!(
         value(&power),
         json!({

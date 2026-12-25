@@ -2,14 +2,15 @@
 
 - Status: Draft
 - Related ADRs: ADR-0002, ADR-0003, ADR-0005, ADR-0010, ADR-0011
-- Related specs: [core-types](core-types.md), [kis-http](kis-http.md), [kis-client](kis-client.md)
+- Related specs: [core-types](core-types.md), [core-portfolio](core-portfolio.md), [kis-http](kis-http.md), [kis-client](kis-client.md)
 - Broker facts: "Balance query" in [docs/brokers/kis.md](../brokers/kis.md)
 
 ## Requirement status
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-PORTFOLIO-1~9, 10~17, 20~22 |
+| Implemented | KIS-PORTFOLIO-1~9, 10~15, 17, 20, 22 |
+| Withdrawn | KIS-PORTFOLIO-16, 21: `Portfolio` no longer holds the account number. These identifiers are not reused |
 | Not implemented | Fill history query, KIS-specific details (the remaining response fields) |
 
 ## Scope
@@ -26,7 +27,7 @@ Does not cover:
 
 KIS returns the balance and the positions together in one response. Querying them separately would send two requests and give the two values different points in time, so they are fetched once and returned as one value.
 
-Following ADR-0002, `Portfolio`, `Balance` and `Position` live in `hoga-kis` for now. Once a second broker is implemented, the overlapping parts move up to `hoga-core`.
+`Portfolio`, `Balance` and `Position` are the common types of `hoga-core` ([core-portfolio](core-portfolio.md)), which `hoga-kis` re-exports. They were defined here until the second broker showed what the two have in common (ADR-0002).
 
 ## Public API
 
@@ -36,26 +37,24 @@ impl<M: Mode> Kis<M> {
     pub async fn portfolio(&self, account: &AccountId) -> Result<Portfolio>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+// Defined in hoga-core (core-portfolio) and re-exported.
 #[non_exhaustive]
 pub struct Portfolio {
-    pub account: AccountId,
     pub balance: Balance,
     pub positions: Vec<Position>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Balance {
-    pub deposit: Amount,          // deposit
-    pub purchase_amount: Amount,  // total purchase amount of the positions
-    pub valuation: Amount,        // total valuation of the positions
-    pub profit_loss: Amount,      // total unrealized profit and loss of the positions
-    pub total_valuation: Amount,  // total valuation of the account
-    pub net_assets: Amount,       // net assets
+    pub deposit: Amount,                  // deposit
+    pub purchase_amount: Amount,          // total purchase amount of the positions
+    pub valuation: Amount,                // total valuation of the positions
+    pub profit_loss: Amount,              // total unrealized profit and loss of the positions
+    pub total_assets: Amount,             // total valuation of the account
+    pub settled_deposit: Option<Amount>,  // always None from KIS
+    pub net_assets: Option<Amount>,       // net assets; always Some from KIS
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Position {
     pub symbol: Symbol,
@@ -111,8 +110,10 @@ The account is chosen per call, not per client. One client handles several accou
   | `purchase_amount` | `pchs_amt_smtl_amt` | `Amount` |
   | `valuation` | `evlu_amt_smtl_amt` | `Amount` |
   | `profit_loss` | `evlu_pfls_smtl_amt` | `Amount` |
-  | `total_valuation` | `tot_evlu_amt` | `Amount` |
-  | `net_assets` | `nass_amt` | `Amount` |
+  | `total_assets` | `tot_evlu_amt` | `Amount` |
+  | `net_assets` | `nass_amt` | `Amount`, always `Some` |
+
+  `settled_deposit` is always `None`: this query does not carry it. `profit_loss` and `total_assets` are before the costs of selling.
 
 - **KIS-PORTFOLIO-11**: The positions are the `output1` arrays of all pages joined in the order received. If `output1` is missing or empty, there are no positions.
 
@@ -133,13 +134,13 @@ The account is chosen per call, not per client. One client handles several accou
 - **KIS-PORTFOLIO-13**: Numbers are converted to decimal types without passing through floating point (ADR-0005).
 - **KIS-PORTFOLIO-14**: An entry with a held quantity of 0 is returned as is. KIS keeps showing a symbol that was sold in full that day, with a quantity of 0, for a few more days. Filtering is the caller's choice.
 - **KIS-PORTFOLIO-15**: Fields not in the tables and unknown fields are ignored. Added fields do not cause a failure.
-- **KIS-PORTFOLIO-16**: `account` in `Portfolio` is the requested account. The response has no account number.
+- **KIS-PORTFOLIO-16**: Withdrawn. `Portfolio` held the requested account until the type moved to `hoga-core`; the caller already has the account it asked about.
 - **KIS-PORTFOLIO-17**: The symbol name is stored as received, with leading and trailing whitespace trimmed.
 
 ### Types
 
-- **KIS-PORTFOLIO-20**: `Portfolio`, `Balance` and `Position` are `Clone`, `Debug`, `PartialEq` and `Eq`, and are `#[non_exhaustive]`.
-- **KIS-PORTFOLIO-21**: The `Debug` output of `Portfolio` shows only the last four digits of the account number (CORE-TYPE-42). Amounts and quantities are not masked. Whether to log those values is decided by whoever holds the `Portfolio`.
+- **KIS-PORTFOLIO-20**: `Portfolio`, `Balance` and `Position` are `Clone`, `Debug`, `PartialEq` and `Eq`, and are `#[non_exhaustive]` (CORE-PORTFOLIO-6).
+- **KIS-PORTFOLIO-21**: Withdrawn. `Portfolio` holds no account number, so its `Debug` output has none to mask. Amounts and quantities are not masked. Whether to log those values is decided by whoever holds the `Portfolio`.
 - **KIS-PORTFOLIO-22**: hoga does not write the contents of `Portfolio` to `tracing` (ADR-0011).
 
 ## Errors

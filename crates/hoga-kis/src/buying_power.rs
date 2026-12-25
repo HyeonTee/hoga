@@ -2,9 +2,7 @@
 
 use std::str::FromStr;
 
-use hoga_core::{
-    AccountId, Amount, Error, ErrorKind, Market, Mode, Price, Quantity, Result, Symbol,
-};
+use hoga_core::{AccountId, BuyingPower, Error, ErrorKind, Market, Mode, Price, Result, Symbol};
 use serde::Deserialize;
 
 use crate::client::Kis;
@@ -15,33 +13,6 @@ use crate::portfolio::split;
 use crate::wire::{Object, Text};
 
 const PATH: &str = "/uapi/domestic-stock/v1/trading/inquire-psbl-order";
-
-/// How much of a symbol an account can buy now.
-///
-/// The values are exactly what Korea Investment & Securities (KIS) sent. `amount` and `quantity`
-/// use only the money the account has. `margin_amount` and `margin_quantity` are larger because
-/// they also use margin buying (미수): the part not covered by cash must be paid by the
-/// settlement date, or KIS sells the shares. Use them only if that is what you mean to do.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[non_exhaustive]
-pub struct BuyingPower {
-    /// The symbol that was asked about.
-    pub symbol: Symbol,
-    /// The cash that can be used for orders.
-    pub cash: Amount,
-    /// The amount that can be bought without margin buying.
-    pub amount: Amount,
-    /// The quantity that can be bought without margin buying, at `unit_price`.
-    pub quantity: Quantity,
-    /// The price per share the quantities were worked out with. For a limit order it is the
-    /// price asked about. For a market order KIS uses the upper price limit, so the quantity
-    /// is what can be bought in the worst case.
-    pub unit_price: Price,
-    /// The largest amount that can be bought with margin buying.
-    pub margin_amount: Amount,
-    /// The largest quantity that can be bought with margin buying, at `unit_price`.
-    pub margin_quantity: Quantity,
-}
 
 impl<M: Mode> Kis<M> {
     /// Queries how much of a symbol an account can buy with an order of the given type.
@@ -175,15 +146,15 @@ impl Wire<'_> {
         if unit_price.as_decimal().is_zero() {
             return Err(Error::new(ErrorKind::NotFound, "no such symbol"));
         }
-        Ok(BuyingPower {
+        Ok(BuyingPower::new(
             symbol,
-            cash: field("ord_psbl_cash", &output.ord_psbl_cash)?,
-            amount: field("nrcvb_buy_amt", &output.nrcvb_buy_amt)?,
-            quantity: field("nrcvb_buy_qty", &output.nrcvb_buy_qty)?,
+            field("ord_psbl_cash", &output.ord_psbl_cash)?,
+            field("nrcvb_buy_amt", &output.nrcvb_buy_amt)?,
+            field("nrcvb_buy_qty", &output.nrcvb_buy_qty)?,
             unit_price,
-            margin_amount: field("max_buy_amt", &output.max_buy_amt)?,
-            margin_quantity: field("max_buy_qty", &output.max_buy_qty)?,
-        })
+            field("max_buy_amt", &output.max_buy_amt)?,
+            field("max_buy_qty", &output.max_buy_qty)?,
+        ))
     }
 }
 

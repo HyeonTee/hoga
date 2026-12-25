@@ -4,7 +4,7 @@
 //! from `kt00018`, and the deposit from `kt00004` ("Buying power and balance" in
 //! `docs/brokers/kiwoom.md`).
 
-use hoga_core::{Amount, Error, ErrorKind, Mode, Percent, Price, Quantity, Result, Symbol};
+use hoga_core::{Amount, Balance, Error, ErrorKind, Mode, Portfolio, Position, Result, Symbol};
 use serde::{Deserialize, Serialize};
 
 use crate::client::Kiwoom;
@@ -22,71 +22,18 @@ const DEPOSIT: Fields = Fields("account valuation");
 /// The most `kt00018` requests one call may take (KIWOOM-PORTFOLIO-6).
 const MAX_REQUESTS: usize = 100;
 
-/// The balance and positions of the account the key belongs to.
-///
-/// The values come from two requests, so a fill that happens in between can make the deposits
-/// of the [`Balance`] disagree with the rest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct Portfolio {
-    /// Cash and valuation.
-    pub balance: Balance,
-    /// The positions, in the order the broker gave them.
-    pub positions: Vec<Position>,
-}
-
-/// The cash and valuation of an account.
-///
-/// The values are exactly what Kiwoom Securities sent. hoga does not check how the fields
-/// relate to one another.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct Balance {
-    /// Deposit. A purchase does not lower it until it is settled, two business days later.
-    pub deposit: Amount,
-    /// The deposit as it will be once today's trades are settled (D+2 추정예수금).
-    pub settled_deposit: Amount,
-    /// Total purchase amount of the positions.
-    pub purchase_amount: Amount,
-    /// Total valuation of the positions: quantity times price, with nothing taken off.
-    pub valuation: Amount,
-    /// Total unrealized profit and loss of the positions, after the fees and the tax that
-    /// selling them would cost. Negative for a loss.
-    pub profit_loss: Amount,
-    /// What the account is estimated to be worth: cash and positions together, after the fees
-    /// and the tax that selling the positions would cost (추정예탁자산).
-    pub estimated_assets: Amount,
-}
-
-/// One position.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct Position {
-    /// The symbol.
-    pub symbol: Symbol,
-    /// The symbol's name.
-    pub name: String,
-    /// The quantity held.
-    pub quantity: Quantity,
-    /// The quantity that can be ordered (sold) now.
-    pub orderable_quantity: Quantity,
-    /// The average purchase price.
-    pub average_price: Price,
-    /// The purchase amount.
-    pub purchase_amount: Amount,
-    /// The last price.
-    pub price: Price,
-    /// The valuation: quantity times price, with nothing taken off.
-    pub valuation: Amount,
-    /// The unrealized profit and loss, after the fees and the tax that selling would cost.
-    /// Negative for a loss.
-    pub profit_loss: Amount,
-    /// The unrealized profit and loss rate. `3.91` means 3.91%.
-    pub profit_loss_rate: Percent,
-}
-
 impl<M: Mode> Kiwoom<M> {
     /// Queries the balance and positions of the account the key belongs to.
+    ///
+    /// The values come from two requests, so a fill that happens in between can make the
+    /// deposits of the [`Balance`] disagree with the rest.
+    ///
+    /// Kiwoom Securities gives `profit_loss` and `total_assets` after the fees and the tax that
+    /// selling the positions would cost, so a position bought a moment ago shows a loss.
+    /// `total_assets` is the estimated assets (추정예탁자산). `deposit` does not fall when
+    /// shares are bought until the purchase is settled, two business days later;
+    /// `settled_deposit`, which is always present, is the deposit after that. `net_assets` is
+    /// never present. A valuation is quantity times price, with nothing taken off.
     ///
     /// ```no_run
     /// use hoga_kiwoom::Kiwoom;
@@ -119,17 +66,17 @@ impl<M: Mode> Kiwoom<M> {
         )?;
         let raw = self.query(request).await?;
         let deposit: DepositWire<'_> = raw.decode()?;
-        Ok(Portfolio {
-            balance: Balance {
-                deposit: DEPOSIT.signed("entr", &deposit.entr)?,
-                settled_deposit: DEPOSIT.signed("d2_entra", &deposit.d2_entra)?,
-                purchase_amount: totals.purchase_amount,
-                valuation: totals.valuation,
-                profit_loss: totals.profit_loss,
-                estimated_assets: totals.estimated_assets,
-            },
+        Ok(Portfolio::new(
+            Balance::new(
+                DEPOSIT.signed("entr", &deposit.entr)?,
+                totals.purchase_amount,
+                totals.valuation,
+                totals.profit_loss,
+                totals.total_assets,
+            )
+            .with_settled_deposit(DEPOSIT.signed("d2_entra", &deposit.d2_entra)?),
             positions,
-        })
+        ))
     }
 
     /// The totals of the first page and the positions of every page of `kt00018`.
@@ -181,7 +128,7 @@ struct Totals {
     purchase_amount: Amount,
     valuation: Amount,
     profit_loss: Amount,
-    estimated_assets: Amount,
+    total_assets: Amount,
 }
 
 /// The body of a `kt00018` response. The HTTP layer has already looked at the field that
@@ -210,7 +157,7 @@ impl HoldingsWire<'_> {
             purchase_amount: HOLDINGS.plain("tot_pur_amt", &self.tot_pur_amt)?,
             valuation: HOLDINGS.plain("tot_evlt_amt", &self.tot_evlt_amt)?,
             profit_loss: HOLDINGS.signed("tot_evlt_pl", &self.tot_evlt_pl)?,
-            estimated_assets: HOLDINGS.signed("prsm_dpst_aset_amt", &self.prsm_dpst_aset_amt)?,
+            total_assets: HOLDINGS.signed("prsm_dpst_aset_amt", &self.prsm_dpst_aset_amt)?,
         })
     }
 
@@ -259,21 +206,21 @@ struct Row<'a> {
 
 impl Row<'_> {
     fn to_position(&self) -> Result<Position> {
-        Ok(Position {
-            symbol: self.symbol()?,
-            name: text(&self.stk_nm)
+        Ok(Position::new(
+            self.symbol()?,
+            text(&self.stk_nm)
                 .ok_or_else(|| HOLDINGS.unreadable("stk_nm"))?
                 .trim()
                 .to_owned(),
-            quantity: HOLDINGS.plain("rmnd_qty", &self.rmnd_qty)?,
-            orderable_quantity: HOLDINGS.plain("trde_able_qty", &self.trde_able_qty)?,
-            average_price: HOLDINGS.plain("pur_pric", &self.pur_pric)?,
-            purchase_amount: HOLDINGS.plain("pur_amt", &self.pur_amt)?,
-            price: HOLDINGS.plain("cur_prc", &self.cur_prc)?,
-            valuation: HOLDINGS.plain("evlt_amt", &self.evlt_amt)?,
-            profit_loss: HOLDINGS.signed("evltv_prft", &self.evltv_prft)?,
-            profit_loss_rate: HOLDINGS.signed("prft_rt", &self.prft_rt)?,
-        })
+            HOLDINGS.plain("rmnd_qty", &self.rmnd_qty)?,
+            HOLDINGS.plain("trde_able_qty", &self.trde_able_qty)?,
+            HOLDINGS.plain("pur_pric", &self.pur_pric)?,
+            HOLDINGS.plain("pur_amt", &self.pur_amt)?,
+            HOLDINGS.plain("cur_prc", &self.cur_prc)?,
+            HOLDINGS.plain("evlt_amt", &self.evlt_amt)?,
+            HOLDINGS.signed("evltv_prft", &self.evltv_prft)?,
+            HOLDINGS.signed("prft_rt", &self.prft_rt)?,
+        ))
     }
 
     /// The code comes behind a one-letter prefix such as `A` (KIWOOM-PORTFOLIO-23).

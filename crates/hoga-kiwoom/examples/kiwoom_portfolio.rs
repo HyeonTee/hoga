@@ -25,11 +25,13 @@ async fn main() -> hoga_kiwoom::Result<()> {
     let portfolio = kiwoom.portfolio().await?;
     let balance = &portfolio.balance;
     println!("deposit            {}", balance.deposit);
-    println!("after settlement   {}", balance.settled_deposit);
+    if let Some(settled) = balance.settled_deposit {
+        println!("after settlement   {settled}");
+    }
     println!("purchase amount    {}", balance.purchase_amount);
     println!("valuation          {}", balance.valuation);
     println!("profit and loss    {}", balance.profit_loss);
-    println!("estimated assets   {}", balance.estimated_assets);
+    println!("total assets       {}", balance.total_assets);
     for position in &portfolio.positions {
         println!(
             "{} {} x{} (orderable {}) bought at {} now {} profit {} ({}%)",
