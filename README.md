@@ -4,7 +4,7 @@ English | [한국어](README.ko.md)
 
 An async Rust SDK that puts the Open APIs of Korean brokers behind one interface.
 
-> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Other brokers and the common interface are not implemented yet, and before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
+> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Kiwoom Securities, the common traits and the entry crate `hoga` are implemented in this repository and will be published as v0.2; what is on crates.io today is v0.1 (`hoga-kis`). Before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
 
 > **This is an unofficial project.** hoga is not affiliated with or endorsed by any broker.
 
@@ -163,9 +163,9 @@ let viewer = kis.read_only();
 
 AI coding agents can read [`llms.txt`](llms.txt) for the rules that matter when writing code with hoga.
 
-## Target API sketch
+## One interface
 
-Not implemented yet, and subject to change: the same strategy code running against any broker through the common traits.
+The same strategy code runs against any broker through the common traits. This is in the repository and comes to crates.io with v0.2 (`hoga` with the features `kis` and `kiwoom`).
 
 ```rust,ignore
 use hoga::{MarketData, RealtimeMarketData, Symbol};
@@ -221,8 +221,8 @@ Foundation types that are already settled independently of any broker live in `h
 
 **v0.2: Kiwoom Securities and the common interface**
 
-1. Kiwoom Securities REST and realtime
-2. Common traits and response types extracted from the two implementations (`hoga-core`), entry-point crate (`hoga`)
+1. Kiwoom Securities REST and realtime (done)
+2. Common traits and response types extracted from the two implementations (`hoga-core`), entry-point crate (`hoga`) (done)
 3. Fake broker for testing (`hoga-test`)
 
 **v0.3: Toss Securities**

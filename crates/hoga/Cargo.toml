@@ -1,0 +1,36 @@
+[package]
+name = "hoga"
+version = "0.1.1"
+description = "Async Rust SDK that puts the Open APIs of Korean brokers behind one interface. Pick the brokers with features."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+categories.workspace = true
+keywords = ["broker", "trading", "stock", "korea", "finance"]
+readme = "README.md"
+# Not published until every broker crate it offers is (hoga-kiwoom is not yet).
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# No broker is on by default (ADR-0016).
+default = []
+kis = ["dep:hoga-kis"]
+kiwoom = ["dep:hoga-kiwoom"]
+
+[dependencies]
+hoga-core = { path = "../hoga-core", version = "0.1.1" }
+hoga-kis = { path = "../hoga-kis", version = "0.1.1", optional = true }
+hoga-kiwoom = { path = "../hoga-kiwoom", version = "0.1.1", optional = true }
+
+[dev-dependencies]
+# The tests and the examples in the documentation use both brokers.
+hoga = { path = ".", features = ["kis", "kiwoom"] }
+tokio = { version = "1", features = ["rt", "macros"] }
+
+[package.metadata.docs.rs]
+all-features = true

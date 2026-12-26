@@ -71,6 +71,7 @@ What must be answered before implementation. This section must be empty when the
 | [core-order.md](core-order.md) | Implemented |
 | [core-symbols.md](core-symbols.md) | Implemented |
 | [core-traits.md](core-traits.md) | Implemented |
+| [hoga-crate.md](hoga-crate.md) | Implemented |
 | [kis-portfolio.md](kis-portfolio.md) | Draft |
 | [kis-order.md](kis-order.md) | Draft |
 | [kis-account.md](kis-account.md) | Draft |

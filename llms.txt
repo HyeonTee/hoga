@@ -11,9 +11,11 @@ Things to get right when writing code with it:
 - A token store must be chosen: `token_cache_dir(dir)` or `token_in_memory()`. Prefer the directory, because KIS limits how often a token can be issued.
 - An account is `AccountId::new("12345678-01")`: 8 digits and the 2-digit product code.
 - Prices, quantities and amounts are the decimal types `Price`, `Quantity` and `Amount`. Do not convert them to floating point.
-- `kis.place(&account, &order)` sends an order once. Never wrap `place`, `amend` or `cancel` in a retry loop. On an error, check `error.order_definitely_not_placed()`; if it is false the order may have been accepted, so look for it with `kis.find_orders(&account, &order, since)` before placing it again.
+- This file describes the repository (the coming v0.2). In v0.1.1 on crates.io the account methods are on `Kis` and take the account (`kis.place(&account, &order)`), and order updates are `realtime.order_updates(hts_id)`.
+- What acts on an account is on a handle: `let account = kis.account(AccountId::new("12345678-01")?)?;`, then `account.portfolio()`, `account.place(&order)` and so on.
+- `account.place(&order)` sends an order once. Never wrap `place`, `amend` or `cancel` in a retry loop. On an error, check `error.order_definitely_not_placed()`; if it is false the order may have been accepted, so look for it with `account.find_orders(&order, since)` before placing it again.
 - Queries are retried and rate limited by the client. Do not add sleeps or a second rate limiter around them.
-- Realtime: `kis.realtime().allow_plaintext().connect().await?`, then `trades(&[symbol])`, `order_books(&[symbol])` or `order_updates(hts_id)`. Each returns a `Subscription`; read it with `.next().await` and handle both `Update::Data` and `Update::Gap`. Dropping the subscription unsubscribes. KIS allows one realtime connection per app key: connect once and clone the `Realtime`.
+- Realtime: `kis.realtime().allow_plaintext().connect().await?`, then `trades(&[symbol])`, `order_books(&[symbol])` or `orders(hts_id)?.order_updates()`. Each returns a `Subscription`; read it with `.next().await` and handle both `Update::Data` and `Update::Gap`. Dropping the subscription unsubscribes. KIS allows one realtime connection per app key: connect once and clone the `Realtime`.
 - `kis.symbols().await?` returns every listed symbol with its Korean name, kind and listing. Use it to turn a name into a code; fetch it once and keep it, not once per lookup.
 - Public enums and structs are `#[non_exhaustive]`: add a `_ => {}` arm when matching on them.
 

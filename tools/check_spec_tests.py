@@ -27,7 +27,7 @@ RANGE_HEAD = re.compile(r"([A-Z]+-[A-Z]+)-(\d+)(?:~(\d+))?")
 RANGE_TAIL = re.compile(r"\s*,\s*(\d+)(?:~(\d+))?(?![\d-])")
 REVIEWED = re.compile(r"^Requirements verified by code review:([^.]*)\.", re.MULTILINE)
 DOC_LINE = re.compile(r"^\s*//[/!]")
-TEST_NAME = re.compile(r"\bfn ((?:kis|kiwoom|core|transport)_[a-z]+)_(\d+)_\w+")
+TEST_NAME = re.compile(r"\bfn ((?:kis|kiwoom|core|transport|hoga)_[a-z]+)_(\d+)_\w+")
 
 
 def ids_in(text):
