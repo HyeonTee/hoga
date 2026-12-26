@@ -981,3 +981,10 @@ async fn test_fake_26_the_time_is_the_one_set_or_the_system_clock() {
     assert_eq!(orders[0].ordered_at, at(2));
     assert_eq!(orders[1].ordered_at, at(1));
 }
+
+#[test]
+fn test_fake_27_it_supports_everything_hoga_has() {
+    let broker = FakeBroker::new();
+    assert_eq!(broker.market_data_support(), hoga::MarketDataSupport::all());
+    assert_eq!(broker.trading_support(), hoga::TradingSupport::all());
+}

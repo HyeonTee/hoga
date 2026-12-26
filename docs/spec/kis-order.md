@@ -9,7 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-ORDER-1~6, 10~19, 20~25, 30~34, 40~43, 50~59, 60~66 |
+| Implemented | KIS-ORDER-1~6, 10~19, 20~26, 30~34, 40~43, 50~59, 60~66 |
 | Moved | The check of the account number in KIS-ORDER-11, 21, 52 and 64 → KIS-ACCOUNT-2 in [kis-account](kis-account.md) |
 | Not implemented | Amending and cancelling part of the quantity, amending to a different order type, order types other than limit and market, credit orders, reserved orders, querying orders of past days |
 
@@ -99,7 +99,8 @@ impl<M: Mode> KisAccount<M> {
 - **KIS-ORDER-14**: When the broker accepts the order, `KRX_FWDG_ORD_ORGNO` (the branch number) and `ODNO` (the order number) are read from the response's `output` and an `OrderRef` is returned. The account and the routing are the ones that were sent. Accepted does not mean filled. A market order gets the same response, and fills are checked with `orders`.
 - **KIS-ORDER-15**: If the two numbers cannot be read from the acceptance response, the result is an `OrderOutcomeUnknown` error, because the order was accepted but the number that refers to it is unknown (TRANSPORT-HTTP-47).
 - **KIS-ORDER-16**: If the broker rejects a mutation and its code is not in the common classification of kis-http, the result is `OrderRejected`. The broker's code and message are carried in `Error::broker` as is. A rejected order was not accepted (`order_definitely_not_placed` is true). A code that is in the common classification (rate limit, authentication and so on) follows that classification, and in that case too the order was not accepted.
-- **KIS-ORDER-17**: hoga does not check in advance whether the symbol trades on that venue or whether the mode supports that venue (ADR-0004). An order sent to NXT on paper trading is rejected by the broker and becomes `OrderRejected`.
+- **KIS-ORDER-17**: hoga does not check in advance whether the symbol trades on that venue (ADR-0004); the broker decides.
+- **KIS-ORDER-26**: `place` does not send an order whose routing is outside `trading_support` (KIS-TRAIT-9): an order for NXT on paper trading is an `Unsupported` error that reports that the order was not accepted (`order_definitely_not_placed`). The paper server would refuse it with `41050000` ([broker facts](../brokers/kis.md)). `amend` and `cancel` are not checked this way: a reference with that routing cannot come from `place` in that mode.
 - **KIS-ORDER-18**: The futures of the three methods are `Send`. If one is dropped before sending, the request does not go out. If it is dropped after sending has started, the response is still received and the result is logged (TRANSPORT-HTTP-48, 49).
 - **KIS-ORDER-19**: When a mutation that was dropped after being sent is accepted, its order number is written to `tracing` at the `warn` level (ADR-0007). The account number is not written. hoga does not log the order number of a request that was not dropped. That is decided by whoever receives it.
 

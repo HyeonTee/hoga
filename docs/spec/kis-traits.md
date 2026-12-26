@@ -8,8 +8,8 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIS-TRAIT-1~7 |
-| Not implemented | Asking a client what it supports before calling (ADR-0003). The market calendar, which is not in the common interface |
+| Implemented | KIS-TRAIT-1~9 |
+| Not implemented | The market calendar, which is not in the common interface |
 
 ## Scope
 
@@ -24,6 +24,13 @@ impl<M: Mode> Account for KisAccount<M>;
 impl<M: OrdersAllowed> Trading for KisAccount<M>;
 impl RealtimeMarketData for Realtime;
 impl RealtimeOrders for KisOrders;
+
+impl<M: Mode> Kis<M> {
+    pub fn market_data_support(&self) -> MarketDataSupport;
+}
+impl<M: OrdersAllowed> KisAccount<M> {
+    pub fn trading_support(&self) -> TradingSupport;
+}
 ```
 
 `hoga-kis` re-exports the traits and their `dyn` companions.
@@ -37,6 +44,8 @@ impl RealtimeOrders for KisOrders;
 - **KIS-TRAIT-5**: A client and a handle can be used as `dyn` companions: a `Box<dyn DynBroker>` made from a handle and an `Arc<dyn DynMarketData>` made from a client send what the direct call sends.
 - **KIS-TRAIT-6**: Through the realtime traits a call makes the same checks and subscriptions as the method of `Realtime` or `KisOrders`.
 - **KIS-TRAIT-7**: What a value cannot do, it does not implement. `Kis` is not an `Account`, a `Trading` or a `Broker`; `KisAccount<LiveReadOnly>` is not a `Trading`; `Realtime` is not a `RealtimeOrders`, because order updates need the HTS ID. Code that asks for one of these does not compile.
+- **KIS-TRAIT-8**: `Kis::market_data_support` answers true for KRX, NXT and the consolidated feed and for the day, week, month and year periods, in every mode, and for the list of symbols when the `symbols` feature is on (KIS-TRAIT-3). `MarketData::market_data_support` of a client and of an account handle return the same value.
+- **KIS-TRAIT-9**: `KisAccount::trading_support` answers true for limit and market orders and for the KRX and smart routings in both modes that may place orders, and for the NXT routing in `LiveTrading` only: the paper server refuses an order for NXT ([broker facts](../brokers/kis.md)). `Trading::trading_support` returns the same value. An order outside it is not sent (KIS-ORDER-26).
 
 ## Edge cases
 

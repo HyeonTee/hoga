@@ -59,6 +59,7 @@ pub enum Call {
 
 - **TEST-FAKE-1**: `FakeBroker` implements `MarketData`, `Account`, `Trading`, `RealtimeMarketData` and `RealtimeOrders`, so it is a `Broker` and can be held as a `Box<dyn DynBroker>` ([core-traits](core-traits.md)). No call reaches outside the process or waits.
 - **TEST-FAKE-2**: `FakeBroker` is `Clone`, `Default`, `Send` and `Sync`. A clone is another handle to the same account. Its `Debug` output is `FakeBroker { .. }`. A new one has no cash, no prices, no holdings and no orders, and fills orders by itself.
+- **TEST-FAKE-27**: `market_data_support` and `trading_support` answer `all()` ([core-support](core-support.md)): the fake broker takes every quote source, candle period, routing and order type.
 - **TEST-FAKE-26**: The time stamped on orders, trades and updates is the one given to `set_time`, and the system clock until it is called.
 
 ### Market data

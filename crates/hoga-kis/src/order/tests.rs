@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::Kis;
 use crate::RetryPolicy;
-use crate::client::tests::{issued, paper};
+use crate::client::tests::{issued, live_trading, paper};
 use crate::http::test_server::{FakeServer, Received, Reply};
 use crate::test_log::capture_log;
 
@@ -42,6 +42,13 @@ fn limit_buy() -> Order {
     Order::buy(samsung(), shares(3))
         .limit(won(124_700))
         .unwrap()
+}
+
+fn nxt_buy() -> Order {
+    Order::buy(samsung(), shares(1))
+        .limit(won(70_000))
+        .unwrap()
+        .on(Venue::Nxt)
 }
 
 fn placed() -> OrderRef {
@@ -202,7 +209,7 @@ fn kis_order_10_modes_that_may_order_have_the_three_methods() {
 #[tokio::test]
 async fn kis_order_12_the_request_carries_the_order() {
     let server = FakeServer::start().await;
-    let kis = client(&server, [accepted(), accepted(), accepted()]).await;
+    let kis = client(&server, [accepted(), accepted()]).await;
 
     kis.account(account())
         .unwrap()
@@ -215,14 +222,9 @@ async fn kis_order_12_the_request_carries_the_order() {
         .place(&market_sell)
         .await
         .unwrap();
-    let nxt = Order::buy(samsung(), shares(1))
-        .limit(won(70_000))
-        .unwrap()
-        .on(Venue::Nxt);
-    kis.account(account()).unwrap().place(&nxt).await.unwrap();
 
     let requests = mutations(&server);
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].method, "POST");
     assert_eq!(requests[0].target, PLACE_PATH);
     assert_eq!(requests[0].header("tr_id"), Some("VTTC0012U"));
@@ -246,7 +248,42 @@ async fn kis_order_12_the_request_carries_the_order() {
     assert_eq!(sell["ORD_QTY"], "7");
     assert_eq!(sell["ORD_UNPR"], "0");
     assert_eq!(sell["EXCG_ID_DVSN_CD"], "SOR");
-    assert_eq!(body_of(&requests[2])["EXCG_ID_DVSN_CD"], "NXT");
+
+    // NXT is taken on the live server only (KIS-ORDER-26).
+    let server = FakeServer::start().await;
+    server.script([issued(), accepted()]);
+    let live = live_trading(&server)
+        .rate_limiter(RateLimiter::unlimited())
+        .token_in_memory()
+        .build()
+        .await
+        .unwrap();
+    live.account(account())
+        .unwrap()
+        .place(&nxt_buy())
+        .await
+        .unwrap();
+    let requests = mutations(&server);
+    assert_eq!(requests[0].header("tr_id"), Some("TTTC0012U"));
+    assert_eq!(body_of(&requests[0])["EXCG_ID_DVSN_CD"], "NXT");
+}
+
+#[tokio::test]
+async fn kis_order_26_an_order_for_nxt_on_paper_trading_is_not_sent() {
+    let server = FakeServer::start().await;
+    let kis = client(&server, [accepted()]).await;
+
+    let error = kis
+        .account(account())
+        .unwrap()
+        .place(&nxt_buy())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert!(error.order_definitely_not_placed());
+    assert_eq!(error.order_sent_at(), None);
+    assert!(mutations(&server).is_empty());
 }
 
 #[tokio::test]

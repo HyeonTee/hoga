@@ -2,7 +2,7 @@
 
 - Status: Implemented
 - Related ADRs: ADR-0002, ADR-0003, ADR-0006, ADR-0007
-- Related specs: [core-market](core-market.md), [core-portfolio](core-portfolio.md), [core-order](core-order.md), [core-symbols](core-symbols.md), [core-realtime](core-realtime.md), [kis-traits](kis-traits.md), [kiwoom-traits](kiwoom-traits.md)
+- Related specs: [core-market](core-market.md), [core-portfolio](core-portfolio.md), [core-order](core-order.md), [core-symbols](core-symbols.md), [core-realtime](core-realtime.md), [core-support](core-support.md), [kis-traits](kis-traits.md), [kiwoom-traits](kiwoom-traits.md)
 
 ## Scope
 
@@ -21,6 +21,7 @@ pub trait MarketData: Send + Sync {
     async fn minute_candles_on(&self, symbol: Symbol, source: impl Into<QuoteSource> + Send,
                                date: Date) -> Result<Vec<MinuteCandle>>;
     async fn symbols(&self) -> Result<Vec<ListedSymbol>>;
+    fn market_data_support(&self) -> MarketDataSupport;      // provided: everything
 
     // Provided: the same from KRX.
     async fn quote(&self, symbol: Symbol) -> Result<Quote>;
@@ -40,6 +41,7 @@ pub trait Trading: Send + Sync {
     async fn place(&self, order: &Order) -> Result<OrderRef>;
     async fn amend(&self, order: &OrderRef, price: Price) -> Result<OrderRef>;
     async fn cancel(&self, order: &OrderRef) -> Result<()>;
+    fn trading_support(&self) -> TradingSupport;             // provided: everything
 }
 
 pub trait Broker: MarketData + Account + Trading {}          // implemented for every such type
@@ -79,6 +81,8 @@ The methods are written here as `async fn`. In the source each is a `fn` that re
 - **CORE-TRAIT-6**: Every future a trait method returns is `Send`, and every trait requires `Send + Sync` of its implementor, so a broker can be shared between tasks and its calls can be spawned. The `dyn` companions are `Send + Sync` too.
 - **CORE-TRAIT-7**: A value that does not implement a trait cannot be used where the trait is asked for: code that passes a type implementing only `MarketData` where `Trading` is wanted does not compile. Support is not checked at run time.
 - **CORE-TRAIT-8**: The traits are not sealed. A type outside hoga can implement them.
+- **CORE-TRAIT-9**: `MarketData::market_data_support` and `Trading::trading_support` return what the client supports within the trait ([core-support](core-support.md)). They are provided methods that answer `all()`, so an implementation that says nothing is taken to support every argument. A call with an argument its client answers false for returns an `Unsupported` error before anything is sent.
+- **CORE-TRAIT-10**: `&T`, `Box<T>`, `Arc<T>` and the `dyn` companions return the supported scope of the value they stand for, not the provided answer. The companions have `dyn_market_data_support` and `dyn_trading_support` for this.
 
 ## Edge cases
 

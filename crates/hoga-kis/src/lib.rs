@@ -59,6 +59,7 @@ mod quote;
 mod realtime;
 #[cfg(test)]
 mod serde_tests;
+mod support;
 #[cfg(feature = "symbols")]
 mod symbols;
 #[cfg(test)]
@@ -74,12 +75,13 @@ pub use hoga_core::{
     Account, AccountId, Amount, Balance, BoxFuture, Broker, BrokerError, BuyingPower, Candle,
     CandlePeriod, DynAccount, DynBroker, DynMarketData, DynRealtimeMarketData, DynRealtimeOrders,
     DynTrading, Error, ErrorKind, FileTokenStore, Level, ListedSymbol, Listing, LiveReadOnly,
-    LiveTrading, Market, MarketData, MemoryTokenStore, MinuteCandle, Mode, Order, OrderBook,
-    OrderBuilder, OrderEvent, OrderKind, OrderRecord, OrderRef, OrderType, OrderUpdate,
-    OrdersAllowed, Paper, Percent, Portfolio, Position, Price, PriceChange, Priority, Quantity,
-    Quote, QuoteSource, RateLimit, RateLimiter, RealtimeMarketData, RealtimeOrders, Result,
-    RetryPolicy, Routing, Secret, SecurityKind, Side, StoredToken, Symbol, SymbolState, TokenKey,
-    TokenStore, Trade, Trading, TradingWarning, Venue, WhenLimited, jiff, mode, rust_decimal,
+    LiveTrading, Market, MarketData, MarketDataSupport, MemoryTokenStore, MinuteCandle, Mode,
+    Order, OrderBook, OrderBuilder, OrderEvent, OrderKind, OrderRecord, OrderRef, OrderType,
+    OrderUpdate, OrdersAllowed, Paper, Percent, Portfolio, Position, Price, PriceChange, Priority,
+    Quantity, Quote, QuoteSource, RateLimit, RateLimiter, RealtimeMarketData, RealtimeOrders,
+    Result, RetryPolicy, Routing, Secret, SecurityKind, Side, StoredToken, Symbol, SymbolState,
+    TokenKey, TokenStore, Trade, Trading, TradingSupport, TradingWarning, Venue, WhenLimited, jiff,
+    mode, rust_decimal,
 };
 pub use realtime::{Gap, KisOrders, Realtime, RealtimeBuilder, Subscription, Update, WhenFull};
 

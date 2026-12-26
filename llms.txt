@@ -17,6 +17,7 @@ Things to get right when writing code with it:
 - Queries are retried and rate limited by the client. Do not add sleeps or a second rate limiter around them.
 - Realtime: `kis.realtime().allow_plaintext().connect().await?`, then `trades(&[symbol])`, `order_books(&[symbol])` or `orders(hts_id)?.order_updates()`. Each returns a `Subscription`; read it with `.next().await` and handle both `Update::Data` and `Update::Gap`. Dropping the subscription unsubscribes. KIS allows one realtime connection per app key: connect once and clone the `Realtime`.
 - `kis.symbols().await?` returns every listed symbol with its Korean name, kind and listing. Use it to turn a name into a code; fetch it once and keep it, not once per lookup.
+- Before using a venue other than KRX, ask the client: `account.trading_support().routing(Venue::Nxt)` and `kis.market_data_support().source(Venue::Nxt)`. KIS paper trading takes no orders for NXT; hoga answers `Unsupported` without sending one.
 - To test code written against the traits (`hoga::Broker` and the others), use `hoga_test::FakeBroker` from the crate `hoga-test` (in the repository, coming with v0.2) under `[dev-dependencies]`: `set_cash`, `set_price`, run the code, then read `portfolio()` and `orders()`. `lose_next_reply(Call::Place)` gives the `OrderOutcomeUnknown` case. Do not test against a paper or live server from unit tests.
 - Public enums and structs are `#[non_exhaustive]`: add a `_ => {}` arm when matching on them.
 

@@ -11,7 +11,7 @@ use hoga_core::{
     Venue,
 };
 
-use crate::client::tests::{issued, paper};
+use crate::client::tests::{issued, live, live_trading, paper};
 use crate::http::test_server::{FakeServer, Reply};
 use crate::{Kis, KisAccount, KisOrders, Realtime};
 
@@ -295,4 +295,69 @@ fn kis_trait_3_the_symbol_list_is_the_method_of_the_client() {
     }
     let _ = offers::<Kis<Paper>>;
     let _ = offers::<KisAccount<Paper>>;
+}
+
+#[tokio::test]
+async fn kis_trait_8_market_data_support_is_the_same_in_every_mode() {
+    let server = FakeServer::start().await;
+    let (kis, account) = client(&server).await;
+
+    let support = kis.market_data_support();
+    for source in [
+        QuoteSource::Venue(Venue::Krx),
+        QuoteSource::Venue(Venue::Nxt),
+        QuoteSource::Consolidated,
+    ] {
+        assert!(support.source(source));
+    }
+    for period in [
+        CandlePeriod::Day,
+        CandlePeriod::Week,
+        CandlePeriod::Month,
+        CandlePeriod::Year,
+    ] {
+        assert!(support.period(period));
+    }
+    assert_eq!(support.symbol_list(), cfg!(feature = "symbols"));
+
+    // The trait and the account handle answer what the client answers.
+    assert_eq!(MarketData::market_data_support(&kis), support);
+    assert_eq!(MarketData::market_data_support(&account), support);
+    let chosen: Box<dyn DynBroker> = Box::new(account);
+    assert_eq!(chosen.market_data_support(), support);
+
+    let live_server = FakeServer::start().await;
+    live_server.script([issued()]);
+    let live = live(&live_server).token_in_memory().build().await.unwrap();
+    assert_eq!(live.market_data_support(), support);
+}
+
+#[tokio::test]
+async fn kis_trait_9_orders_for_nxt_are_supported_on_the_live_server_only() {
+    let server = FakeServer::start().await;
+    let (_, paper) = client(&server).await;
+    let live_server = FakeServer::start().await;
+    live_server.script([issued()]);
+    let live = live_trading(&live_server)
+        .token_in_memory()
+        .build()
+        .await
+        .unwrap()
+        .account(AccountId::new(ACCOUNT).unwrap())
+        .unwrap();
+
+    for support in [paper.trading_support(), live.trading_support()] {
+        assert!(support.routing(Venue::Krx));
+        assert!(support.routing(Routing::Smart));
+        assert!(support.order_type(&OrderType::Market));
+        assert!(support.order_type(&OrderType::Limit(Price::from(1_u32))));
+    }
+    assert!(!paper.trading_support().routing(Venue::Nxt));
+    assert!(live.trading_support().routing(Venue::Nxt));
+    assert!(!paper.trading_support().order(&order().on(Venue::Nxt)));
+
+    assert_eq!(Trading::trading_support(&paper), paper.trading_support());
+    assert_eq!(Trading::trading_support(&live), live.trading_support());
+    let chosen: Box<dyn DynBroker> = Box::new(paper.clone());
+    assert_eq!(chosen.trading_support(), paper.trading_support());
 }

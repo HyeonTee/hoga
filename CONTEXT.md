@@ -109,6 +109,7 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | Foundation type | A shared type whose shape does not change as more brokers are implemented. Lives in `hoga-core` from the start (ADR-0002) | |
 | Common interface | The broker-independent traits and response types. Extracted after two brokers are implemented (ADR-0002, ADR-0003) | |
 | `dyn` companion | The form of a common trait that can be used as `dyn`, for choosing a broker at run time (ADR-0003) | `DynBroker`, `DynMarketData` |
+| Supported scope | What a client takes within a trait it implements: which quote sources, candle periods, routings and order types. Asked as a value before calling (ADR-0003) | `MarketDataSupport`, `TradingSupport` |
 | Fake broker | A broker that exists only in memory, with one account and the prices a test gives it, for testing code written against the common interface (ADR-0016) | `FakeBroker` |
 | Broker-specific feature | A feature that is not in the common interface and is reachable only through the broker's own module | |
 | Broker facts | How a broker's API actually behaves, as recorded in `docs/brokers/` | |

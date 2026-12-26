@@ -13,6 +13,7 @@ use hoga_core::{
     Order, OrderBook, OrderRecord, OrderRef, OrderType, OrderUpdate, OrdersAllowed, Portfolio,
     Price, Quote, QuoteSource, RealtimeMarketData, RealtimeOrders, Result, Symbol, Trade, Trading,
 };
+use hoga_core::{MarketDataSupport, TradingSupport};
 
 use crate::client::Kiwoom;
 use crate::realtime::Realtime;
@@ -55,6 +56,10 @@ impl<M: Mode> MarketData for Kiwoom<M> {
     async fn symbols(&self) -> Result<Vec<ListedSymbol>> {
         Kiwoom::symbols(self).await
     }
+
+    fn market_data_support(&self) -> MarketDataSupport {
+        Kiwoom::market_data_support(self)
+    }
 }
 
 impl<M: Mode> Account for Kiwoom<M> {
@@ -86,6 +91,10 @@ impl<M: OrdersAllowed> Trading for Kiwoom<M> {
 
     async fn cancel(&self, order: &OrderRef) -> Result<()> {
         Kiwoom::cancel(self, order).await
+    }
+
+    fn trading_support(&self) -> TradingSupport {
+        Kiwoom::trading_support(self)
     }
 }
 

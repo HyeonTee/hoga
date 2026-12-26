@@ -199,3 +199,22 @@ async fn kiwoom_trait_3_a_client_can_be_chosen_at_run_time() {
     assert_eq!(quote(&boxed).await, direct.0);
     assert_eq!(server.requests().len(), before + direct.1.len());
 }
+
+#[tokio::test]
+async fn kiwoom_trait_6_the_supported_scope_is_everything_hoga_has() {
+    let server = FakeServer::start().await;
+    let kiwoom = client(&server).await;
+
+    assert_eq!(
+        kiwoom.market_data_support(),
+        hoga_core::MarketDataSupport::all()
+    );
+    assert_eq!(kiwoom.trading_support(), hoga_core::TradingSupport::all());
+    assert_eq!(
+        MarketData::market_data_support(&kiwoom),
+        kiwoom.market_data_support()
+    );
+    assert_eq!(Trading::trading_support(&kiwoom), kiwoom.trading_support());
+    let chosen: Box<dyn DynBroker> = Box::new(kiwoom);
+    assert_eq!(chosen.trading_support(), hoga_core::TradingSupport::all());
+}

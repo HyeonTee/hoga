@@ -8,8 +8,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | KIWOOM-TRAIT-1~5 |
-| Not implemented | Asking a client what it supports before calling (ADR-0003) |
+| Implemented | KIWOOM-TRAIT-1~6 |
 
 ## Scope
 
@@ -34,6 +33,7 @@ impl RealtimeOrders for Realtime;
 - **KIWOOM-TRAIT-3**: A client can be used as a `dyn` companion: a `Box<dyn DynBroker>` made from it sends what the direct call sends.
 - **KIWOOM-TRAIT-4**: Through the realtime traits a call makes the same checks and subscriptions as the method of `Realtime`.
 - **KIWOOM-TRAIT-5**: `Kiwoom<LiveReadOnly>` is not a `Trading` and so not a `Broker`. Code that asks for one does not compile.
+- **KIWOOM-TRAIT-6**: `Kiwoom::market_data_support` answers true for KRX, NXT and the consolidated feed, for the day, week, month and year periods and for the list of symbols. `Kiwoom::trading_support` answers true for limit and market orders and for the KRX, NXT and smart routings. Both are the same in every mode: no refusal by routing, quote source or order type has been measured on Kiwoom's servers ([broker facts](../brokers/kiwoom.md)). The trait methods return the same values.
 
 ## Verification
 

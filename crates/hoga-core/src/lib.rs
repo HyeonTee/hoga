@@ -36,6 +36,7 @@ pub mod realtime;
 mod retry;
 mod secret;
 mod shared;
+mod support;
 mod symbol;
 #[cfg(test)]
 mod test_log;
@@ -60,6 +61,7 @@ pub use retry::RetryPolicy;
 /// (ADR-0005).
 pub use rust_decimal;
 pub use secret::Secret;
+pub use support::{MarketDataSupport, TradingSupport};
 pub use symbol::{Market, QuoteSource, Routing, Symbol, Venue};
 pub use token::{BoxFuture, FileTokenStore, MemoryTokenStore, StoredToken, TokenKey, TokenStore};
 pub use traits::{

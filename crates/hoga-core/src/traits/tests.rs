@@ -57,6 +57,10 @@ impl MarketData for Echo {
     async fn symbols(&self) -> Result<Vec<ListedSymbol>> {
         called("symbols".to_owned())
     }
+
+    fn market_data_support(&self) -> MarketDataSupport {
+        narrow_market_data()
+    }
 }
 
 impl Account for Echo {
@@ -88,6 +92,73 @@ impl Trading for Echo {
 
     async fn cancel(&self, order: &OrderRef) -> Result<()> {
         called(format!("cancel {}", order.number()))
+    }
+
+    fn trading_support(&self) -> TradingSupport {
+        narrow_trading()
+    }
+}
+
+/// What [`Echo`] says it supports: something that is neither everything nor nothing.
+fn narrow_market_data() -> MarketDataSupport {
+    MarketDataSupport::none().with_source(Venue::Nxt)
+}
+
+fn narrow_trading() -> TradingSupport {
+    TradingSupport::none().with_market_orders()
+}
+
+/// A broker that says nothing about what it supports.
+struct Silent;
+
+impl MarketData for Silent {
+    async fn quote_on(&self, _: Symbol, _: impl Into<QuoteSource> + Send) -> Result<Quote> {
+        called(String::new())
+    }
+
+    async fn order_book_on(
+        &self,
+        _: Symbol,
+        _: impl Into<QuoteSource> + Send,
+    ) -> Result<OrderBook> {
+        called(String::new())
+    }
+
+    async fn candles_on(
+        &self,
+        _: Symbol,
+        _: impl Into<QuoteSource> + Send,
+        _: CandlePeriod,
+        _: RangeInclusive<Date>,
+    ) -> Result<Vec<Candle>> {
+        called(String::new())
+    }
+
+    async fn minute_candles_on(
+        &self,
+        _: Symbol,
+        _: impl Into<QuoteSource> + Send,
+        _: Date,
+    ) -> Result<Vec<MinuteCandle>> {
+        called(String::new())
+    }
+
+    async fn symbols(&self) -> Result<Vec<ListedSymbol>> {
+        called(String::new())
+    }
+}
+
+impl Trading for Silent {
+    async fn place(&self, _: &Order) -> Result<OrderRef> {
+        called(String::new())
+    }
+
+    async fn amend(&self, _: &OrderRef, _: Price) -> Result<OrderRef> {
+        called(String::new())
+    }
+
+    async fn cancel(&self, _: &OrderRef) -> Result<()> {
+        called(String::new())
     }
 }
 
@@ -317,4 +388,31 @@ async fn core_trait_6_the_futures_can_move_between_threads() {
     assert_eq!(task.await.unwrap(), expected());
     let task = tokio::spawn(send(async { every_stream(&Echo).await }));
     assert_eq!(task.await.unwrap(), expected_streams());
+}
+
+#[test]
+fn core_trait_9_the_supported_scope_is_everything_unless_the_broker_says() {
+    assert_eq!(Silent.market_data_support(), MarketDataSupport::all());
+    assert_eq!(Silent.trading_support(), TradingSupport::all());
+    assert_eq!(Echo.market_data_support(), narrow_market_data());
+    assert_eq!(Echo.trading_support(), narrow_trading());
+}
+
+#[test]
+fn core_trait_10_pointers_and_dyn_companions_pass_the_supported_scope_on() {
+    fn scope(broker: &(impl Broker + ?Sized)) -> (MarketDataSupport, TradingSupport) {
+        (broker.market_data_support(), broker.trading_support())
+    }
+    let narrow = (narrow_market_data(), narrow_trading());
+
+    assert_eq!(scope(&&Echo), narrow);
+    assert_eq!(scope(&Box::new(Echo)), narrow);
+    assert_eq!(scope(&Arc::new(Echo)), narrow);
+    let chosen: Box<dyn DynBroker> = Box::new(Echo);
+    assert_eq!(scope(&chosen), narrow);
+    assert_eq!(scope(&*chosen), narrow);
+    let market: Arc<dyn DynMarketData> = Arc::new(Echo);
+    assert_eq!(market.market_data_support(), narrow.0);
+    let trading: &dyn DynTrading = &Echo;
+    assert_eq!(trading.trading_support(), narrow.1);
 }

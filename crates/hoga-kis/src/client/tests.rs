@@ -73,6 +73,17 @@ pub(crate) fn live(server: &FakeServer) -> KisBuilder<LiveReadOnly, HasCredentia
         .base_url(server.url())
 }
 
+/// A live client with order permission, pointed at the fake server.
+pub(crate) fn live_trading(
+    server: &FakeServer,
+) -> KisBuilder<LiveTrading, HasCredentials, NoTokenStore> {
+    Kis::builder()
+        .live()
+        .allow_live_orders()
+        .credentials(credentials())
+        .base_url(server.url())
+}
+
 fn assert_no_secrets(text: &str) {
     for secret in ["PSclient-test-app-key", APP_SECRET, TOKEN, "eyJ0"] {
         assert!(!text.contains(secret), "{secret} was exposed: {text}");

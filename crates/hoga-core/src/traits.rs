@@ -27,9 +27,9 @@ use jiff::civil::Date;
 
 use crate::realtime::Subscription;
 use crate::{
-    BoxFuture, BuyingPower, Candle, CandlePeriod, ListedSymbol, MinuteCandle, Order, OrderBook,
-    OrderRecord, OrderRef, OrderType, OrderUpdate, Portfolio, Price, Quote, QuoteSource, Result,
-    Symbol, Trade, Venue,
+    BoxFuture, BuyingPower, Candle, CandlePeriod, ListedSymbol, MarketDataSupport, MinuteCandle,
+    Order, OrderBook, OrderRecord, OrderRef, OrderType, OrderUpdate, Portfolio, Price, Quote,
+    QuoteSource, Result, Symbol, Trade, TradingSupport, Venue,
 };
 
 #[cfg(test)]
@@ -117,6 +117,15 @@ pub trait MarketData: Send + Sync {
 
     /// Returns every symbol the broker lists.
     fn symbols(&self) -> impl Future<Output = Result<Vec<ListedSymbol>>> + Send;
+
+    /// Which quote sources and candle periods these queries take, and whether there is a list
+    /// of symbols. A query outside it fails with
+    /// [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported) before anything is sent.
+    ///
+    /// The provided method answers that everything is supported.
+    fn market_data_support(&self) -> MarketDataSupport {
+        MarketDataSupport::all()
+    }
 }
 
 /// Implements [`MarketData`] for a pointer to a value that implements it.
@@ -187,6 +196,10 @@ macro_rules! forward_market_data {
             fn symbols(&self) -> impl Future<Output = Result<Vec<ListedSymbol>>> + Send {
                 (**self).symbols()
             }
+
+            fn market_data_support(&self) -> MarketDataSupport {
+                (**self).market_data_support()
+            }
         }
         )+
     };
@@ -234,6 +247,9 @@ pub trait DynMarketData: Send + Sync {
 
     /// [`MarketData::symbols`] with a boxed future.
     fn dyn_symbols<'a>(&'a self) -> BoxFuture<'a, Result<Vec<ListedSymbol>>>;
+
+    /// [`MarketData::market_data_support`].
+    fn dyn_market_data_support(&self) -> MarketDataSupport;
 }
 
 impl<T: MarketData> DynMarketData for T {
@@ -274,6 +290,10 @@ impl<T: MarketData> DynMarketData for T {
 
     fn dyn_symbols<'a>(&'a self) -> BoxFuture<'a, Result<Vec<ListedSymbol>>> {
         Box::pin(MarketData::symbols(self))
+    }
+
+    fn dyn_market_data_support(&self) -> MarketDataSupport {
+        MarketData::market_data_support(self)
     }
 }
 
@@ -321,6 +341,10 @@ macro_rules! dyn_market_data {
 
             async fn symbols(&self) -> Result<Vec<ListedSymbol>> {
                 self.dyn_symbols().await
+            }
+
+            fn market_data_support(&self) -> MarketDataSupport {
+                self.dyn_market_data_support()
             }
         }
         )+
@@ -526,6 +550,14 @@ pub trait Trading: Send + Sync {
 
     /// Cancels what is left of an open order.
     fn cancel(&self, order: &OrderRef) -> impl Future<Output = Result<()>> + Send;
+
+    /// Which routings and order types [`place`](Self::place) takes. An order outside it fails
+    /// with [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported) before anything is sent.
+    ///
+    /// The provided method answers that everything is supported.
+    fn trading_support(&self) -> TradingSupport {
+        TradingSupport::all()
+    }
 }
 
 /// Implements [`Trading`] for a pointer to a value that implements it.
@@ -547,6 +579,10 @@ macro_rules! forward_trading {
 
             fn cancel(&self, order: &OrderRef) -> impl Future<Output = Result<()>> + Send {
                 (**self).cancel(order)
+            }
+
+            fn trading_support(&self) -> TradingSupport {
+                (**self).trading_support()
             }
         }
         )+
@@ -574,6 +610,9 @@ pub trait DynTrading: Send + Sync {
 
     /// [`Trading::cancel`] with a boxed future.
     fn dyn_cancel<'a>(&'a self, order: &'a OrderRef) -> BoxFuture<'a, Result<()>>;
+
+    /// [`Trading::trading_support`].
+    fn dyn_trading_support(&self) -> TradingSupport;
 }
 
 impl<T: Trading> DynTrading for T {
@@ -592,6 +631,10 @@ impl<T: Trading> DynTrading for T {
     fn dyn_cancel<'a>(&'a self, order: &'a OrderRef) -> BoxFuture<'a, Result<()>> {
         Box::pin(Trading::cancel(self, order))
     }
+
+    fn dyn_trading_support(&self) -> TradingSupport {
+        Trading::trading_support(self)
+    }
 }
 
 /// Implements [`Trading`] for a `dyn` companion, so that it is used like any other broker.
@@ -609,6 +652,10 @@ macro_rules! dyn_trading {
 
             async fn cancel(&self, order: &OrderRef) -> Result<()> {
                 self.dyn_cancel(order).await
+            }
+
+            fn trading_support(&self) -> TradingSupport {
+                self.dyn_trading_support()
             }
         }
         )+

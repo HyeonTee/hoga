@@ -9,9 +9,10 @@ use hoga_core::jiff::Timestamp;
 use hoga_core::jiff::civil::Date;
 use hoga_core::realtime::Subscription;
 use hoga_core::{
-    Account, BuyingPower, Candle, CandlePeriod, ListedSymbol, MarketData, MinuteCandle, Mode,
-    Order, OrderBook, OrderRecord, OrderRef, OrderType, OrderUpdate, OrdersAllowed, Portfolio,
-    Price, Quote, QuoteSource, RealtimeMarketData, RealtimeOrders, Result, Symbol, Trade, Trading,
+    Account, BuyingPower, Candle, CandlePeriod, ListedSymbol, MarketData, MarketDataSupport,
+    MinuteCandle, Mode, Order, OrderBook, OrderRecord, OrderRef, OrderType, OrderUpdate,
+    OrdersAllowed, Portfolio, Price, Quote, QuoteSource, RealtimeMarketData, RealtimeOrders,
+    Result, Symbol, Trade, Trading, TradingSupport,
 };
 
 #[cfg(not(feature = "symbols"))]
@@ -70,6 +71,10 @@ impl<M: Mode> MarketData for Kis<M> {
             ))
         }
     }
+
+    fn market_data_support(&self) -> MarketDataSupport {
+        Kis::market_data_support(self)
+    }
 }
 
 /// The account handle serves market data through its client, so that it is a
@@ -126,6 +131,10 @@ impl<M: Mode> MarketData for KisAccount<M> {
             ))
         }
     }
+
+    fn market_data_support(&self) -> MarketDataSupport {
+        Kis::market_data_support(self.client())
+    }
 }
 
 impl<M: Mode> Account for KisAccount<M> {
@@ -157,6 +166,10 @@ impl<M: OrdersAllowed> Trading for KisAccount<M> {
 
     async fn cancel(&self, order: &OrderRef) -> Result<()> {
         KisAccount::cancel(self, order).await
+    }
+
+    fn trading_support(&self) -> TradingSupport {
+        KisAccount::trading_support(self)
     }
 }
 

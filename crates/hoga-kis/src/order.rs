@@ -69,8 +69,9 @@ impl<M: OrdersAllowed> KisAccount<M> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::Unsupported`]: the symbol is not on the Korean market, or this version does
-    ///   not know the routing. No request is sent.
+    /// - [`ErrorKind::Unsupported`]: the symbol is not on the Korean market, or the routing is
+    ///   outside [`trading_support`](Self::trading_support) (an order for NXT on paper trading).
+    ///   No request is sent.
     /// - [`ErrorKind::OrderRejected`]: the broker rejected the order. The reason is in
     ///   [`Error::broker`].
     /// - [`ErrorKind::OrderOutcomeUnknown`]: the order was sent, but whether it was accepted is
@@ -78,6 +79,13 @@ impl<M: OrdersAllowed> KisAccount<M> {
     /// - Any other reason the request failed. Rate limit and authentication failures are not
     ///   resent either.
     pub async fn place(&self, order: &Order) -> Result<OrderRef> {
+        if !self.trading_support().routing(order.routing()) {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "KIS does not take orders with this routing in this mode; see `trading_support`",
+            )
+            .order_not_placed());
+        }
         let request = place_request(Site::of::<M::Environment>(), self.parts(), order)
             .map_err(ErrorExt::order_not_placed)?;
         let accepted = self.client().mutate::<Accepted>(request).await?;
