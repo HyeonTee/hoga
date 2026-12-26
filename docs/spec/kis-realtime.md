@@ -66,7 +66,14 @@ impl Realtime {
     pub async fn trades_on(&self, symbols: &[Symbol], source: impl Into<QuoteSource>) -> Result<Subscription<Trade>>;
     pub async fn order_books(&self, symbols: &[Symbol]) -> Result<Subscription<OrderBook>>;
     pub async fn order_books_on(&self, symbols: &[Symbol], source: impl Into<QuoteSource>) -> Result<Subscription<OrderBook>>;
-    pub async fn order_updates(&self, hts_id: &str) -> Result<Subscription<OrderUpdate>>;
+    pub fn orders(&self, hts_id: &str) -> Result<KisOrders>;
+}
+
+#[derive(Clone)]
+pub struct KisOrders { /* the connection and the HTS ID */ }
+
+impl KisOrders {
+    pub async fn order_updates(&self) -> Result<Subscription<OrderUpdate>>;
 }
 
 // `OrderUpdate` and `OrderEvent` are defined in hoga-core (core-order) and re-exported.
@@ -203,8 +210,8 @@ pub struct Trade {
 
 ### Order updates
 
-- **KIS-RT-60**: `order_updates(hts_id)` subscribes with the `tr_id` `H0STCNI9` on a paper client and `H0STCNI0` on a live one, and the HTS ID as `tr_key`, with the message of KIS-RT-13 and the rules of KIS-RT-14, 15 and 19. It takes one place in the limit of KIS-RT-16. A connection carries one subscription to order updates; a second call while the first is alive returns an `InvalidRequest` error without sending anything.
-- **KIS-RT-61**: The HTS ID is the ID used to log in to KIS, taken as an argument because only this feature needs it. It must be 1 to 32 printable ASCII characters; otherwise the call returns an `InvalidRequest` error without sending anything. If KIS answers that it does not know the ID (`OPSP0017`), the error is `InvalidRequest`; KIS then closes the connection, which is a loss like any other (KIS-RT-40). The HTS ID does not appear in `Debug` output, `tracing` or errors (ADR-0011).
+- **KIS-RT-60**: `Realtime::orders(hts_id)` returns a `KisOrders`, which holds the connection and the HTS ID and keeps the connection open like a clone of `Realtime`; it sends nothing. `KisOrders::order_updates()` subscribes with the `tr_id` `H0STCNI9` on a paper client and `H0STCNI0` on a live one, and the HTS ID as `tr_key`, with the message of KIS-RT-13 and the rules of KIS-RT-14, 15 and 19. It takes one place in the limit of KIS-RT-16. A connection carries one subscription to order updates; a second call while the first is alive returns an `InvalidRequest` error without sending anything.
+- **KIS-RT-61**: The HTS ID is the ID used to log in to KIS, given to `orders` because only this feature needs it, so that the value subscribing takes no argument (ADR-0003). It must be 1 to 32 printable ASCII characters; otherwise `orders` returns an `InvalidRequest` error. If KIS answers that it does not know the ID (`OPSP0017`), the error is `InvalidRequest`; KIS then closes the connection, which is a loss like any other (KIS-RT-40). The HTS ID does not appear in `Debug` output, `tracing` or errors (ADR-0011).
 - **KIS-RT-62**: Order updates arrive encrypted. The answer to the subscription carries `output.key` (32 characters) and `output.iv` (16 characters); the body of a data message is the base64 of AES-256-CBC with PKCS#7 padding under that key and IV, the characters used as bytes as they are. The key and IV are those of the latest answer, so they are replaced on every resubscription, and they do not appear in `Debug` output, `tracing` or errors. A message that cannot be decrypted counts as as many unreadable records as it says it holds (KIS-RT-26). Decryption uses the RustCrypto `aes` and `cbc` crates and `base64`, as internal dependencies.
 - **KIS-RT-63**: An order update record is read by position.
 

@@ -61,6 +61,15 @@ const MAX_REFRESH_MARGIN: Duration = Duration::from_secs(6 * 60 * 60);
 /// # Ok(())
 /// # }
 /// ```
+///
+/// A client is a [`Broker`](hoga_core::Broker) when its mode may place orders. A live
+/// read-only client does not implement [`Trading`](hoga_core::Trading) (KIWOOM-TRAIT-5):
+///
+/// ```compile_fail
+/// fn trading<T: hoga_kiwoom::Trading>() {}
+///
+/// trading::<hoga_kiwoom::Kiwoom<hoga_kiwoom::LiveReadOnly>>();
+/// ```
 pub struct Kiwoom<M: Mode = Paper> {
     inner: Arc<Inner>,
     mode: PhantomData<fn() -> M>,

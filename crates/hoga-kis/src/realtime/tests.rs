@@ -1546,7 +1546,8 @@ fn update_answer(key: &str) -> String {
 
 impl Fixture {
     async fn order_updates(&mut self) -> Subscription<OrderUpdate> {
-        let (subscription, ()) = tokio::join!(self.realtime.order_updates(HTS_ID), async {
+        let orders = self.realtime.orders(HTS_ID).unwrap();
+        let (subscription, ()) = tokio::join!(orders.order_updates(), async {
             assert_eq!(
                 self.conn.request().await,
                 ("1".into(), UPDATES.into(), HTS_ID.into())
@@ -1573,7 +1574,13 @@ async fn kis_rt_60_order_updates_are_subscribed_by_hts_id_once_per_connection() 
     let updates = fixture.order_updates().await;
     assert!(format!("{:?}", fixture.realtime).contains("subscriptions: 1"));
 
-    let again = fixture.realtime.order_updates(HTS_ID).await.unwrap_err();
+    let again = fixture
+        .realtime
+        .orders(HTS_ID)
+        .unwrap()
+        .order_updates()
+        .await
+        .unwrap_err();
     assert_eq!(again.kind(), ErrorKind::InvalidRequest);
     assert!(fixture.conn.quiet().await, "nothing was sent");
 
@@ -1591,13 +1598,14 @@ async fn kis_rt_61_the_hts_id_is_checked_and_kept_out_of_errors_and_logs() {
 
     let too_long = "x".repeat(33);
     for malformed in ["", "has space", "한글", too_long.as_str()] {
-        let error = fixture.realtime.order_updates(malformed).await.unwrap_err();
+        let error = fixture.realtime.orders(malformed).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{malformed:?}");
     }
     assert!(fixture.conn.quiet().await, "nothing was sent");
 
     // KIS does not know the ID. Its answer names neither the tr_id nor the key.
-    let (error, ()) = tokio::join!(fixture.realtime.order_updates(HTS_ID), async {
+    let orders = fixture.realtime.orders(HTS_ID).unwrap();
+    let (error, ()) = tokio::join!(orders.order_updates(), async {
         fixture.conn.request().await;
         fixture
             .conn
@@ -1809,4 +1817,28 @@ async fn kis_rt_68_after_reconnecting_the_new_key_decrypts() {
         next(&mut updates).await,
         Update::Gap(Gap::Unreadable { .. })
     ));
+}
+
+#[tokio::test]
+async fn kis_trait_6_the_connection_and_the_order_updates_serve_the_realtime_traits() {
+    use hoga_core::{RealtimeMarketData, RealtimeOrders};
+
+    let mut fixture = connected().await;
+
+    // The same checks as the methods: nothing to subscribe to, and a second subscription.
+    let none = RealtimeMarketData::trades(&fixture.realtime, &[])
+        .await
+        .unwrap_err();
+    assert_eq!(none.kind(), ErrorKind::InvalidRequest);
+    let none = RealtimeMarketData::order_books_on(&fixture.realtime, &[], Venue::Nxt)
+        .await
+        .unwrap_err();
+    assert_eq!(none.kind(), ErrorKind::InvalidRequest);
+
+    let _updates = fixture.order_updates().await;
+    let orders = fixture.realtime.orders(HTS_ID).unwrap();
+    let again = RealtimeOrders::order_updates(&orders).await.unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::InvalidRequest);
+    assert!(fixture.conn.quiet().await, "nothing was sent");
+    assert!(!format!("{orders:?}").contains(HTS_ID));
 }

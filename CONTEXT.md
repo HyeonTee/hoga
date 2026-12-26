@@ -108,6 +108,7 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | Broker (증권사) | A brokerage hoga integrates with | |
 | Foundation type | A shared type whose shape does not change as more brokers are implemented. Lives in `hoga-core` from the start (ADR-0002) | |
 | Common interface | The broker-independent traits and response types. Extracted after two brokers are implemented (ADR-0002, ADR-0003) | |
+| `dyn` companion | The form of a common trait that can be used as `dyn`, for choosing a broker at run time (ADR-0003) | `DynBroker`, `DynMarketData` |
 | Broker-specific feature | A feature that is not in the common interface and is reachable only through the broker's own module | |
 | Broker facts | How a broker's API actually behaves, as recorded in `docs/brokers/` | |
 | Broker-implementation items | Items in `hoga-core` used only when implementing a broker crate. Not re-exported to users (ADR-0016) | `hoga_core::broker` |

@@ -48,18 +48,21 @@ mod realtime;
 mod symbols;
 #[cfg(test)]
 mod test_log;
+mod traits;
 mod wire;
 
 pub use client::{Kiwoom, KiwoomBuilder};
 pub use credentials::Credentials;
 pub use hoga_core::{
-    AccountId, Amount, Balance, BoxFuture, BrokerError, BuyingPower, Candle, CandlePeriod, Error,
-    ErrorKind, FileTokenStore, Level, ListedSymbol, Listing, LiveReadOnly, LiveTrading, Market,
-    MemoryTokenStore, MinuteCandle, Mode, Order, OrderBook, OrderBuilder, OrderEvent, OrderKind,
-    OrderRecord, OrderRef, OrderType, OrderUpdate, OrdersAllowed, Paper, Percent, Portfolio,
-    Position, Price, PriceChange, Priority, Quantity, Quote, QuoteSource, RateLimit, RateLimiter,
-    Result, RetryPolicy, Routing, Secret, SecurityKind, Side, StoredToken, Symbol, SymbolState,
-    TokenKey, TokenStore, Trade, TradingWarning, Venue, WhenLimited, jiff, mode, rust_decimal,
+    Account, AccountId, Amount, Balance, BoxFuture, Broker, BrokerError, BuyingPower, Candle,
+    CandlePeriod, DynAccount, DynBroker, DynMarketData, DynRealtimeMarketData, DynRealtimeOrders,
+    DynTrading, Error, ErrorKind, FileTokenStore, Level, ListedSymbol, Listing, LiveReadOnly,
+    LiveTrading, Market, MarketData, MemoryTokenStore, MinuteCandle, Mode, Order, OrderBook,
+    OrderBuilder, OrderEvent, OrderKind, OrderRecord, OrderRef, OrderType, OrderUpdate,
+    OrdersAllowed, Paper, Percent, Portfolio, Position, Price, PriceChange, Priority, Quantity,
+    Quote, QuoteSource, RateLimit, RateLimiter, RealtimeMarketData, RealtimeOrders, Result,
+    RetryPolicy, Routing, Secret, SecurityKind, Side, StoredToken, Symbol, SymbolState, TokenKey,
+    TokenStore, Trade, Trading, TradingWarning, Venue, WhenLimited, jiff, mode, rust_decimal,
 };
 pub use realtime::{Gap, Realtime, RealtimeBuilder, Subscription, Update, WhenFull};
 

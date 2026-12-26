@@ -2135,3 +2135,26 @@ async fn kiwoom_rt_69_the_order_an_amend_took_is_delivered_with_nothing_open() {
     assert_eq!(original.open_quantity, Some(number("0")));
     assert!(original.time < confirmed.time);
 }
+
+#[tokio::test]
+async fn kiwoom_trait_4_the_connection_serves_the_realtime_traits() {
+    use hoga_core::{RealtimeMarketData, RealtimeOrders};
+
+    let mut fixture = connected().await;
+
+    // The same checks as the methods: nothing to subscribe to, and a second subscription.
+    let none = RealtimeMarketData::trades(&fixture.realtime, &[])
+        .await
+        .unwrap_err();
+    assert_eq!(none.kind(), ErrorKind::InvalidRequest);
+    let none = RealtimeMarketData::order_books_on(&fixture.realtime, &[], Venue::Nxt)
+        .await
+        .unwrap_err();
+    assert_eq!(none.kind(), ErrorKind::InvalidRequest);
+
+    let _updates = fixture.order_updates().await;
+    let again = RealtimeOrders::order_updates(&fixture.realtime)
+        .await
+        .unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::InvalidRequest);
+}

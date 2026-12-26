@@ -36,7 +36,7 @@ async fn main() -> hoga_kis::Result<()> {
     let mut books = realtime.order_books(&[symbol]).await?;
     // Order updates are subscribed by HTS ID, not by symbol. Without one, this never yields.
     let mut updates = match std::env::var("HOGA_KIS_PAPER_HTS_ID") {
-        Ok(hts_id) => Some(realtime.order_updates(&hts_id).await?),
+        Ok(hts_id) => Some(realtime.orders(&hts_id)?.order_updates().await?),
         Err(_) => None,
     };
     println!("listening to {symbol} for {seconds} seconds");

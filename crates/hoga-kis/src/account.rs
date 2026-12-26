@@ -32,6 +32,25 @@ mod tests;
 /// # Ok(())
 /// # }
 /// ```
+///
+/// The handle is the value that is a whole [`Broker`](hoga_core::Broker): it serves market
+/// data through its client as well. The client stands for no account, so it is not one
+/// (KIS-TRAIT-7):
+///
+/// ```compile_fail
+/// fn broker<T: hoga_kis::Broker>() {}
+///
+/// broker::<hoga_kis::Kis<hoga_kis::Paper>>();
+/// ```
+///
+/// A handle of a client that may not place orders does not implement
+/// [`Trading`](hoga_core::Trading) (KIS-TRAIT-7):
+///
+/// ```compile_fail
+/// fn trading<T: hoga_kis::Trading>() {}
+///
+/// trading::<hoga_kis::KisAccount<hoga_kis::LiveReadOnly>>();
+/// ```
 pub struct KisAccount<M: Mode = hoga_core::Paper> {
     kis: Kis<M>,
     id: AccountId,

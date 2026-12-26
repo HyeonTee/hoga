@@ -379,70 +379,27 @@ impl Realtime {
         .await
     }
 
-    /// Subscribes to the order updates of an HTS ID: acceptances, fills and rejections of the
-    /// orders placed under it, from any program.
+    /// Returns the order updates of the account that the given HTS ID belongs to.
     ///
-    /// `hts_id` is the ID used to log in to KIS, exactly as KIS shows it, including a leading
-    /// symbol if it has one. It is not the account number. One subscription covers every
-    /// account of that ID, and it takes one of the 41 places of the connection.
-    ///
-    /// KIS sends an acceptance, each fill and a rejection, and no confirmation of an amend or
-    /// a cancel ([`OrderEvent::Confirmed`](crate::OrderEvent::Confirmed) does not occur). An update always has the
-    /// [`account`](OrderUpdate::account) and the [`branch`](OrderUpdate::branch), and never
-    /// the [`open_quantity`](OrderUpdate::open_quantity).
-    ///
-    /// An update holds the account number, so it cannot be serialized (KIS-SERDE-4, ADR-0011):
-    ///
-    /// ```compile_fail
-    /// fn serializable<T: serde::Serialize>() {}
-    ///
-    /// serializable::<hoga_kis::OrderUpdate>();
-    /// ```
-    ///
-    /// An update carries a time of day and no date; hoga adds the date on which it arrived, in
-    /// Korean time. Updates sent while the connection was down are lost: after
-    /// [`Gap::Reconnected`], check the state of open orders with [`KisAccount::orders`](crate::KisAccount::orders).
-    ///
-    /// ```no_run
-    /// use hoga_kis::{Kis, OrderEvent, Update};
-    ///
-    /// # async fn example() -> hoga_kis::Result<()> {
-    /// # let kis = Kis::builder().credentials_from_env()?.token_cache_dir(".hoga")?.build().await?;
-    /// let realtime = kis.realtime().allow_plaintext().connect().await?;
-    /// let mut updates = realtime.order_updates("my-hts-id").await?;
-    /// while let Some(update) = updates.next().await {
-    ///     match update? {
-    ///         Update::Data(update) => match update.event {
-    ///             OrderEvent::Filled { quantity, price } => {
-    ///                 println!("{} filled {quantity} at {price}", update.order_number);
-    ///             }
-    ///             _ => println!("{} {:?}", update.order_number, update.event),
-    ///         },
-    ///         Update::Gap(gap) => println!("updates may be missing: {gap:?}"),
-    ///         _ => {}
-    ///     }
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The HTS ID is the ID used to log in to the home trading system of KIS, not an account
+    /// number. Its shape is checked here, once; whether KIS knows it shows when
+    /// [`KisOrders::order_updates`] subscribes.
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidRequest`] if `hts_id` is empty or is not printable ASCII of at most
-    ///   32 characters, if KIS does not know it, if this connection already has a subscription
-    ///   to order updates, or if the connection would carry more than 41 subscriptions
-    /// - Otherwise as for [`trades_on`](Self::trades_on)
-    pub async fn order_updates(&self, hts_id: &str) -> Result<Subscription<OrderUpdate>> {
-        // The error does not repeat the ID (ADR-0011).
+    /// [`ErrorKind::InvalidRequest`] if `hts_id` is empty or is not printable ASCII of at most
+    /// 32 characters. The error does not repeat the ID (ADR-0011).
+    pub fn orders(&self, hts_id: &str) -> Result<KisOrders> {
         if hts_id.is_empty() || hts_id.len() > 32 || !hts_id.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
                 "an HTS ID is 1 to 32 printable ASCII characters",
             ));
         }
-        let tr_id = self.shared.site.order_updates_tr_id();
-        let keys = vec![Key::Owner(Secret::new(hts_id))];
-        self.subscribe(tr_id, keys, Sink::OrderUpdates).await
+        Ok(KisOrders {
+            realtime: self.clone(),
+            hts_id: Secret::new(hts_id),
+        })
     }
 
     async fn subscribe_symbols<T>(
@@ -534,6 +491,99 @@ impl fmt::Debug for Realtime {
             )
             .field("when_full", &self.shared.when_full)
             .finish()
+    }
+}
+
+/// The order updates of one account over a realtime connection. Create one with
+/// [`Realtime::orders`].
+///
+/// KIS sends the updates on your own orders to the HTS ID of the account, which market data
+/// does not need. This value holds it, so subscribing takes no argument and the value
+/// implements [`RealtimeOrders`](hoga_core::RealtimeOrders). It keeps the connection open like
+/// a clone of [`Realtime`] does.
+///
+/// The connection alone does not implement that trait, because it has no HTS ID (KIS-TRAIT-7):
+///
+/// ```compile_fail
+/// fn updates<T: hoga_kis::RealtimeOrders>() {}
+///
+/// updates::<hoga_kis::Realtime>();
+/// ```
+#[derive(Clone)]
+pub struct KisOrders {
+    realtime: Realtime,
+    hts_id: Secret,
+}
+
+impl KisOrders {
+    /// Subscribes to the order updates of an HTS ID: acceptances, fills and rejections of the
+    /// orders placed under it, from any program.
+    ///
+    /// `hts_id` is the ID used to log in to KIS, exactly as KIS shows it, including a leading
+    /// symbol if it has one. It is not the account number. One subscription covers every
+    /// account of that ID, and it takes one of the 41 places of the connection.
+    ///
+    /// KIS sends an acceptance, each fill and a rejection, and no confirmation of an amend or
+    /// a cancel ([`OrderEvent::Confirmed`](crate::OrderEvent::Confirmed) does not occur). An update always has the
+    /// [`account`](OrderUpdate::account) and the [`branch`](OrderUpdate::branch), and never
+    /// the [`open_quantity`](OrderUpdate::open_quantity).
+    ///
+    /// An update holds the account number, so it cannot be serialized (KIS-SERDE-4, ADR-0011):
+    ///
+    /// ```compile_fail
+    /// fn serializable<T: serde::Serialize>() {}
+    ///
+    /// serializable::<hoga_kis::OrderUpdate>();
+    /// ```
+    ///
+    /// An update carries a time of day and no date; hoga adds the date on which it arrived, in
+    /// Korean time. Updates sent while the connection was down are lost: after
+    /// [`Gap::Reconnected`], check the state of open orders with [`KisAccount::orders`](crate::KisAccount::orders).
+    ///
+    /// ```no_run
+    /// use hoga_kis::{Kis, OrderEvent, Update};
+    ///
+    /// # async fn example() -> hoga_kis::Result<()> {
+    /// # let kis = Kis::builder().credentials_from_env()?.token_cache_dir(".hoga")?.build().await?;
+    /// let realtime = kis.realtime().allow_plaintext().connect().await?;
+    /// let mut updates = realtime.orders("my-hts-id")?.order_updates().await?;
+    /// while let Some(update) = updates.next().await {
+    ///     match update? {
+    ///         Update::Data(update) => match update.event {
+    ///             OrderEvent::Filled { quantity, price } => {
+    ///                 println!("{} filled {quantity} at {price}", update.order_number);
+    ///             }
+    ///             _ => println!("{} {:?}", update.order_number, update.event),
+    ///         },
+    ///         Update::Gap(gap) => println!("updates may be missing: {gap:?}"),
+    ///         _ => {}
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidRequest`] if KIS does not know the HTS ID, if the connection already
+    ///   has a subscription to order updates, or if the connection would carry more than 41
+    ///   subscriptions
+    /// - Otherwise as for [`Realtime::trades_on`]
+    pub async fn order_updates(&self) -> Result<Subscription<OrderUpdate>> {
+        let tr_id = self.realtime.shared.site.order_updates_tr_id();
+        let keys = vec![Key::Owner(self.hts_id.clone())];
+        self.realtime
+            .subscribe(tr_id, keys, Sink::OrderUpdates)
+            .await
+    }
+}
+
+/// Does not show the HTS ID (ADR-0011).
+impl fmt::Debug for KisOrders {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KisOrders")
+            .field("realtime", &self.realtime)
+            .finish_non_exhaustive()
     }
 }
 

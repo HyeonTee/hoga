@@ -40,6 +40,7 @@ mod symbol;
 #[cfg(test)]
 mod test_log;
 mod token;
+mod traits;
 
 pub use account::AccountId;
 pub use decimal::{Amount, Percent, Price, PriceChange, Quantity};
@@ -61,3 +62,7 @@ pub use rust_decimal;
 pub use secret::Secret;
 pub use symbol::{Market, QuoteSource, Routing, Symbol, Venue};
 pub use token::{BoxFuture, FileTokenStore, MemoryTokenStore, StoredToken, TokenKey, TokenStore};
+pub use traits::{
+    Account, Broker, DynAccount, DynBroker, DynMarketData, DynRealtimeMarketData,
+    DynRealtimeOrders, DynTrading, MarketData, RealtimeMarketData, RealtimeOrders, Trading,
+};
