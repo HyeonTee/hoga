@@ -4,7 +4,7 @@ English | [한국어](README.ko.md)
 
 An async Rust SDK that puts the Open APIs of Korean brokers behind one interface.
 
-> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Kiwoom Securities, the common traits and the entry crate `hoga` are implemented in this repository and will be published as v0.2; what is on crates.io today is v0.1 (`hoga-kis`). Before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
+> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Kiwoom Securities, the common traits, the entry crate `hoga` and the fake broker for tests (`hoga-test`) are implemented in this repository and will be published as v0.2; what is on crates.io today is v0.1 (`hoga-kis`). Before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
 
 > **This is an unofficial project.** hoga is not affiliated with or endorsed by any broker.
 
@@ -186,6 +186,26 @@ async fn watch(
 }
 ```
 
+Code written this way is tested without an account against `FakeBroker` of `hoga-test`, a broker that exists only in memory. A test gives it cash and prices, runs the code, and reads what the account then holds.
+
+```rust,ignore
+use hoga::{Account, Amount, Price, Symbol};
+use hoga_test::FakeBroker;
+
+#[tokio::test]
+async fn buys_one_share() -> hoga::Result<()> {
+    let samsung = Symbol::kr("005930")?;
+    let broker = FakeBroker::new();
+    broker.set_cash(Amount::from(1_000_000_u32));
+    broker.set_price(samsung, Price::from(70_000_u32));
+
+    my_strategy(&broker, samsung).await?;
+
+    assert_eq!(broker.portfolio().await?.positions.len(), 1);
+    Ok(())
+}
+```
+
 ## Layout
 
 hoga is a Cargo workspace. The table shows the final shape; crates appear in roadmap order.
@@ -223,7 +243,7 @@ Foundation types that are already settled independently of any broker live in `h
 
 1. Kiwoom Securities REST and realtime (done)
 2. Common traits and response types extracted from the two implementations (`hoga-core`), entry-point crate (`hoga`) (done)
-3. Fake broker for testing (`hoga-test`)
+3. Fake broker for testing (`hoga-test`) (done)
 
 **v0.3: Toss Securities**
 

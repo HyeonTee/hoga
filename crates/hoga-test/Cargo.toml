@@ -1,0 +1,25 @@
+[package]
+name = "hoga-test"
+version = "0.1.1"
+description = "A fake broker that runs in memory, for testing code written against hoga's common traits without an account."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+categories = ["development-tools::testing", "finance", "asynchronous"]
+keywords = ["broker", "trading", "stock", "korea", "testing"]
+readme = "README.md"
+# Published with the common traits, in v0.2.
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hoga-core = { path = "../hoga-core", version = "0.1.1" }
+
+[dev-dependencies]
+# The examples in the documentation are written the way a user's tests are: against `hoga`.
+hoga = { path = "../hoga" }
+tokio = { version = "1", features = ["rt", "macros"] }
