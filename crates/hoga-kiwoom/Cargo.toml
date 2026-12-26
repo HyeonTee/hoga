@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 categories.workspace = true
 keywords = ["kiwoom", "broker", "trading", "stock", "korea"]
+readme = "README.md"
 publish = false
 
 [lints]

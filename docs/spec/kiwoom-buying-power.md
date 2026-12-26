@@ -94,7 +94,7 @@ There is no account argument: the key selects the account ([kiwoom-account](kiwo
 - **Margin buying**: On the paper account, with a margin rate of 20%, `margin_amount` was five times the deposit. The values are kept under names of their own so that they are not used by accident.
 - **`amount` and `cash`**: Both were 9,965,000 on a paper account with a deposit of 10,000,000: Kiwoom appears to set aside fees. hoga passes both on without interpreting them.
 - **A margin rate of 100%**: `margin_amount` is then the value for 100%, which on the paper account was the deposit itself and slightly more than `amount`.
-- **Prices off the tick size or beyond the price limits**: Kiwoom answered them like any other price (Measured 2026-12-22). hoga does not check the price.
+- **Prices off the tick size or beyond the price limits**: The paper server answered them like any other price (Measured 2026-12-22). The live server refused a limit price below the lower price limit (Measured 2026-12-26) and answered the others. hoga does not check the price: the refusal is an `Other` error that carries Kiwoom's code and message (KIWOOM-POWER-6).
 - **Venue**: The query takes no venue. A code with a venue suffix (`005930_NX`) was rejected.
 
 ## Verification

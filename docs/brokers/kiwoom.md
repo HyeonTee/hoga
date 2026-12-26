@@ -14,9 +14,9 @@ Nothing in this document has been measured on the live server yet.
 
 | Fact | Value | Confidence | Verified on |
 |---|---|---|---|
-| Live REST | `https://api.kiwoom.com` | Official | 2026-12-22 |
+| Live REST | `https://api.kiwoom.com` | Official, Measured (live) | 2026-12-26 |
 | Paper trading REST | `https://mockapi.kiwoom.com` | Official, Measured (paper) | 2026-12-22 |
-| Live WebSocket | `wss://api.kiwoom.com:10000` | Official | 2026-12-22 |
+| Live WebSocket | `wss://api.kiwoom.com:10000` | Official, Measured (live) | 2026-12-26 |
 | Paper trading WebSocket | `wss://mockapi.kiwoom.com:10000` | Official | 2026-12-22 |
 | WebSocket path | `/api/dostk/websocket` for every domestic realtime item | Official | 2026-12-22 |
 | WebSocket encryption | TLS (`wss://`), unlike KIS | Official | 2026-12-22 |
@@ -278,7 +278,26 @@ Nothing in this document has been measured on the live server yet.
 | Balance values (`04`, `현물잔고`) | 27 values. They follow each change of a holding: after the buy filled, when the sell was accepted (`933` orderable quantity fell to `0`) and after the sell filled. `930` quantity held, `931` average price, `932` amount bought, `933` orderable quantity, `945` net quantity bought today, `946` `1` sell or `2` buy, `950` profit of the day, `990` realized profit, `991` its rate. The account number is in `9201` | Measured (paper) | 2026-12-24 |
 | Statuses of an order update | `913` is one of `접수`, `체결`, `확인`, `취소`, `거부` | Official | 2026-12-24 |
 | The update of a rejected order (`919`), of a partial fill and of an order on NXT, and market time (`0s`) messages | Not observed | Unverified | |
-| Behaviour when the token expires or is replaced during a connection, and everything on the live server | | Unverified | |
+| Behaviour when the token expires or is replaced during a connection | | Unverified | |
+| Realtime data, order updates and orders on the live server | | Unverified | |
+
+## Live server
+
+Measured on 2026-12-26 (a Saturday, with the market closed) with a live key through `Kiwoom<LiveReadOnly>`, queries only. No order, amend or cancel was sent. The account held at least one position and had placed no order that day. Every response below was read by the decoders written against the paper server.
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Token and account | A token was issued at `https://api.kiwoom.com` with a live key, and the account query returned one account number of the expected format | Measured (live) | 2026-12-26 |
+| Quote and order book | `005930` answered for KRX, NXT (`_NX`) and consolidated (`_AL`). Each order book had 10 levels a side. The consolidated volume was the sum of the other two | Measured (live) | 2026-12-26 |
+| Candles | Daily, weekly and monthly candles of `005930` over 40 days: 29, 6 and 1 rows. Yearly: none in that range. Daily NXT candles: 29 rows | Measured (live) | 2026-12-26 |
+| Minute candles | `005930` on 2026-12-24: 621 rows for KRX from 09:00 to 19:59 KST, 691 for NXT. None for 2026-12-25, a holiday | Measured (live) | 2026-12-26 |
+| Balance | `kt00018` and `kt00004` answered for an account with a position; the position row and the totals were read | Measured (live) | 2026-12-26 |
+| Today's orders | `kt00007` answered with no rows | Measured (live) | 2026-12-26 |
+| Symbol list | 4,452 symbols, 594 of them tradable on NXT, each with a state | Measured (live) | 2026-12-26 |
+| Buying power | Answered for `005930` at 183,900, at 183,950 (off the tick size) and at 235,000 and 235,500 (at and above the upper price limit of the quote) | Measured (live) | 2026-12-26 |
+| Buying power below the lower price limit | Refused, unlike on the paper server: HTTP 200, `return_code` `20`, `return_msg` `[2000](571198:매수가격이 하한가보다 낮습니다.)` (the buy price is below the lower price limit). 126,600, the lower limit of the quote at that moment, was refused too; the limit applied may be that of the next session (base 183,900), which would be 128,800 | Measured (live); the reason for 126,600 is an inference | 2026-12-26 |
+| Unknown symbol | The quote of `999999` came back with empty fields, as on paper. Buying power for it was refused with `return_code` `20` | Measured (live) | 2026-12-26 |
+| Realtime | Connecting to `wss://api.kiwoom.com:10000`, logging in with the token and registering trades, order books and order updates all succeeded. No data arrived in 5 seconds with the market closed | Measured (live) | 2026-12-26 |
 
 ## Differences from KIS that shape the common interface
 

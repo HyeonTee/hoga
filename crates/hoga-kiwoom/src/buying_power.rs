@@ -43,6 +43,9 @@ impl<M: Mode> Kiwoom<M> {
     ///   sent.
     /// - [`ErrorKind::NotFound`]: Kiwoom Securities does not know the symbol.
     /// - [`ErrorKind::Decode`]: a response does not have the expected shape.
+    /// - [`ErrorKind::Other`]: Kiwoom Securities refused the price. Its live server refuses a
+    ///   limit price below the lower price limit; the paper server does not. The reason is in
+    ///   [`Error::broker`].
     /// - Any other reason a request failed. Transport failures and rate limits are reported
     ///   after the configured policy has retried.
     pub async fn buying_power(&self, symbol: Symbol, order_type: OrderType) -> Result<BuyingPower> {
