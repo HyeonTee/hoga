@@ -50,7 +50,7 @@ async fn main() -> hoga_kis::Result<()> {
             "  {} {} {} {:?} {:?}{}",
             listed.symbol,
             listed.name,
-            listed.isin,
+            listed.isin.as_deref().unwrap_or("-"),
             listed.listing,
             listed.kind,
             if listed.nxt { " NXT" } else { "" },

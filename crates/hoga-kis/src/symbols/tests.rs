@@ -394,7 +394,11 @@ async fn kis_symbol_7_the_start_of_each_row_is_read() {
     let samsung = &listed[0];
     assert_eq!(samsung.symbol, Symbol::kr("005930").unwrap());
     assert_eq!(samsung.name, "삼성전자");
-    assert_eq!(samsung.isin, "KR7005930003");
+    assert_eq!(samsung.isin.as_deref(), Some("KR7005930003"));
+    assert_eq!(samsung.listed_on, None);
+    assert_eq!(samsung.shares, None);
+    assert_eq!(samsung.base_price, None);
+    assert_eq!(samsung.state, None);
     // Codes longer than six characters, and names that fill most of the field.
     assert_eq!(listed[2].symbol, Symbol::kr("Q500067").unwrap());
     assert_eq!(listed[3].symbol, Symbol::kr("F70100034").unwrap());
@@ -450,12 +454,12 @@ async fn kis_symbol_8_the_kind_follows_the_group_code() {
             SecurityKind::Stock,
         ]
     );
-    assert_eq!(SecurityKind::of(b"RT"), SecurityKind::Reit);
-    assert_eq!(SecurityKind::of(b"IF"), SecurityKind::InfrastructureFund);
-    assert_eq!(SecurityKind::of(b"MF"), SecurityKind::MutualFund);
-    assert_eq!(SecurityKind::of(b"SW"), SecurityKind::Warrant);
-    assert_eq!(SecurityKind::of(b"DR"), SecurityKind::DepositaryReceipt);
-    assert_eq!(SecurityKind::of(b"ZZ"), SecurityKind::Other);
+    assert_eq!(kind_of(b"RT"), SecurityKind::Reit);
+    assert_eq!(kind_of(b"IF"), SecurityKind::InfrastructureFund);
+    assert_eq!(kind_of(b"MF"), SecurityKind::MutualFund);
+    assert_eq!(kind_of(b"SW"), SecurityKind::Warrant);
+    assert_eq!(kind_of(b"DR"), SecurityKind::DepositaryReceipt);
+    assert_eq!(kind_of(b"ZZ"), SecurityKind::Other);
 }
 
 #[tokio::test]
@@ -534,24 +538,28 @@ async fn kis_symbol_10_a_file_with_the_wrong_shape_is_a_decode_error() {
 
 #[test]
 fn kis_symbol_11_a_listed_symbol_serializes_with_its_field_names() {
-    let listed = ListedSymbol {
-        symbol: Symbol::kr("005930").unwrap(),
-        name: "삼성전자".to_owned(),
-        isin: "KR7005930003".to_owned(),
-        listing: Listing::Kospi,
-        kind: SecurityKind::InfrastructureFund,
-        nxt: true,
-    };
+    let listed = ListedSymbol::new(
+        Symbol::kr("005930").unwrap(),
+        "삼성전자".to_owned(),
+        Listing::Kospi,
+        SecurityKind::InfrastructureFund,
+        true,
+    )
+    .with_isin("KR7005930003".to_owned());
 
     assert_eq!(
         serde_json::to_value(&listed).unwrap(),
         serde_json::json!({
             "symbol": "KR:005930",
             "name": "삼성전자",
-            "isin": "KR7005930003",
             "listing": "kospi",
             "kind": "infrastructure_fund",
             "nxt": true,
+            "isin": "KR7005930003",
+            "listed_on": null,
+            "shares": null,
+            "base_price": null,
+            "state": null,
         })
     );
 }

@@ -9,8 +9,7 @@ mod archive;
 
 use std::collections::HashSet;
 
-use hoga_core::{Error, ErrorKind, Mode, Result, Symbol};
-use serde::Serialize;
+use hoga_core::{Error, ErrorKind, ListedSymbol, Listing, Mode, Result, SecurityKind, Symbol};
 
 use crate::client::Kis;
 use crate::http::BaseUrl;
@@ -40,84 +39,21 @@ const LISTS: [(&str, Listing); 3] = [
 /// The files that list the symbols tradable on NXT.
 const NXT_LISTS: [&str; 2] = ["nxt_kospi_code", "nxt_kosdaq_code"];
 
-/// A symbol listed on a Korean market, as KIS publishes it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct ListedSymbol {
-    /// The symbol. Pass it to the queries and to orders.
-    pub symbol: Symbol,
-    /// The Korean name (`삼성전자`).
-    pub name: String,
-    /// The 12-character standard code, an ISIN (`KR7005930003`).
-    pub isin: String,
-    /// The market the symbol is listed on.
-    pub listing: Listing,
-    /// What kind of security it is.
-    pub kind: SecurityKind,
-    /// Whether the symbol can be traded on NXT as well as on KRX.
-    pub nxt: bool,
-}
-
-/// The market a symbol is listed on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum Listing {
-    /// KOSPI, the main board. ETFs and ETNs are listed here too.
-    Kospi,
-    /// KOSDAQ.
-    Kosdaq,
-    /// KONEX, the board for small young companies.
-    Konex,
-}
-
-/// The kind of a listed security.
-///
-/// KIS gives a two-letter group code per symbol. The kinds here are the codes whose meaning
-/// was worked out from the rows measured; any other code is [`SecurityKind::Other`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum SecurityKind {
-    /// A share of a company (`ST`).
-    Stock,
-    /// An exchange-traded fund (`EF`).
-    Etf,
-    /// An exchange-traded note (`EN`).
-    Etn,
-    /// A real estate investment trust (`RT`).
-    Reit,
-    /// An infrastructure fund (`IF`).
-    InfrastructureFund,
-    /// A mutual fund company (`MF`).
-    MutualFund,
-    /// A beneficiary certificate (`BC`).
-    BeneficiaryCertificate,
-    /// A warrant (`SW`).
-    Warrant,
-    /// A depositary receipt (`DR`).
-    DepositaryReceipt,
-    /// A share of a foreign company (`FS`).
-    ForeignStock,
-    /// A group code hoga does not know.
-    Other,
-}
-
-impl SecurityKind {
-    fn of(group: &[u8]) -> Self {
-        match group {
-            b"ST" => Self::Stock,
-            b"EF" => Self::Etf,
-            b"EN" => Self::Etn,
-            b"RT" => Self::Reit,
-            b"IF" => Self::InfrastructureFund,
-            b"MF" => Self::MutualFund,
-            b"BC" => Self::BeneficiaryCertificate,
-            b"SW" => Self::Warrant,
-            b"DR" => Self::DepositaryReceipt,
-            b"FS" => Self::ForeignStock,
-            _ => Self::Other,
-        }
+/// The kind a two-letter group code stands for (KIS-SYMBOL-8). The kinds are the codes whose
+/// meaning was worked out from the rows measured.
+fn kind_of(group: &[u8]) -> SecurityKind {
+    match group {
+        b"ST" => SecurityKind::Stock,
+        b"EF" => SecurityKind::Etf,
+        b"EN" => SecurityKind::Etn,
+        b"RT" => SecurityKind::Reit,
+        b"IF" => SecurityKind::InfrastructureFund,
+        b"MF" => SecurityKind::MutualFund,
+        b"BC" => SecurityKind::BeneficiaryCertificate,
+        b"SW" => SecurityKind::Warrant,
+        b"DR" => SecurityKind::DepositaryReceipt,
+        b"FS" => SecurityKind::ForeignStock,
+        _ => SecurityKind::Other,
     }
 }
 
@@ -130,6 +66,10 @@ impl<M: Mode> Kis<M> {
     /// rather than calling this before every lookup.
     ///
     /// The rows come in the order of the files: KOSPI, then KOSDAQ, then KONEX.
+    ///
+    /// Every row has the standard code ([`ListedSymbol::isin`]). The files read here carry no
+    /// listing day, share count, base price or state, so those are `None`. The kind comes from
+    /// a two-letter group code; a code whose meaning is not known is [`SecurityKind::Other`].
     ///
     /// Requires the `symbols` feature, which is on by default.
     ///
@@ -244,16 +184,9 @@ fn listed(row: &[u8], listing: Listing, file: &'static str) -> Result<ListedSymb
         .ok_or_else(|| malformed(file, "a row has a name that cannot be read"))?;
     let kind = row
         .get(GROUP)
-        .map(SecurityKind::of)
+        .map(kind_of)
         .ok_or_else(|| malformed(file, "the rows are too short"))?;
-    Ok(ListedSymbol {
-        symbol,
-        name,
-        isin: isin.to_owned(),
-        listing,
-        kind,
-        nxt: false,
-    })
+    Ok(ListedSymbol::new(symbol, name, listing, kind, false).with_isin(isin.to_owned()))
 }
 
 #[cfg(test)]

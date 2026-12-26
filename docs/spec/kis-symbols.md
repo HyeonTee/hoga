@@ -2,7 +2,7 @@
 
 - Status: Draft
 - Related ADRs: ADR-0010, ADR-0011, ADR-0014, ADR-0018
-- Related specs: [kis-http](kis-http.md), [kis-client](kis-client.md), [core-types](core-types.md), [kis-serde](kis-serde.md)
+- Related specs: [kis-http](kis-http.md), [kis-client](kis-client.md), [core-types](core-types.md), [core-symbols](core-symbols.md), [kis-serde](kis-serde.md)
 - Broker facts: "Symbol master files" in [docs/brokers/kis.md](../brokers/kis.md)
 
 ## Requirement status
@@ -31,27 +31,12 @@ impl<M: Mode> Kis<M> {
     pub async fn symbols(&self) -> Result<Vec<ListedSymbol>>;
 }
 
-#[non_exhaustive]
-pub struct ListedSymbol {
-    pub symbol: Symbol,
-    pub name: String,
-    pub isin: String,
-    pub listing: Listing,
-    pub kind: SecurityKind,
-    pub nxt: bool,
-}
-
-#[non_exhaustive]
-pub enum Listing { Kospi, Kosdaq, Konex }
-
-#[non_exhaustive]
-pub enum SecurityKind {
-    Stock, Etf, Etn, Reit, InfrastructureFund, MutualFund,
-    BeneficiaryCertificate, Warrant, DepositaryReceipt, ForeignStock, Other,
-}
+// `ListedSymbol`, `Listing` and `SecurityKind` are defined in hoga-core (core-symbols) and
+// re-exported. From KIS, `isin` is always Some, and `listed_on`, `shares`, `base_price` and
+// `state` are always None.
 ```
 
-All of it is behind the Cargo feature `symbols`, which is on by default (ADR-0018).
+`Kis::symbols` is behind the Cargo feature `symbols`, which is on by default (ADR-0018). The types are re-exported with or without it; they cost no dependency.
 
 ## Requirements
 
@@ -66,11 +51,11 @@ All of it is behind the Cargo feature `symbols`, which is on by default (ADR-001
 ### Reading
 
 - **KIS-SYMBOL-6**: The body must be a zip archive that holds exactly one file, stored or deflated, not encrypted and not in the zip64 format, whose unpacked length and CRC-32 match what the archive declares. Anything else is a `Decode` error. No input makes the reader panic.
-- **KIS-SYMBOL-7**: A file is rows separated by `\n`; a `\r` before it and empty rows are ignored. Every row of a file must have the same length in bytes, at least 63. Bytes 0–8 are the symbol code, bytes 9–20 the standard code, bytes 21–60 the name in CP949, and bytes 61–62 the group code. The code and the name are stripped of trailing spaces. The rest of the row is not read.
+- **KIS-SYMBOL-7**: A file is rows separated by `\n`; a `\r` before it and empty rows are ignored. Every row of a file must have the same length in bytes, at least 63. Bytes 0–8 are the symbol code, bytes 9–20 the standard code, bytes 21–60 the name in CP949, and bytes 61–62 the group code. The code and the name are stripped of trailing spaces. The standard code becomes `isin`. The rest of the row is not read, so `listed_on`, `shares`, `base_price` and `state` are `None`.
 - **KIS-SYMBOL-8**: `kind` follows the group code: `ST` `Stock`, `EF` `Etf`, `EN` `Etn`, `RT` `Reit`, `IF` `InfrastructureFund`, `MF` `MutualFund`, `BC` `BeneficiaryCertificate`, `SW` `Warrant`, `DR` `DepositaryReceipt`, `FS` `ForeignStock`. Any other code is `Other`.
 - **KIS-SYMBOL-9**: The result holds the rows of `kospi_code`, then `kosdaq_code`, then `konex_code`, each in file order, with `listing` set to the file they came from. `nxt` is true when the symbol code also appears in `nxt_kospi_code` or `nxt_kosdaq_code`. A code that appears only in an NXT file is ignored.
 - **KIS-SYMBOL-10**: A row whose code is not a valid `Symbol` (CORE-TYPE-1), whose standard code is not 12 ASCII digits or uppercase letters, or whose name is empty or not valid CP949 makes the call fail with a `Decode` error. The error names the file and the reason and contains nothing from the row.
-- **KIS-SYMBOL-11**: `ListedSymbol`, `Listing` and `SecurityKind` implement `serde::Serialize` in the forms of KIS-SERDE-1 and KIS-SERDE-3.
+- **KIS-SYMBOL-11**: `ListedSymbol`, `Listing` and `SecurityKind` implement `serde::Serialize` in the forms of KIS-SERDE-1 and KIS-SERDE-3 (CORE-SYMBOL-1, 4). What KIS does not give appears as `null`.
 
 ## Errors
 

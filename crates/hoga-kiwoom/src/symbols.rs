@@ -4,8 +4,10 @@
 //! are camel case here, unlike those of every other API ("Symbol list" in
 //! `docs/brokers/kiwoom.md`).
 
-use hoga_core::jiff::civil::Date;
-use hoga_core::{Error, ErrorKind, Mode, Price, Quantity, Result, Symbol};
+use hoga_core::{
+    Error, ErrorKind, ListedSymbol, Listing, Mode, Price, Result, SecurityKind, Symbol,
+    SymbolState, TradingWarning,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::client::Kiwoom;
@@ -21,146 +23,61 @@ const API_ID: &str = "ka10099";
 const MAX_REQUESTS: usize = 20;
 
 /// The markets asked for, in the order their rows are returned (KIWOOM-SYMBOL-2).
-const MARKETS: [Listing; 3] = [Listing::Kospi, Listing::Kosdaq, Listing::Konex];
+const MARKETS: [MarketList; 3] = [
+    MarketList {
+        listing: Listing::Kospi,
+        code: "0",
+        fields: Fields("KOSPI symbol list"),
+    },
+    MarketList {
+        listing: Listing::Kosdaq,
+        code: "10",
+        fields: Fields("KOSDAQ symbol list"),
+    },
+    MarketList {
+        listing: Listing::Konex,
+        code: "50",
+        fields: Fields("KONEX symbol list"),
+    },
+];
 
 /// The labels Kiwoom Securities uses for the two states read (KIWOOM-SYMBOL-14).
 const HALTED: &str = "거래정지";
 const ADMINISTRATIVE_ISSUE: &str = "관리종목";
 
-/// A symbol listed on a Korean market, as Kiwoom Securities reports it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct ListedSymbol {
-    /// The symbol. Pass it to the queries and to orders.
-    pub symbol: Symbol,
-    /// The Korean name (`삼성전자`).
-    pub name: String,
-    /// The market the symbol is listed on.
-    pub listing: Listing,
-    /// What kind of security it is.
-    pub kind: SecurityKind,
-    /// Whether the symbol can be traded on NXT as well as on KRX.
-    pub nxt: bool,
-    /// The day the symbol was listed.
-    pub listed_on: Date,
-    /// The number of listed shares.
-    pub shares: Quantity,
-    /// The base price: the price the day's change and price limits are computed from, usually
-    /// the previous close. `None` when Kiwoom Securities has no price for the symbol.
-    ///
-    /// The list changes to a new trading day at a time that is not known, so early in the day
-    /// this can still be the base price of the session before.
-    pub base_price: Option<Price>,
-    /// Whether trading in the symbol is halted (거래정지).
-    pub halted: bool,
-    /// Whether the exchange has designated the symbol an administrative issue (관리종목), the
-    /// step before delisting.
-    pub administrative_issue: bool,
-    /// The restriction the exchange has put on trading the symbol, if any.
-    pub warning: Option<TradingWarning>,
+/// A market asked for: what it is, the value of `mrkt_tp` that asks for it, and what an error
+/// about its response is labelled with.
+#[derive(Clone, Copy)]
+struct MarketList {
+    listing: Listing,
+    code: &'static str,
+    fields: Fields,
 }
 
-/// The market a symbol is listed on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum Listing {
-    /// KOSPI, the main board. ETFs and ETNs are listed here too.
-    Kospi,
-    /// KOSDAQ.
-    Kosdaq,
-    /// KONEX, the board for small young companies.
-    Konex,
-}
-
-impl Listing {
-    /// The value of `mrkt_tp` that asks for this market.
-    const fn code(self) -> &'static str {
-        match self {
-            Self::Kospi => "0",
-            Self::Kosdaq => "10",
-            Self::Konex => "50",
-        }
-    }
-
-    /// What an error about this market's response is labelled with.
-    const fn fields(self) -> Fields {
-        match self {
-            Self::Kospi => Fields("KOSPI symbol list"),
-            Self::Kosdaq => Fields("KOSDAQ symbol list"),
-            Self::Konex => Fields("KONEX symbol list"),
-        }
+/// The kind a market code stands for (KIWOOM-SYMBOL-8). Shares of foreign companies and of
+/// SPACs carry the same code as other shares.
+fn kind_of(market_code: &str) -> SecurityKind {
+    match market_code {
+        "0" | "10" | "50" => SecurityKind::Stock,
+        "8" => SecurityKind::Etf,
+        "60" | "70" | "90" => SecurityKind::Etn,
+        "6" => SecurityKind::Reit,
+        "2" => SecurityKind::InfrastructureFund,
+        "4" => SecurityKind::MutualFund,
+        _ => SecurityKind::Other,
     }
 }
 
-/// The kind of a listed security.
-///
-/// Kiwoom Securities gives a market code per symbol. Shares of foreign companies and of SPACs
-/// carry the same code as other shares, so they are [`SecurityKind::Stock`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum SecurityKind {
-    /// A share of a company (`0`, `10`, `50`).
-    Stock,
-    /// An exchange-traded fund (`8`).
-    Etf,
-    /// An exchange-traded note (`60`, `70`, `90`).
-    Etn,
-    /// A real estate investment trust (`6`).
-    Reit,
-    /// An infrastructure fund (`2`).
-    InfrastructureFund,
-    /// A mutual fund company (`4`).
-    MutualFund,
-    /// A market code hoga does not know.
-    Other,
-}
-
-impl SecurityKind {
-    fn of(market_code: &str) -> Self {
-        match market_code {
-            "0" | "10" | "50" => Self::Stock,
-            "8" => Self::Etf,
-            "60" | "70" | "90" => Self::Etn,
-            "6" => Self::Reit,
-            "2" => Self::InfrastructureFund,
-            "4" => Self::MutualFund,
-            _ => Self::Other,
-        }
-    }
-}
-
-/// A restriction the exchange has put on trading a symbol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum TradingWarning {
-    /// An ETF that needs care, such as a leveraged one (`1`).
-    EtfCaution,
-    /// Liquidation trading (정리매매): the last days of trading before delisting (`2`).
-    Liquidation,
-    /// A short-term overheated issue (단기과열) (`3`).
-    Overheated,
-    /// Investment risk (투자위험), the highest market alert (`4`).
-    InvestmentRisk,
-    /// Investment warning (투자경고), the market alert below investment risk (`5`).
-    InvestmentWarning,
-    /// A value hoga does not know.
-    Other,
-}
-
-impl TradingWarning {
-    fn of(code: &str) -> Option<Self> {
-        match code {
-            "0" => None,
-            "1" => Some(Self::EtfCaution),
-            "2" => Some(Self::Liquidation),
-            "3" => Some(Self::Overheated),
-            "4" => Some(Self::InvestmentRisk),
-            "5" => Some(Self::InvestmentWarning),
-            _ => Some(Self::Other),
-        }
+/// The warning an `orderWarning` code stands for (KIWOOM-SYMBOL-15).
+fn warning_of(code: &str) -> Option<TradingWarning> {
+    match code {
+        "0" => None,
+        "1" => Some(TradingWarning::EtfCaution),
+        "2" => Some(TradingWarning::Liquidation),
+        "3" => Some(TradingWarning::Overheated),
+        "4" => Some(TradingWarning::InvestmentRisk),
+        "5" => Some(TradingWarning::InvestmentWarning),
+        _ => Some(TradingWarning::Other),
     }
 }
 
@@ -173,6 +90,14 @@ impl<M: Mode> Kiwoom<M> {
     /// The rows come in the order KOSPI, then KOSDAQ, then KONEX. The ETFs, ETNs, REITs and
     /// funds listed on KOSPI are among the KOSPI rows; [`ListedSymbol::kind`] tells them apart.
     ///
+    /// Every row has the listing day, the share count and the state
+    /// ([`ListedSymbol::state`] is always `Some`), and the base price unless Kiwoom Securities
+    /// has no price for the symbol. The list changes to a new trading day at a time that is
+    /// not known, so early in the day the base price can still be that of the session before.
+    /// The list carries no standard code, so [`ListedSymbol::isin`] is `None`. Shares of
+    /// foreign companies and of SPACs carry the same market code as other shares, so they are
+    /// [`SecurityKind::Stock`].
+    ///
     /// ```no_run
     /// use hoga_kiwoom::{Kiwoom, SecurityKind};
     ///
@@ -180,7 +105,8 @@ impl<M: Mode> Kiwoom<M> {
     /// let symbols = kiwoom.symbols().await?;
     /// let tradable = symbols
     ///     .iter()
-    ///     .filter(|listed| listed.kind == SecurityKind::Stock && !listed.halted);
+    ///     .filter(|listed| listed.kind == SecurityKind::Stock)
+    ///     .filter(|listed| listed.state.is_some_and(|state| !state.halted));
     /// for listed in tradable.take(5) {
     ///     println!("{} {}", listed.symbol, listed.name);
     /// }
@@ -196,16 +122,16 @@ impl<M: Mode> Kiwoom<M> {
     ///   after the configured policy has retried.
     pub async fn symbols(&self) -> Result<Vec<ListedSymbol>> {
         let mut symbols = Vec::new();
-        for listing in MARKETS {
-            self.market(listing, &mut symbols).await?;
+        for market in MARKETS {
+            self.market(market, &mut symbols).await?;
         }
         Ok(symbols)
     }
 
     /// Appends the symbols of one market.
-    async fn market(&self, listing: Listing, symbols: &mut Vec<ListedSymbol>) -> Result<()> {
+    async fn market(&self, market: MarketList, symbols: &mut Vec<ListedSymbol>) -> Result<()> {
         let body = Body {
-            mrkt_tp: listing.code(),
+            mrkt_tp: market.code,
         };
         let mut next: Option<NextKey> = None;
         for _ in 0..MAX_REQUESTS {
@@ -215,7 +141,7 @@ impl<M: Mode> Kiwoom<M> {
             }
             let raw = self.query(request).await?;
             let wire: Wire<'_> = raw.decode()?;
-            wire.collect(listing, symbols)?;
+            wire.collect(market, symbols)?;
             match raw.next_page() {
                 Some(key) => next = Some(key.clone()),
                 None => return Ok(()),
@@ -225,7 +151,7 @@ impl<M: Mode> Kiwoom<M> {
             ErrorKind::Decode,
             format!(
                 "{}: not finished after {MAX_REQUESTS} requests",
-                listing.fields().0
+                market.fields.0
             ),
         ))
     }
@@ -249,16 +175,16 @@ struct Wire<'a> {
 }
 
 impl Wire<'_> {
-    fn collect(&self, listing: Listing, symbols: &mut Vec<ListedSymbol>) -> Result<()> {
+    fn collect(&self, market: MarketList, symbols: &mut Vec<ListedSymbol>) -> Result<()> {
         let rows = self.list.as_deref().unwrap_or_default();
         symbols.reserve(rows.len());
         for row in rows {
             match row {
-                Object::Present(row) => symbols.push(row.to_listed(listing)?),
+                Object::Present(row) => symbols.push(row.to_listed(market)?),
                 Object::NotObject => {
                     return Err(Error::new(
                         ErrorKind::Decode,
-                        format!("{}: a row is not an object", listing.fields().0),
+                        format!("{}: a row is not an object", market.fields.0),
                     ));
                 }
             }
@@ -294,8 +220,8 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
-    fn to_listed(&self, listing: Listing) -> Result<ListedSymbol> {
-        let fields = listing.fields();
+    fn to_listed(&self, market: MarketList) -> Result<ListedSymbol> {
+        let fields = market.fields;
         let required = |name: &str, value| text(value).ok_or_else(|| fields.unreadable(name));
 
         let symbol =
@@ -317,18 +243,26 @@ impl Row<'_> {
         // Each field shows one state of a symbol that is in both, and not the same one.
         let is = |label| audit == label || state.split('|').any(|part| part == label);
 
-        Ok(ListedSymbol {
+        let state = SymbolState::new(
+            is(HALTED),
+            is(ADMINISTRATIVE_ISSUE),
+            warning_of(required("orderWarning", &self.order_warning)?),
+        );
+        let listed = ListedSymbol::new(
             symbol,
-            name: name.to_owned(),
-            listing,
-            kind: SecurityKind::of(required("marketCode", &self.market_code)?),
+            name.to_owned(),
+            market.listing,
+            kind_of(required("marketCode", &self.market_code)?),
             nxt,
-            listed_on,
-            shares: fields.plain("listCount", &self.list_count)?,
-            base_price: (!base_price.as_decimal().is_zero()).then_some(base_price),
-            halted: is(HALTED),
-            administrative_issue: is(ADMINISTRATIVE_ISSUE),
-            warning: TradingWarning::of(required("orderWarning", &self.order_warning)?),
+        )
+        .with_listed_on(listed_on)
+        .with_shares(fields.plain("listCount", &self.list_count)?)
+        .with_state(state);
+        // A price of 0 means Kiwoom Securities has none for the symbol (KIWOOM-SYMBOL-13).
+        Ok(if base_price.as_decimal().is_zero() {
+            listed
+        } else {
+            listed.with_base_price(base_price)
         })
     }
 }

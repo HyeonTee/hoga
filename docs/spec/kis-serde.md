@@ -32,7 +32,7 @@ Does not cover:
 - `Portfolio`, `Balance`, `Position`, `BuyingPower`, `MarketDay`
 - `Trade`, `Update<T>` when `T` is serializable, `Gap`, `OrderEvent`
 - `Side`, `OrderKind`, `OrderRef`, `OrderRecord`
-- `ListedSymbol`, `Listing`, `SecurityKind` (with the `symbols` feature; [kis-symbols](kis-symbols.md), KIS-SYMBOL-11)
+- `ListedSymbol`, `Listing`, `SecurityKind` ([kis-symbols](kis-symbols.md), KIS-SYMBOL-11)
 
 There is no feature flag: `serde` is already a dependency of the crate (ADR-0005).
 

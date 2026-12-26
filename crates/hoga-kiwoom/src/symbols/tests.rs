@@ -262,20 +262,19 @@ async fn kiwoom_symbol_7_the_measured_row_becomes_a_listed_symbol() {
 
     assert_eq!(
         listed,
-        ListedSymbol {
-            symbol: Symbol::kr("005930").unwrap(),
-            name: "삼성전자".to_owned(),
-            listing: Listing::Kospi,
-            kind: SecurityKind::Stock,
-            nxt: true,
-            listed_on: date(1975, 6, 11),
-            shares: "5846278608".parse().unwrap(),
-            base_price: Some("185600".parse().unwrap()),
-            halted: false,
-            administrative_issue: false,
-            warning: None,
-        }
+        ListedSymbol::new(
+            Symbol::kr("005930").unwrap(),
+            "삼성전자".to_owned(),
+            Listing::Kospi,
+            SecurityKind::Stock,
+            true,
+        )
+        .with_listed_on(date(1975, 6, 11))
+        .with_shares("5846278608".parse().unwrap())
+        .with_base_price("185600".parse().unwrap())
+        .with_state(SymbolState::new(false, false, None))
     );
+    assert_eq!(listed.isin, None);
 }
 
 #[tokio::test]
@@ -445,9 +444,10 @@ async fn kiwoom_symbol_11_a_listed_symbol_serializes_with_its_field_names() {
         serde_json::to_string(&listed).unwrap(),
         concat!(
             r#"{"symbol":"KR:005930","name":"삼성전자","listing":"kospi","#,
-            r#""kind":"infrastructure_fund","nxt":true,"listed_on":"1975-06-11","#,
-            r#""shares":"5846278608","base_price":"185600","halted":true,"#,
-            r#""administrative_issue":false,"warning":"investment_warning"}"#
+            r#""kind":"infrastructure_fund","nxt":true,"isin":null,"#,
+            r#""listed_on":"1975-06-11","shares":"5846278608","base_price":"185600","#,
+            r#""state":{"halted":true,"administrative_issue":false,"#,
+            r#""warning":"investment_warning"}}"#
         )
     );
     assert_eq!(
@@ -506,6 +506,7 @@ async fn kiwoom_symbol_13_a_base_price_of_zero_is_none() {
     let listed = one(with(samsung(), "lastPrice", json!("00000000"))).await;
 
     assert_eq!(listed.base_price, None);
+    assert!(listed.state.is_some());
 }
 
 #[tokio::test]
@@ -530,9 +531,10 @@ async fn kiwoom_symbol_14_a_halt_and_an_administrative_issue_are_read_from_both_
         let row = with(samsung(), "auditInfo", json!(audit));
         let listed = one(with(row, "state", json!(state))).await;
 
-        assert_eq!(listed.halted, halted, "{audit} / {state}");
+        let found = listed.state.unwrap();
+        assert_eq!(found.halted, halted, "{audit} / {state}");
         assert_eq!(
-            listed.administrative_issue, administrative_issue,
+            found.administrative_issue, administrative_issue,
             "{audit} / {state}"
         );
     }
@@ -554,14 +556,15 @@ async fn kiwoom_symbol_15_the_warning_follows_the_code() {
     for (code, warning) in cases {
         let listed = one(with(samsung(), "orderWarning", json!(code))).await;
 
-        assert_eq!(listed.warning, warning, "{code}");
+        assert_eq!(listed.state.unwrap().warning, warning, "{code}");
     }
 
     // A warning is reported for a halted symbol too, as measured.
     let row = with(samsung(), "auditInfo", json!("거래정지"));
     let listed = one(with(row, "orderWarning", json!("5"))).await;
-    assert!(listed.halted);
-    assert_eq!(listed.warning, Some(TradingWarning::InvestmentWarning));
+    let state = listed.state.unwrap();
+    assert!(state.halted);
+    assert_eq!(state.warning, Some(TradingWarning::InvestmentWarning));
 }
 
 #[tokio::test]

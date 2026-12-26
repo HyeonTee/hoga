@@ -36,17 +36,12 @@ async fn main() -> hoga_kiwoom::Result<()> {
     for (group, count) in counts {
         println!("  {group}: {count}");
     }
+    let states = || symbols.iter().filter_map(|listed| listed.state);
     println!(
         "  halted {}, administrative issues {}, with a warning {}, on NXT {}",
-        symbols.iter().filter(|listed| listed.halted).count(),
-        symbols
-            .iter()
-            .filter(|listed| listed.administrative_issue)
-            .count(),
-        symbols
-            .iter()
-            .filter(|listed| listed.warning.is_some())
-            .count(),
+        states().filter(|state| state.halted).count(),
+        states().filter(|state| state.administrative_issue).count(),
+        states().filter(|state| state.warning.is_some()).count(),
         symbols.iter().filter(|listed| listed.nxt).count(),
     );
 
@@ -56,17 +51,16 @@ async fn main() -> hoga_kiwoom::Result<()> {
             .filter(|listed| listed.name.contains(&wanted))
             .take(20)
         {
-            let price = listed
-                .base_price
-                .map_or_else(|| "-".to_owned(), |price| price.to_string());
+            let shown = |value: Option<String>| value.unwrap_or_else(|| "-".to_owned());
             println!(
-                "{} {} ({:?} {:?}) base price {price}, {} shares, listed {}",
+                "{} {} ({:?} {:?}) base price {}, {} shares, listed {}",
                 listed.symbol,
                 listed.name,
                 listed.listing,
                 listed.kind,
-                listed.shares,
-                listed.listed_on
+                shown(listed.base_price.map(|price| price.to_string())),
+                shown(listed.shares.map(|shares| shares.to_string())),
+                shown(listed.listed_on.map(|day| day.to_string())),
             );
         }
     }

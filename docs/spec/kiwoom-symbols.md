@@ -26,7 +26,7 @@ Does not cover:
 - Keeping the list. Each call asks again; the caller keeps the result.
 - Refusing an order for a halted symbol. hoga passes the order on and the broker refuses it.
 
-Following ADR-0002, `ListedSymbol`, `Listing` and `SecurityKind` live in `hoga-kiwoom` for now. They differ from those of `hoga-kis` where the brokers differ: Kiwoom sends no standard code and cannot tell as many kinds apart, and it sends the state of each symbol, which the files of KIS read so far do not.
+The types are the common types of `hoga-core` ([core-symbols](core-symbols.md)), which `hoga-kiwoom` re-exports (ADR-0002). They are filled where the brokers differ: Kiwoom sends no standard code, so `isin` is `None`, and cannot tell as many kinds apart; it sends the state of each symbol, which the files of KIS read so far do not, so `state` is always `Some`.
 
 ## Public API
 
@@ -35,31 +35,9 @@ impl<M: Mode> Kiwoom<M> {
     pub async fn symbols(&self) -> Result<Vec<ListedSymbol>>;
 }
 
-#[non_exhaustive]
-pub struct ListedSymbol {
-    pub symbol: Symbol,
-    pub name: String,
-    pub listing: Listing,
-    pub kind: SecurityKind,
-    pub nxt: bool,
-    pub listed_on: Date,
-    pub shares: Quantity,
-    pub base_price: Option<Price>,
-    pub halted: bool,
-    pub administrative_issue: bool,
-    pub warning: Option<TradingWarning>,
-}
-
-#[non_exhaustive]
-pub enum Listing { Kospi, Kosdaq, Konex }
-
-#[non_exhaustive]
-pub enum SecurityKind { Stock, Etf, Etn, Reit, InfrastructureFund, MutualFund, Other }
-
-#[non_exhaustive]
-pub enum TradingWarning {
-    EtfCaution, Liquidation, Overheated, InvestmentRisk, InvestmentWarning, Other,
-}
+// `ListedSymbol`, `SymbolState`, `Listing`, `SecurityKind` and `TradingWarning` are defined in
+// hoga-core (core-symbols) and re-exported. From Kiwoom, `listed_on`, `shares` and `state` are
+// always Some, and `isin` is always None.
 ```
 
 ## Requirements
@@ -84,16 +62,16 @@ pub enum TradingWarning {
   | `listed_on` | `regDay` | `YYYYMMDD`, a day on the calendar (ADR-0015) |
   | `shares` | `listCount` | Digits, with zeros on the left |
   | `base_price` | `lastPrice` | Digits, with zeros on the left (KIWOOM-SYMBOL-13) |
-  | `halted`, `administrative_issue` | `auditInfo`, `state` | KIWOOM-SYMBOL-14 |
-  | `warning` | `orderWarning` | KIWOOM-SYMBOL-15 |
+  | `state.halted`, `state.administrative_issue` | `auditInfo`, `state` | KIWOOM-SYMBOL-14 |
+  | `state.warning` | `orderWarning` | KIWOOM-SYMBOL-15 |
 
 - **KIWOOM-SYMBOL-8**: `kind` follows `marketCode`: `0`, `10` and `50` are `Stock`, `8` is `Etf`, `60`, `70` and `90` are `Etn`, `6` is `Reit`, `2` is `InfrastructureFund` and `4` is `MutualFund`. Any other code is `Other`.
 - **KIWOOM-SYMBOL-9**: The result holds the rows of KOSPI, then KOSDAQ, then KONEX, each in the order Kiwoom sent them, with `listing` set to the request they came from. The KOSPI request also returns the ETFs, ETNs, REITs and funds listed there, so they have the listing `Kospi`.
 - **KIWOOM-SYMBOL-10**: A row that cannot be read makes the call fail with a `Decode` error. The error names the market and the field at fault and contains nothing from the row.
-- **KIWOOM-SYMBOL-11**: `ListedSymbol` implements `serde::Serialize` as a map whose keys are its field names, in declaration order. `Listing`, `SecurityKind` and `TradingWarning` serialize as the snake_case name of the variant (`kospi`, `infrastructure_fund`, `investment_warning`). Symbols, dates and decimal values take the forms of [core-types](core-types.md).
+- **KIWOOM-SYMBOL-11**: `ListedSymbol` implements `serde::Serialize` as a map whose keys are its field names, in declaration order (CORE-SYMBOL-1), with `isin` as `null` and `state` as a map (CORE-SYMBOL-3). `Listing`, `SecurityKind` and `TradingWarning` serialize as the snake_case name of the variant (`kospi`, `infrastructure_fund`, `investment_warning`). Symbols, dates and decimal values take the forms of [core-types](core-types.md).
 - **KIWOOM-SYMBOL-13**: `base_price` is the value of `lastPrice`, which Kiwoom documents as the previous close and which equalled the base price of the quote (`Quote::base_price`) when measured. A value of zero is `None`: Kiwoom sends zero for a symbol it has no price for.
-- **KIWOOM-SYMBOL-14**: `state` is a list of labels separated by `|`, and `auditInfo` is one label. `halted` is true when `auditInfo` is `거래정지` or `state` has the label `거래정지`. `administrative_issue` is true when `auditInfo` is `관리종목` or `state` has the label `관리종목`. Each of the two fields shows only one of these states for a symbol that is in both, and they do not show the same one, so both are read. Labels hoga does not know are ignored.
-- **KIWOOM-SYMBOL-15**: `warning` follows `orderWarning`: `0` is `None`, `1` is `EtfCaution`, `2` is `Liquidation`, `3` is `Overheated`, `4` is `InvestmentRisk` and `5` is `InvestmentWarning`. Any other value is `Other`.
+- **KIWOOM-SYMBOL-14**: The field `state` of a row is a list of labels separated by `|`, and `auditInfo` is one label. `halted` is true when `auditInfo` is `거래정지` or `state` has the label `거래정지`. `administrative_issue` is true when `auditInfo` is `관리종목` or `state` has the label `관리종목`. Each of the two fields shows only one of these states for a symbol that is in both, and they do not show the same one, so both are read. Labels hoga does not know are ignored.
+- **KIWOOM-SYMBOL-15**: `state.warning` follows `orderWarning`: `0` is `None`, `1` is `EtfCaution`, `2` is `Liquidation`, `3` is `Overheated`, `4` is `InvestmentRisk` and `5` is `InvestmentWarning`. Any other value is `Other`.
 - **KIWOOM-SYMBOL-16**: A field that is not read (`upName`, `upSizeName`, `companyClassName`, `marketName`, `kind` and any field added later) may be missing or have any shape.
 - **KIWOOM-SYMBOL-17**: Nothing of the response is written to the log beyond what [kiwoom-http](kiwoom-http.md) writes for every request.
 

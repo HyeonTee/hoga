@@ -38,9 +38,10 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | 상장 시장 | Listing: the board a symbol is listed on, KOSPI, KOSDAQ or KONEX. Not the country-level market and not a venue | `Listing` |
 | 증권 종류 | Security kind: what a listed symbol is, such as a stock, an ETF or an ETN | `SecurityKind` |
 | 상장주식수 | Listed shares: how many shares of a symbol are listed | `ListedSymbol::shares` |
-| 거래정지 | Trading halt: the exchange has stopped trading in a symbol | `ListedSymbol::halted` |
-| 관리종목 | Administrative issue: a symbol the exchange has flagged as at risk of delisting | `ListedSymbol::administrative_issue` |
+| 거래정지 | Trading halt: the exchange has stopped trading in a symbol | `SymbolState::halted` |
+| 관리종목 | Administrative issue: a symbol the exchange has flagged as at risk of delisting | `SymbolState::administrative_issue` |
 | 투자유의 | Trading warning: a restriction the exchange has put on a symbol, such as investment warning (투자경고), investment risk (투자위험), short-term overheated (단기과열) or liquidation trading (정리매매) | `TradingWarning` |
+| 종목 상태 | Symbol state: whether a listed symbol is halted, an administrative issue or under a trading warning, reported together | `SymbolState` |
 | 한국거래소 | KRX, the Korea Exchange | `Venue::Krx` |
 | 대체거래소 | Alternative trading system: Nextrade (NXT) | `Venue::Nxt` |
 | 자동주문전송 | Smart order routing (SOR): the broker picks the venue for the order | `Routing::Smart` |
