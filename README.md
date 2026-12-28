@@ -56,7 +56,7 @@ These are the things that must be true when hoga reaches 1.0.
 
 - **Paper trading is the default.** Live order permission is expressed in the type, and code that places an order through a client without that permission does not compile.
 - A rate limiter tuned to each broker's rate limits is built in. Within one process, requests that use the same key share one limiter. hoga does not coordinate several processes that share a key; in that case the user must lower the limit configured for each process.
-- Access tokens are refreshed and cached automatically. The user must choose whether the token stays in memory only or is stored in a file, and the code does not compile without that choice. Kept in memory only, the token is issued again every time the process restarts and may hit the issuance limit. Stored in a file, a secret is left on disk. So neither is the default. The token file is created with permissions that let only its owner read it, and the app key and app secret are never stored.
+- Access tokens are refreshed and cached automatically. The user must choose whether the token stays in memory only or is stored in a file, and the code does not compile without that choice. Kept in memory only, the token is issued again every time the process restarts and may hit the issuance limit. Stored in a file, a secret is left on disk. So neither is the default. On Unix-like systems the token file is created with permissions that let only its owner read it (on Windows it gets the permissions of its directory), and the app key and app secret are never stored.
 - **Order requests are never retried automatically.** This prevents an order whose response was lost from going out twice. Only queries are retried, according to configuration. When an order fails, the error says whether the order was definitely not accepted, and the user decides whether to place it again.
 - **An order with an unknown outcome is distinguished from a rejected order.** An order whose response never arrived because of a timeout or a dropped connection is returned as an `OrderOutcomeUnknown` error, which means "the order may have gone out". hoga also provides a way to check through an order query whether that order was actually accepted.
 - App keys, app secrets, tokens and account numbers do not appear in logs or `Debug` output.
@@ -97,6 +97,13 @@ These are the things that must be true when hoga reaches 1.0.
 | Kiwoom Securities | REST, realtime, paper trading | v0.2 |
 | Toss Securities | REST, realtime | v0.3 |
 | LS Securities | REST, realtime | v0.4 |
+
+What has been checked against real servers:
+
+| Broker | Paper server | Live server |
+|---|---|---|
+| Korea Investment & Securities | Queries, orders, realtime | Queries, orders, realtime |
+| Kiwoom Securities | Queries, orders, realtime | Queries, realtime trades and order books. **Orders and order updates are not checked**: hoga's own checks never send a live order |
 
 hoga focuses on Korean stocks first. Overseas stocks and derivatives come after Korean stock support is stable.
 

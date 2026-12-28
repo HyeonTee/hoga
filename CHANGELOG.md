@@ -2,6 +2,10 @@
 
 Notable changes to the crates of this repository. The crates share one version number and follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change the public API.
 
+## Unreleased
+
+- `hoga-kis` and `hoga-kiwoom` require the exact version of `hoga-transport`, which makes no compatibility promise between releases
+
 ## 0.2.0 (2026-12-28)
 
 - `hoga-transport`, a new crate for what the broker crates share below their public API. It holds obtaining and refreshing access tokens and the HTTP transport (connections, timeouts, sending an order once, retries), which `hoga-kis` and `hoga-kiwoom` now take from it; nothing changes for users of those crates. It is not meant for use by programs and may break compatibility in any release

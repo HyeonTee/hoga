@@ -107,7 +107,7 @@ let trader: Kiwoom<LiveTrading> = Kiwoom::builder()
 
 - **Orders are sent once.** An order, amend or cancel is never resent. If the response is lost, the error says the outcome is unknown, and `find_orders` looks for the order in today's orders.
 - **Rate limits are built in.** Requests that share an app key share one limiter per API within the process.
-- **Tokens are cached** and refreshed before they expire; a token file is readable only by its owner.
+- **Tokens are cached** and refreshed before they expire; on Unix-like systems a token file is readable only by its owner (on Windows it gets the permissions of its directory).
 - **Secrets stay out of logs.** App keys, app secrets, tokens and account numbers do not appear in `Debug` output, errors or `tracing`.
 - **Money is decimal.** Prices, quantities and amounts are never floating point.
 
