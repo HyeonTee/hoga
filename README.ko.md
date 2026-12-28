@@ -4,7 +4,7 @@
 
 한국 증권사 Open API를 하나의 인터페이스로 다루는 비동기 Rust SDK입니다.
 
-> **상태: 초기 개발 단계.** crates.io에는 한국투자증권(KIS)을 다루는 v0.1(`hoga-kis`)이 올라가 있습니다. 키움증권, 공통 트레이트, 진입 크레이트 `hoga`, 테스트용 가짜 증권사(`hoga-test`)는 이 저장소에 구현되어 있고 v0.2로 배포할 예정입니다. 0.x 버전에서는 공개 API가 바뀔 수 있습니다.
+> **상태: 초기 개발 단계.** crates.io의 v0.2는 한국투자증권(KIS)과 키움증권을 다룹니다. 두 증권사가 같은 공통 트레이트를 구현하고, 진입 크레이트 `hoga`로 함께 쓰며, `hoga-test`의 가짜 증권사로 계좌 없이 테스트할 수 있습니다. 0.x 버전에서는 공개 API가 바뀔 수 있습니다.
 
 > **비공식 프로젝트입니다.** hoga는 어떤 증권사와도 제휴하거나 승인받지 않았습니다.
 
@@ -16,10 +16,10 @@
 
 ## 지금 되는 것
 
-`hoga-kis` 크레이트로 한국투자증권의 국내 주식을 모의투자와 실전 서버에서 다룹니다.
+한국투자증권(`hoga::kis`)과 키움증권(`hoga::kiwoom`)의 국내 주식을 다룹니다. 한국투자증권은 모의투자와 실전 서버에서 확인했습니다. 키움증권은 모의투자 서버에서 확인했고, 실전 서버에서는 조회와 실시간 체결·호가 수신을 확인했습니다.
 
 - 현재가, 호가, 일·주·월·년봉, 분봉 (KRX, NXT, 통합)
-- 잔고와 보유 종목, 매수 가능 금액, 개장일 조회
+- 잔고와 보유 종목, 매수 가능 금액, 개장일 조회(한국투자증권)
 - 상장 종목 목록 (종목 이름으로 코드 찾기)
 - 주문, 정정, 취소, 당일 주문 조회, 결과를 알 수 없는 주문 찾기
 - WebSocket 실시간 체결가, 호가, 주문 체결 통보 (자동 재연결)
@@ -28,17 +28,18 @@
 
 ```toml
 [dependencies]
-hoga-kis = "0.1"
+hoga = { version = "0.2", features = ["kis", "kiwoom"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 한국투자증권에서 발급받은 모의투자 앱 키를 환경 변수 `HOGA_KIS_PAPER_APP_KEY`, `HOGA_KIS_PAPER_APP_SECRET`에 넣습니다. hoga는 `.env` 파일을 읽지 않습니다.
 
 ```rust,no_run
-use hoga_kis::{AccountId, Kis, Order, Price, Quantity, Symbol, Update};
+use hoga::kis::Kis;
+use hoga::{AccountId, Order, Price, Quantity, Symbol, Update};
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> hoga_kis::Result<()> {
+async fn main() -> hoga::Result<()> {
     // 모의투자가 기본입니다. 타입은 Kis<Paper>
     let kis = Kis::builder()
         .credentials_from_env()?
@@ -74,8 +75,8 @@ async fn main() -> hoga_kis::Result<()> {
 실전 서버와 실전 주문은 명시적으로 허용해야 합니다. 주문 권한은 타입의 일부라서, 권한이 없는 클라이언트로 주문하는 코드는 컴파일되지 않습니다.
 
 ```rust,no_run
-# use hoga_kis::Kis;
-# async fn example() -> hoga_kis::Result<()> {
+# use hoga::kis::Kis;
+# async fn example() -> hoga::Result<()> {
 // HOGA_KIS_LIVE_APP_KEY, HOGA_KIS_LIVE_APP_SECRET을 읽습니다. 타입은 Kis<LiveTrading>
 let kis = Kis::builder()
     .live()
@@ -88,7 +89,7 @@ let kis = Kis::builder()
 # }
 ```
 
-기능별 실행 예제는 [`crates/hoga-kis/examples`](crates/hoga-kis/examples)에 있습니다.
+키움증권은 `hoga::kiwoom::Kiwoom::builder()`로 같은 방식으로 만들고, 앱 키가 계좌 하나에 묶여 있어 `kiwoom.place(&order)`처럼 계좌 핸들 없이 호출합니다. 기능별 실행 예제는 [`crates/hoga-kis/examples`](crates/hoga-kis/examples)와 [`crates/hoga-kiwoom/examples`](crates/hoga-kiwoom/examples)에 있습니다.
 
 ## 안전장치
 

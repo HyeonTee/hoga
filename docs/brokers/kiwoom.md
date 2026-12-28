@@ -279,11 +279,11 @@ Nothing in this document has been measured on the live server yet.
 | Statuses of an order update | `913` is one of `접수`, `체결`, `확인`, `취소`, `거부` | Official | 2026-12-24 |
 | The update of a rejected order (`919`), of a partial fill and of an order on NXT, and market time (`0s`) messages | Not observed | Unverified | |
 | Behaviour when the token expires or is replaced during a connection | | Unverified | |
-| Realtime data, order updates and orders on the live server | | Unverified | |
+| Order updates and orders on the live server | | Unverified | |
 
 ## Live server
 
-Measured on 2026-12-26 (a Saturday, with the market closed) with a live key through `Kiwoom<LiveReadOnly>`, queries only. No order, amend or cancel was sent. The account held at least one position and had placed no order that day. Every response below was read by the decoders written against the paper server.
+Measured on 2026-12-26 (a Saturday, with the market closed) and, for realtime data, on 2026-12-28 during the regular session, with a live key through `Kiwoom<LiveReadOnly>`, queries and realtime registrations only. No order, amend or cancel was sent. The account held at least one position and had placed no order that day. Every response below was read by the decoders written against the paper server.
 
 | Fact | Value | Confidence | Verified on |
 |---|---|---|---|
@@ -298,6 +298,7 @@ Measured on 2026-12-26 (a Saturday, with the market closed) with a live key thro
 | Buying power below the lower price limit | Refused, unlike on the paper server: HTTP 200, `return_code` `20`, `return_msg` `[2000](571198:매수가격이 하한가보다 낮습니다.)` (the buy price is below the lower price limit). 126,600, the lower limit of the quote at that moment, was refused too; the limit applied may be that of the next session (base 183,900), which would be 128,800 | Measured (live); the reason for 126,600 is an inference | 2026-12-26 |
 | Unknown symbol | The quote of `999999` came back with empty fields, as on paper. Buying power for it was refused with `return_code` `20` | Measured (live) | 2026-12-26 |
 | Realtime | Connecting to `wss://api.kiwoom.com:10000`, logging in with the token and registering trades, order books and order updates all succeeded. No data arrived in 5 seconds with the market closed | Measured (live) | 2026-12-26 |
+| Realtime data | In 20 seconds from 09:37 KST for `005930`: 231 consolidated trades (`_AL`; 106 from KRX and 125 from NXT, each with its venue and a buy or sell side), 96 KRX trades and 69 KRX order books of 10 levels a side. All were read by the decoders written against the paper server, with no error and no gap. No order update arrived, as the account placed no order | Measured (live) | 2026-12-28 |
 
 ## Differences from KIS that shape the common interface
 

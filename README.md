@@ -4,7 +4,7 @@ English | [한국어](README.ko.md)
 
 An async Rust SDK that puts the Open APIs of Korean brokers behind one interface.
 
-> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Kiwoom Securities, the common traits, the entry crate `hoga` and the fake broker for tests (`hoga-test`) are implemented in this repository and will be published as v0.2; what is on crates.io today is v0.1 (`hoga-kis`). Before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
+> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Kiwoom Securities is implemented the same way and checked against its paper server, and its queries and realtime market data against its live server. Both brokers implement the common traits, the crate `hoga` offers them together, and `hoga-test` has a fake broker for tests. This is v0.2 on crates.io. Before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
 
 > **This is an unofficial project.** hoga is not affiliated with or endorsed by any broker.
 
@@ -108,13 +108,22 @@ hoga focuses on Korean stocks first. Overseas stocks and derivatives come after 
 
 ## Using it today
 
-In v0.1 you depend on `hoga-kis` directly. This code compiles against the current crate; the [crate's README](crates/hoga-kis/README.md) has more, and there is a runnable [example](crates/hoga-kis/examples) for every feature.
+Depend on `hoga` and turn on the brokers you use. Each broker is a module, and the common types and traits are at the root.
+
+```toml
+[dependencies]
+hoga = { version = "0.2", features = ["kis", "kiwoom"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+This code compiles against the current crates. The README of each broker crate ([KIS](crates/hoga-kis/README.md), [Kiwoom](crates/hoga-kiwoom/README.md)) has more, and each has a runnable example for every feature ([KIS](crates/hoga-kis/examples), [Kiwoom](crates/hoga-kiwoom/examples)).
 
 ```rust,no_run
-use hoga_kis::{Kis, Symbol, Update};
+use hoga::kis::Kis;
+use hoga::{Symbol, Update};
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> hoga_kis::Result<()> {
+async fn main() -> hoga::Result<()> {
     // Paper trading is the default. The type is Kis<Paper>
     let kis = Kis::builder()
         .credentials_from_env()?
@@ -144,8 +153,8 @@ async fn main() -> hoga_kis::Result<()> {
 Live orders must be allowed explicitly.
 
 ```rust,no_run
-# use hoga_kis::Kis;
-# async fn example() -> hoga_kis::Result<()> {
+# use hoga::kis::Kis;
+# async fn example() -> hoga::Result<()> {
 // The type is Kis<LiveTrading>
 let kis = Kis::builder()
     .live()
@@ -165,7 +174,7 @@ AI coding agents can read [`llms.txt`](llms.txt) for the rules that matter when 
 
 ## One interface
 
-The same strategy code runs against any broker through the common traits. This is in the repository and comes to crates.io with v0.2 (`hoga` with the features `kis` and `kiwoom`).
+The same strategy code runs against any broker through the common traits: pass it a `hoga::kis::KisAccount`, a `hoga::kiwoom::Kiwoom`, or a `Box<dyn hoga::DynBroker>` chosen at run time.
 
 ```rust,ignore
 use hoga::{MarketData, RealtimeMarketData, Symbol};
@@ -221,7 +230,7 @@ hoga is a Cargo workspace. The table shows the final shape; crates appear in roa
 | `hoga-toss` | Toss Securities implementation | v0.3 |
 | `hoga-ls` | LS Securities implementation | v0.4 |
 
-Foundation types that are already settled independently of any broker live in `hoga-core` from v0.1. The common traits and response types are not there from the start. Once Kiwoom Securities is implemented, the parts the two implementations share move up into `hoga-core`. In v0.1 you depend on `hoga-kis` directly, and `hoga-kis` re-exports the `hoga-core` types.
+Foundation types that are already settled independently of any broker live in `hoga-core` from v0.1. The common traits and response types are not there from the start. Once Kiwoom Securities is implemented, the parts the two implementations share move up into `hoga-core`. A program that uses one broker can depend on that broker's crate directly; it re-exports the `hoga-core` types.
 
 ## Design principles
 
@@ -237,7 +246,7 @@ Foundation types that are already settled independently of any broker live in `h
 
 1. REST: authentication, quote, candles, balance, orders (done)
 2. Realtime: trades, order book, order updates, reconnection (done)
-3. Documentation and examples, release on crates.io
+3. Documentation and examples, release on crates.io (done)
 
 **v0.2: Kiwoom Securities and the common interface**
 

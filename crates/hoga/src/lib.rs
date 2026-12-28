@@ -53,6 +53,13 @@
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+/// Compiles the code samples of the project's READMEs, so that they cannot drift from the API.
+/// The tests are built with both brokers on.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+#[doc = include_str!("../../../README.ko.md")]
+struct _Readmes;
+
 pub use hoga_core::realtime::{Gap, Subscription, Update, WhenFull};
 pub use hoga_core::{
     Account, AccountId, Amount, Balance, BoxFuture, Broker, BrokerError, BuyingPower, Candle,

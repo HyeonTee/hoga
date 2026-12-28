@@ -18,7 +18,7 @@ Domestic stocks, on the paper server and the live server:
 
 ```toml
 [dependencies]
-hoga-kis = "0.1"
+hoga-kis = "0.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

@@ -31,6 +31,11 @@
     )
 )]
 
+/// Compiles the code samples of the README, so that they cannot drift from the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct _Readme;
+
 mod account;
 mod buying_power;
 mod candle;

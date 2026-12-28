@@ -1,6 +1,6 @@
 [package]
 name = "hoga-transport"
-version = "0.1.1"
+version = "0.2.0"
 description = "What hoga's broker crates share below their public API: token refresh and the HTTP transport. Not meant for use by programs; it may break compatibility in any release."
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
-hoga-core = { path = "../hoga-core", version = "0.1.1" }
+hoga-core = { path = "../hoga-core", version = "0.2.0" }
 jiff = { version = "1", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

@@ -14,7 +14,7 @@ Domestic stocks:
 - Place, amend and cancel orders; today's orders; finding an order whose outcome is unknown
 - Realtime trades, order books and order updates over WebSocket, with reconnection
 
-Everything above is checked against the paper server, orders included. On the live server the queries and the realtime connection are checked; live orders and live order updates are not, since hoga's own checks never send a live order.
+Everything above is checked against the paper server, orders included. On the live server the queries and realtime trades and order books are checked; live orders and live order updates are not, since hoga's own checks never send a live order.
 
 ## Quick start
 
