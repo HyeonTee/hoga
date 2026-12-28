@@ -10,6 +10,18 @@ This directory records how broker Open APIs actually behave. Specs and ADRs rely
 4. Never record real account numbers, keys, tokens or balances.
 5. Values that can change, such as limits, are the basis for hoga's defaults. When such a value changes, update the related code with it.
 
+## Keeping the facts current
+
+A broker's official repository can change after a fact was read from it. `tools/watch_specs.py` compares each repository with the commit the facts were last read against and opens an issue labelled `spec-watch` when a part hoga relies on changed (ADR-0019). It runs every weekday morning.
+
+To handle such an issue:
+
+1. Read the change through the comparison link in the issue.
+2. Update the broker's document here, and the specs and code that rely on a changed fact. Measure on the paper server where the behaviour matters.
+3. Set the broker's `baseline` in `tools/spec_watch.json` to the commit that was read, and close the issue.
+
+When hoga starts to call another API of a broker, add it to the watch list in the same commit.
+
 ## Confidence levels
 
 | Label | Meaning |

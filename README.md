@@ -254,6 +254,11 @@ Foundation types that are already settled independently of any broker live in `h
 2. Common traits and response types extracted from the two implementations (`hoga-core`), entry-point crate (`hoga`) (done)
 3. Fake broker for testing (`hoga-test`) (done)
 
+**Keeping up with the brokers** (between releases)
+
+1. Watch the brokers' official repositories for changes to what hoga relies on (done)
+2. Regular checks against the paper trading servers
+
 **v0.3: Toss Securities**
 
 **v0.4: LS Securities**

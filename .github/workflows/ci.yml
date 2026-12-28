@@ -119,3 +119,4 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tools/check_spec_tests.py --strict
+      - run: python3 -m unittest discover -s tools

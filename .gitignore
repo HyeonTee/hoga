@@ -3,3 +3,6 @@
 .env
 .env.*
 .hoga/
+
+# Python bytecode of the tools
+__pycache__/

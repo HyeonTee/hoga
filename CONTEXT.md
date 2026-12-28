@@ -113,6 +113,7 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | Fake broker | A broker that exists only in memory, with one account and the prices a test gives it, for testing code written against the common interface (ADR-0016) | `FakeBroker` |
 | Broker-specific feature | A feature that is not in the common interface and is reachable only through the broker's own module | |
 | Broker facts | How a broker's API actually behaves, as recorded in `docs/brokers/` | |
+| Spec watch | The scheduled comparison of a broker's official repository with the commit the broker facts were last read against, which opens an issue when a part hoga relies on changed (ADR-0019) | |
 | Broker-implementation items | Items in `hoga-core` used only when implementing a broker crate. Not re-exported to users (ADR-0016) | `hoga_core::broker` |
 | Query and mutation | Requests that may be resent, and requests that must not be (orders, amends, cancels). A distinction made in the transport layer (ADR-0007) | `Query`, `Mutation` |
 | Retry policy | How many times and how far apart a query is resent | `RetryPolicy` |

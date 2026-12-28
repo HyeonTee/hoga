@@ -1,0 +1,32 @@
+name: Spec watch
+
+# Looks at the brokers' official repositories for changes to what hoga relies on, and opens
+# an issue when there is one (ADR-0019). The watch list is tools/spec_watch.json.
+on:
+  schedule:
+    # Monday to Friday 07:43 KST (Sunday to Thursday 22:43 UTC), before the market opens
+    - cron: "43 22 * * 0-4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spec-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Official repositories
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tools/watch_specs.py --issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

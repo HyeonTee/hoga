@@ -1,0 +1,77 @@
+{
+  "brokers": [
+    {
+      "name": "Korea Investment & Securities",
+      "facts": "docs/brokers/kis.md",
+      "repository": "koreainvestment/open-trading-api",
+      "baseline": "f098dc73cd418042d74f3c09c8dc6b80ee50f6a0",
+      "paths": [
+        "kis_devlp.yaml",
+        "examples_user/kis_auth.py",
+        "examples_llm/kis_auth.py",
+        "examples_llm/auth/auth_token",
+        "examples_llm/auth/auth_ws_token",
+        "examples_llm/domestic_stock/inquire_price",
+        "examples_llm/domestic_stock/inquire_asking_price_exp_ccn",
+        "examples_llm/domestic_stock/inquire_daily_itemchartprice",
+        "examples_llm/domestic_stock/inquire_time_dailychartprice",
+        "examples_llm/domestic_stock/inquire_balance",
+        "examples_llm/domestic_stock/inquire_psbl_order",
+        "examples_llm/domestic_stock/chk_holiday",
+        "examples_llm/domestic_stock/order_cash",
+        "examples_llm/domestic_stock/order_rvsecncl",
+        "examples_llm/domestic_stock/inquire_daily_ccld",
+        "examples_llm/domestic_stock/ccnl_krx",
+        "examples_llm/domestic_stock/ccnl_nxt",
+        "examples_llm/domestic_stock/ccnl_total",
+        "examples_llm/domestic_stock/asking_price_krx",
+        "examples_llm/domestic_stock/asking_price_nxt",
+        "examples_llm/domestic_stock/asking_price_total",
+        "examples_llm/domestic_stock/ccnl_notice",
+        "stocks_info/kis_kospi_code_mst.py",
+        "stocks_info/kis_kosdaq_code_mst.py",
+        "stocks_info/kis_konex_code_mst.py",
+        "stocks_info/종목마스터정보(코스피).h",
+        "stocks_info/종목마스터정보(코스닥).h",
+        "stocks_info/종목마스터정보(코넥스).h"
+      ]
+    },
+    {
+      "name": "Kiwoom Securities",
+      "facts": "docs/brokers/kiwoom.md",
+      "repository": "Kiwoom-Securities/Kiwoom-REST-API",
+      "baseline": "9234fda16a6631588e210a608cabf66186dc40ef",
+      "paths": [
+        ".env.example",
+        "kiwoom/core",
+        "kiwoom/realtime"
+      ],
+      "contract": {
+        "path": "kiwoom/_data/kiwoom_api_spec.json",
+        "apis": [
+          "au10001",
+          "ka00001",
+          "ka10001",
+          "ka10004",
+          "ka10080",
+          "ka10081",
+          "ka10082",
+          "ka10083",
+          "ka10094",
+          "ka10099",
+          "kt00004",
+          "kt00007",
+          "kt00011",
+          "kt00018",
+          "kt10000",
+          "kt10001",
+          "kt10002",
+          "kt10003",
+          "00",
+          "0B",
+          "0D"
+        ]
+      }
+    }
+  ]
+}
