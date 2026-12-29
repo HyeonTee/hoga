@@ -9,6 +9,7 @@ hoga is developed spec first (spec driven development): the spec is written befo
 | [`spec/`](spec/README.md) | Behaviour specs, one per feature | Written before the implementation, and updated in the same commit when behaviour changes |
 | [`brokers/`](brokers/README.md) | Verified facts about broker APIs | Added to with every verification |
 | [`../CONTEXT.md`](../CONTEXT.md) | Glossary | Whenever a term appears |
+| [`ko/guide.md`](ko/guide.md) | Getting-started guide in Korean | When the usage it covers changes, in the same commit |
 
 ## Where to write what
 

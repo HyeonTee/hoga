@@ -180,6 +180,8 @@ let viewer = kis.read_only();
 
 AI coding agents can read [`llms.txt`](llms.txt) for the rules that matter when writing code with hoga.
 
+A getting-started guide in Korean is at [`docs/ko/guide.md`](docs/ko/guide.md).
+
 ## One interface
 
 The same strategy code runs against any broker through the common traits: pass it a `hoga::kis::KisAccount`, a `hoga::kiwoom::Kiwoom`, or a `Box<dyn hoga::DynBroker>` chosen at run time.
