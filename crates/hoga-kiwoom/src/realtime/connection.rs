@@ -16,9 +16,8 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use hoga_core::jiff::civil::Date;
 use hoga_core::realtime::Publisher;
-use hoga_core::{
-    Error, ErrorKind, OrderBook, OrderUpdate, QuoteSource, Result, RetryPolicy, Symbol, Trade,
-};
+use hoga_core::{Error, ErrorKind, OrderBook, OrderUpdate, QuoteSource, Result, Symbol, Trade};
+use hoga_transport::realtime::{self, Break, Session};
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
@@ -31,7 +30,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::Gap;
 use super::wire::{self, Asked, Kind, Notice, Values};
-use crate::http::{TokenSource, duration_millis};
+use crate::http::TokenSource;
 use crate::kst;
 use hoga_transport::tokens::Clock;
 
@@ -121,6 +120,8 @@ impl AsyncWrite for Stream {
 }
 
 type Socket = WebSocketStream<Stream>;
+/// What the socket yields.
+type Received = std::result::Result<Message, tokio_tungstenite::tungstenite::Error>;
 
 /// Where the connection goes: a WebSocket address split into its parts.
 #[derive(Clone)]
@@ -319,16 +320,6 @@ enum Answer {
     Fatal(Error),
 }
 
-/// Why serving a connection stopped.
-enum Stop {
-    /// The connection was lost; reconnect.
-    Lost,
-    /// Every handle has been dropped.
-    Finished,
-    /// The connection must not be used any more.
-    Fatal(Error),
-}
-
 /// What an incoming frame turned out to be.
 enum Incoming {
     /// The answer to a registration or unregistration.
@@ -350,7 +341,6 @@ pub(crate) struct Task {
     timing: Timing,
     tokens: Arc<dyn TokenSource>,
     clock: Arc<dyn Clock>,
-    commands: mpsc::UnboundedReceiver<Command>,
     status: Arc<Status>,
     /// The alive subscriptions, in the order they were made.
     held: Vec<Held>,
@@ -483,7 +473,6 @@ impl Task {
         timing: Timing,
         tokens: Arc<dyn TokenSource>,
         clock: Arc<dyn Clock>,
-        commands: mpsc::UnboundedReceiver<Command>,
         status: Arc<Status>,
     ) -> Self {
         let now = Instant::now();
@@ -493,7 +482,6 @@ impl Task {
             timing,
             tokens,
             clock,
-            commands,
             status,
             held: Vec::new(),
             routes: Routes::default(),
@@ -504,94 +492,17 @@ impl Task {
     }
 
     /// Runs until every handle is dropped or the connection ends for good.
-    pub(crate) async fn run(mut self, socket: Socket) {
-        let mut socket = Some(socket);
-        loop {
-            let mut current = match socket.take() {
-                Some(socket) => socket,
-                None => match self.reconnect().await {
-                    Ok(socket) => socket,
-                    Err(stop) => return self.finish(stop),
-                },
-            };
-            match self.serve(&mut current).await {
-                Stop::Lost => {
-                    tracing::warn!(
-                        items = self.routes.items(),
-                        "the realtime connection was lost; reconnecting"
-                    );
-                }
-                stop @ (Stop::Finished | Stop::Fatal(_)) => return self.finish(stop),
-            }
-        }
-    }
-
-    /// Ends every subscription (KIWOOM-RT-45, KIWOOM-RT-57).
-    fn finish(mut self, stop: Stop) {
-        if let Stop::Fatal(error) = &stop {
-            tracing::error!(kind = ?error.kind(), "the realtime connection ended");
-            let _ = self.status.fatal.set(error.clone());
-        }
-        // Calls that are waiting to subscribe fail with the same error.
-        self.commands.close();
-        while let Ok(command) = self.commands.try_recv() {
-            if let (Command::Subscribe { reply, .. }, Stop::Fatal(error)) = (command, &stop) {
-                let _ = reply.send(Err(error.clone()));
-            }
-        }
-        for held in self.held.drain(..) {
-            match &stop {
-                Stop::Fatal(error) => held.sink.fail(error.clone()),
-                Stop::Lost | Stop::Finished => held.sink.end(),
-            }
-        }
-        self.routes.clear();
-        self.status.subscribed.store(0, Ordering::Relaxed);
-    }
-
-    /// Serves one connection until it is lost.
-    async fn serve(&mut self, socket: &mut Socket) -> Stop {
-        loop {
-            tokio::select! {
-                biased;
-                command = self.commands.recv() => match command {
-                    None => return Stop::Finished,
-                    Some(Command::Unsubscribe { id }) => self.unsubscribe(true, id),
-                    Some(Command::Subscribe { id, items, sink, reply }) => {
-                        let held = Held { id, items, sink };
-                        if let Err(stop) = self.subscribe(socket, held, reply).await {
-                            return stop;
-                        }
-                    }
-                },
-                () = tokio::time::sleep_until(self.remove_at), if !self.removals.is_empty() => {
-                    if !self.remove_next(socket).await {
-                        return Stop::Lost;
-                    }
-                }
-                frame = tokio::time::timeout(self.timing.idle, socket.next()) => {
-                    let Ok(frame) = frame else {
-                        tracing::warn!(
-                            idle_ms = duration_millis(self.timing.idle),
-                            "nothing arrived on the realtime connection"
-                        );
-                        return Stop::Lost;
-                    };
-                    match self.incoming(socket, frame).await {
-                        Ok(Incoming::Answer { to, code }) => {
-                            // The answer to an unregistration, or to nothing we are waiting for.
-                            if code == Some(0) {
-                                tracing::debug!(?to, "realtime control answer");
-                            } else {
-                                tracing::warn!(?to, code, "a realtime request was refused");
-                            }
-                        }
-                        Ok(Incoming::Handled) => {}
-                        Err(stop) => return stop,
-                    }
-                }
-            }
-        }
+    pub(crate) fn run(
+        self,
+        socket: Socket,
+        commands: mpsc::UnboundedReceiver<Command>,
+    ) -> impl Future<Output = ()> + Send {
+        let timing = realtime::Timing {
+            idle: self.timing.idle,
+            backoff: self.timing.backoff,
+            backoff_max: self.timing.backoff_max,
+        };
+        realtime::run(self, socket, commands, timing)
     }
 
     /// Handles a new subscription (KIWOOM-RT-13 to 17).
@@ -600,7 +511,7 @@ impl Task {
         socket: &mut Socket,
         held: Held,
         reply: oneshot::Sender<Result<()>>,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), Break> {
         if let Err(error) = self.admit(&held) {
             let _ = reply.send(Err(error));
             return Ok(());
@@ -639,9 +550,9 @@ impl Task {
             Answer::Refused(code) => (refused(code), None),
             Answer::Lost => (
                 transport("the realtime connection was lost before the registration was answered"),
-                Some(Stop::Lost),
+                Some(Break::Lost),
             ),
-            Answer::Fatal(error) => (error.clone(), Some(Stop::Fatal(error))),
+            Answer::Fatal(error) => (error.clone(), Some(Break::Fatal(error))),
         };
         // Kiwoom registers all of a message or none of it, so there is nothing to take back
         // on the server (KIWOOM-RT-15).
@@ -732,8 +643,8 @@ impl Task {
             };
             match self.incoming(socket, frame).await {
                 Ok(_) => {}
-                Err(Stop::Fatal(error)) => return Answer::Fatal(error),
-                Err(Stop::Lost | Stop::Finished) => return Answer::Lost,
+                Err(Break::Fatal(error)) => return Answer::Fatal(error),
+                Err(Break::Lost) => return Answer::Lost,
             }
         }
         if socket.send(Message::text(text)).await.is_err() {
@@ -757,8 +668,8 @@ impl Task {
                 }) => return Answer::Refused(code),
                 // The answer to an earlier unregistration, a keepalive or data.
                 Ok(Incoming::Answer { .. } | Incoming::Handled) => {}
-                Err(Stop::Fatal(error)) => return Answer::Fatal(error),
-                Err(Stop::Lost | Stop::Finished) => return Answer::Lost,
+                Err(Break::Fatal(error)) => return Answer::Fatal(error),
+                Err(Break::Lost) => return Answer::Lost,
             }
         }
     }
@@ -768,20 +679,20 @@ impl Task {
     async fn incoming(
         &mut self,
         socket: &mut Socket,
-        frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
-    ) -> Result<Incoming, Stop> {
+        frame: Option<Received>,
+    ) -> Result<Incoming, Break> {
         let message = match frame {
             Some(Ok(message)) => message,
-            Some(Err(_)) | None => return Err(Stop::Lost),
+            Some(Err(_)) | None => return Err(Break::Lost),
         };
         let text = match message {
             Message::Text(text) => text,
-            Message::Close(_) => return Err(Stop::Lost),
+            Message::Close(_) => return Err(Break::Lost),
             // The WebSocket library answers a ping by itself. Flush so the pong goes out now.
             Message::Ping(_) => {
                 return match socket.flush().await {
                     Ok(()) => Ok(Incoming::Handled),
-                    Err(_) => Err(Stop::Lost),
+                    Err(_) => Err(Break::Lost),
                 };
             }
             Message::Binary(_) | Message::Pong(_) | Message::Frame(_) => {
@@ -798,13 +709,13 @@ impl Task {
             Some(wire::Message::Ping) => {
                 // The keepalive is answered with the same text.
                 if socket.send(Message::text(text)).await.is_err() {
-                    return Err(Stop::Lost);
+                    return Err(Break::Lost);
                 }
             }
             Some(wire::Message::Answer { to, code, .. }) => {
                 return Ok(Incoming::Answer { to, code });
             }
-            Some(wire::Message::Notice(Notice::Replaced)) => return Err(Stop::Fatal(replaced())),
+            Some(wire::Message::Notice(Notice::Replaced)) => return Err(Break::Fatal(replaced())),
             Some(wire::Message::Notice(Notice::Other(code))) => {
                 tracing::warn!(code = code.as_deref(), "the realtime server sent a notice");
             }
@@ -855,82 +766,9 @@ impl Task {
         }
     }
 
-    /// Connects again, logs in and registers again, for as long as it takes (KIWOOM-RT-41 to
-    /// 44).
-    async fn reconnect(&mut self) -> Result<Socket, Stop> {
-        // The registrations of the old connection went with it.
-        self.removals.clear();
-        let backoff = RetryPolicy::default()
-            .with_base_delay(self.timing.backoff)
-            .with_max_delay(self.timing.backoff_max);
-        let mut failures = 0_u32;
-        loop {
-            if failures > 0 {
-                let delay = backoff.delay(failures);
-                tracing::warn!(
-                    failures,
-                    delay_ms = duration_millis(delay),
-                    "could not restore the realtime connection; trying again"
-                );
-                self.idle(delay).await?;
-            }
-            failures = failures.saturating_add(1);
-            let Ok(mut socket) = open(&self.address, self.connect_timeout).await else {
-                continue;
-            };
-            match login(&mut socket, self.tokens.as_ref(), self.timing.answer).await {
-                Ok(()) => {}
-                Err(LoginFailure::TokenRejected) => {
-                    // The next attempt takes whatever token the client holds then
-                    // (KIWOOM-RT-44).
-                    tracing::warn!("the access token was rejected at the realtime login");
-                    continue;
-                }
-                Err(LoginFailure::Failed(error)) => {
-                    tracing::warn!(kind = ?error.kind(), "the realtime login failed");
-                    continue;
-                }
-            }
-            match self.resubscribe(&mut socket).await {
-                Ok(()) => {
-                    tracing::info!(
-                        items = self.routes.items(),
-                        "the realtime connection is restored"
-                    );
-                    return Ok(socket);
-                }
-                Err(Some(stop)) => return Err(stop),
-                Err(None) => {}
-            }
-        }
-    }
-
-    /// Waits between reconnect attempts while still answering the handles.
-    async fn idle(&mut self, delay: Duration) -> Result<(), Stop> {
-        let wake = tokio::time::sleep(delay);
-        tokio::pin!(wake);
-        loop {
-            tokio::select! {
-                biased;
-                command = self.commands.recv() => match command {
-                    None => return Err(Stop::Finished),
-                    Some(Command::Unsubscribe { id }) => self.unsubscribe(false, id),
-                    // A new subscription is not queued behind a connection that is down
-                    // (KIWOOM-RT-46).
-                    Some(Command::Subscribe { reply, .. }) => {
-                        let _ = reply.send(Err(transport(
-                            "the realtime connection is down; hoga is reconnecting",
-                        )));
-                    }
-                },
-                () = &mut wake => return Ok(()),
-            }
-        }
-    }
-
     /// Registers every alive subscription again on a new connection, in one message
-    /// (KIWOOM-RT-42). `Err(None)` means this attempt failed and another should be made.
-    async fn resubscribe(&mut self, socket: &mut Socket) -> Result<(), Option<Stop>> {
+    /// (KIWOOM-RT-42). [`Break::Lost`] means this attempt failed and another should be made.
+    async fn resubscribe(&mut self, socket: &mut Socket) -> Result<(), Break> {
         if self.held.is_empty() {
             return Ok(());
         }
@@ -946,7 +784,7 @@ impl Task {
                 }
                 Ok(())
             }
-            Answer::Refused(Some(TOO_MANY_REQUESTS)) | Answer::Lost => Err(None),
+            Answer::Refused(Some(TOO_MANY_REQUESTS)) | Answer::Lost => Err(Break::Lost),
             // Subscriptions Kiwoom no longer accepts end; the connection goes on
             // (KIWOOM-RT-43).
             Answer::Refused(code) => {
@@ -959,8 +797,119 @@ impl Task {
                 self.count();
                 Ok(())
             }
-            Answer::Fatal(error) => Err(Some(Stop::Fatal(error))),
+            Answer::Fatal(error) => Err(Break::Fatal(error)),
         }
+    }
+}
+
+/// The loop of `hoga-transport` drives the connection (TRANSPORT-RT); this is what it asks of
+/// Kiwoom's protocol.
+impl Session for Task {
+    type Socket = Socket;
+    type Frame = Received;
+    type Command = Command;
+
+    /// Connects again, logs in and registers again (KIWOOM-RT-41 to 44).
+    async fn connect(&mut self) -> Result<Socket, Break> {
+        let Ok(mut socket) = open(&self.address, self.connect_timeout).await else {
+            return Err(Break::Lost);
+        };
+        match login(&mut socket, self.tokens.as_ref(), self.timing.answer).await {
+            Ok(()) => {}
+            Err(LoginFailure::TokenRejected) => {
+                // The next attempt takes whatever token the client holds then
+                // (KIWOOM-RT-44).
+                tracing::warn!("the access token was rejected at the realtime login");
+                return Err(Break::Lost);
+            }
+            Err(LoginFailure::Failed(error)) => {
+                tracing::warn!(kind = ?error.kind(), "the realtime login failed");
+                return Err(Break::Lost);
+            }
+        }
+        self.resubscribe(&mut socket).await?;
+        Ok(socket)
+    }
+
+    async fn command(&mut self, socket: &mut Socket, command: Command) -> Result<(), Break> {
+        match command {
+            Command::Unsubscribe { id } => {
+                self.unsubscribe(true, id);
+                Ok(())
+            }
+            Command::Subscribe {
+                id,
+                items,
+                sink,
+                reply,
+            } => {
+                let held = Held { id, items, sink };
+                self.subscribe(socket, held, reply).await
+            }
+        }
+    }
+
+    async fn frame(&mut self, socket: &mut Socket, frame: Option<Received>) -> Result<(), Break> {
+        match self.incoming(socket, frame).await? {
+            // The answer to an unregistration, or to nothing we are waiting for.
+            Incoming::Answer { to, code } => {
+                if code == Some(0) {
+                    tracing::debug!(?to, "realtime control answer");
+                } else {
+                    tracing::warn!(?to, code, "a realtime request was refused");
+                }
+            }
+            Incoming::Handled => {}
+        }
+        Ok(())
+    }
+
+    /// The moment the unregistration that has waited longest may be sent (KIWOOM-RT-54).
+    fn wake_at(&self) -> Option<Instant> {
+        (!self.removals.is_empty()).then_some(self.remove_at)
+    }
+
+    async fn wake(&mut self, socket: &mut Socket) -> Result<(), Break> {
+        if self.remove_next(socket).await {
+            Ok(())
+        } else {
+            Err(Break::Lost)
+        }
+    }
+
+    /// The registrations of the old connection went with it.
+    fn lost(&mut self) {
+        self.removals.clear();
+    }
+
+    /// A new subscription is not queued behind a connection that is down (KIWOOM-RT-46), and
+    /// fails with the error that ended the connection (KIWOOM-RT-45).
+    fn refuse(&mut self, command: Command, reason: &Error) {
+        match command {
+            Command::Unsubscribe { id } => self.unsubscribe(false, id),
+            Command::Subscribe { reply, .. } => {
+                let _ = reply.send(Err(reason.clone()));
+            }
+        }
+    }
+
+    /// Ends every subscription (KIWOOM-RT-45, KIWOOM-RT-57).
+    fn end(&mut self, fatal: Option<&Error>) {
+        if let Some(error) = fatal {
+            let _ = self.status.fatal.set(error.clone());
+        }
+        for held in self.held.drain(..) {
+            match fatal {
+                Some(error) => held.sink.fail(error.clone()),
+                None => held.sink.end(),
+            }
+        }
+        self.routes.clear();
+        self.status.subscribed.store(0, Ordering::Relaxed);
+    }
+
+    fn subscribed(&self) -> usize {
+        self.routes.items()
     }
 }
 

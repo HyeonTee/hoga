@@ -101,3 +101,4 @@ What must be answered before implementation. This section must be empty when the
 | [core-market.md](core-market.md) | Implemented |
 | [transport-auth.md](transport-auth.md) | Implemented |
 | [transport-http.md](transport-http.md) | Implemented |
+| [transport-realtime.md](transport-realtime.md) | Implemented |

@@ -7,6 +7,8 @@
 //! - [`tokens`]: obtaining and refreshing access tokens (`docs/spec/transport-auth.md`).
 //! - [`http`]: the HTTP transport (`docs/spec/transport-http.md`).
 //! - [`limit`]: the interface between a request and the rate limiter.
+//! - [`realtime`]: the loop that keeps a realtime connection alive
+//!   (`docs/spec/transport-realtime.md`).
 
 #![cfg_attr(
     test,
@@ -20,6 +22,7 @@
 
 pub mod http;
 pub mod limit;
+pub mod realtime;
 #[cfg(test)]
 mod test_log;
 pub mod tokens;

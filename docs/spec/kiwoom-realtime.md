@@ -171,6 +171,8 @@ Unlike `hoga-kis`, there is no `allow_plaintext()` step: the connection is encry
 
 ### Keeping the connection
 
+The order of events here (commands, frames, the loss, the wait between attempts, the end) is that of the loop the broker crates share ([transport-realtime](transport-realtime.md)). These requirements state what a user of this broker sees.
+
 - **KIWOOM-RT-40**: The connection is lost when the socket reports an error or the end of the stream, when Kiwoom sends a close frame, or when no frame at all has arrived for 30 seconds. Kiwoom sends `PING` every 10 seconds, with or without data.
 - **KIWOOM-RT-41**: After a loss, hoga reconnects by itself. The first attempt is made at once; after a failed attempt the wait is 1 second, doubling up to 30 seconds, with up to 50% added at random (CORE-RETRY-3). Attempts continue until the connection is back or everything that uses it has been dropped.
 - **KIWOOM-RT-42**: On the new connection hoga logs in (KIWOOM-RT-4, with the token the client holds then) and registers every alive subscription again in one `REG` message, with one `data` element per subscription in the order they were made. When the answer has arrived, each subscription receives `Gap::Reconnected`. Entries are not replayed; what was sent while the connection was down is lost.

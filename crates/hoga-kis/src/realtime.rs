@@ -212,10 +212,9 @@ impl RealtimeBuilder<PlaintextAllowed> {
             self.timing,
             approver,
             key,
-            receiver,
             Arc::clone(&status),
         );
-        let task = runtime.spawn(task.run(socket)).abort_handle();
+        let task = runtime.spawn(task.run(socket, receiver)).abort_handle();
         tracing::info!(address = %shown, "the realtime connection is open");
         Ok(Realtime {
             shared: Arc::new(Shared {

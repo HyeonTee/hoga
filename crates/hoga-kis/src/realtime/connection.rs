@@ -13,9 +13,9 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use hoga_core::realtime::Publisher;
 use hoga_core::{
-    Error, ErrorKind, OrderBook, OrderUpdate, QuoteSource, Result, RetryPolicy, Secret, Symbol,
-    Trade,
+    Error, ErrorKind, OrderBook, OrderUpdate, QuoteSource, Result, Secret, Symbol, Trade,
 };
+use hoga_transport::realtime::{self, Break, Session};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -25,7 +25,6 @@ use tokio_tungstenite::tungstenite::Message;
 use super::Gap;
 use super::approval::Approver;
 use super::wire::{self, Action, Cipher, Control, Frame, Records};
-use crate::http::duration_millis;
 use crate::kst;
 
 /// The most subscriptions one connection carries (KIS-RT-16).
@@ -66,6 +65,8 @@ const KEY_IN_USE: &str = "OPSP8996";
 const WRONG_ID: &str = "OPSP0017";
 
 type Socket = WebSocketStream<TcpStream>;
+/// What the socket yields.
+type Received = std::result::Result<Message, tokio_tungstenite::tungstenite::Error>;
 
 /// Where the connection goes: a `ws://` address split into its parts.
 #[derive(Clone)]
@@ -213,16 +214,6 @@ enum Answer {
     Lost,
 }
 
-/// Why serving a connection stopped.
-enum Stop {
-    /// The connection was lost; reconnect.
-    Lost,
-    /// Every handle has been dropped.
-    Finished,
-    /// The connection must not be used any more.
-    Fatal(Error),
-}
-
 /// What an incoming frame turned out to be.
 enum Incoming {
     /// A control message other than the keepalive.
@@ -237,7 +228,6 @@ pub(crate) struct Task {
     timing: Timing,
     approver: Approver,
     key: Secret,
-    commands: mpsc::UnboundedReceiver<Command>,
     status: Arc<Status>,
     /// The alive subscriptions, in the order they were made.
     entries: Vec<Entry>,
@@ -271,7 +261,6 @@ impl Task {
         timing: Timing,
         approver: Approver,
         key: Secret,
-        commands: mpsc::UnboundedReceiver<Command>,
         status: Arc<Status>,
     ) -> Self {
         Self {
@@ -280,7 +269,6 @@ impl Task {
             timing,
             approver,
             key,
-            commands,
             status,
             entries: Vec::new(),
             routes: HashMap::new(),
@@ -288,88 +276,17 @@ impl Task {
     }
 
     /// Runs until every handle is dropped or the connection ends for good.
-    pub(crate) async fn run(mut self, socket: Socket) {
-        let mut socket = Some(socket);
-        loop {
-            let mut current = match socket.take() {
-                Some(socket) => socket,
-                None => match self.reconnect().await {
-                    Ok(socket) => socket,
-                    Err(stop) => return self.finish(stop),
-                },
-            };
-            match self.serve(&mut current).await {
-                Stop::Lost => {
-                    tracing::warn!(
-                        subscriptions = self.routes.len(),
-                        "the realtime connection was lost; reconnecting"
-                    );
-                }
-                stop @ (Stop::Finished | Stop::Fatal(_)) => return self.finish(stop),
-            }
-        }
-    }
-
-    /// Ends every subscription (KIS-RT-45, KIS-RT-57).
-    fn finish(mut self, stop: Stop) {
-        if let Stop::Fatal(error) = &stop {
-            tracing::error!(kind = ?error.kind(), "the realtime connection ended");
-            let _ = self.status.fatal.set(error.clone());
-        }
-        // Calls that are waiting to subscribe fail with the same error.
-        self.commands.close();
-        while let Ok(command) = self.commands.try_recv() {
-            if let (Command::Subscribe { reply, .. }, Stop::Fatal(error)) = (command, &stop) {
-                let _ = reply.send(Err(error.clone()));
-            }
-        }
-        for entry in self.entries.drain(..) {
-            match &stop {
-                Stop::Fatal(error) => entry.sink.fail(error.clone()),
-                Stop::Lost | Stop::Finished => entry.sink.end(),
-            }
-        }
-        self.routes.clear();
-        self.status.subscribed.store(0, Ordering::Relaxed);
-    }
-
-    /// Serves one connection until it is lost.
-    async fn serve(&mut self, socket: &mut Socket) -> Stop {
-        loop {
-            tokio::select! {
-                biased;
-                command = self.commands.recv() => match command {
-                    None => return Stop::Finished,
-                    Some(Command::Unsubscribe { id }) => self.unsubscribe(Some(socket), id).await,
-                    Some(Command::Subscribe { id, tr_id, keys, sink, reply }) => {
-                        let entry = Entry { id, tr_id, keys, sink, cipher: None };
-                        if let Err(stop) = self.subscribe(socket, entry, reply).await {
-                            return stop;
-                        }
-                    }
-                },
-                frame = tokio::time::timeout(self.timing.idle, socket.next()) => {
-                    let Ok(frame) = frame else {
-                        tracing::warn!(
-                            idle_ms = duration_millis(self.timing.idle),
-                            "nothing arrived on the realtime connection"
-                        );
-                        return Stop::Lost;
-                    };
-                    match self.incoming(socket, frame).await {
-                        Ok(Incoming::Control(control)) => {
-                            if control.code() == Some(KEY_IN_USE) {
-                                return Stop::Fatal(key_in_use());
-                            }
-                            // The answer to an unsubscription, or to nothing we are waiting for.
-                            tracing::debug!(code = control.code(), "realtime control message");
-                        }
-                        Ok(Incoming::Handled) => {}
-                        Err(stop) => return stop,
-                    }
-                }
-            }
-        }
+    pub(crate) fn run(
+        self,
+        socket: Socket,
+        commands: mpsc::UnboundedReceiver<Command>,
+    ) -> impl Future<Output = ()> + Send {
+        let timing = realtime::Timing {
+            idle: self.timing.idle,
+            backoff: self.timing.backoff,
+            backoff_max: self.timing.backoff_max,
+        };
+        realtime::run(self, socket, commands, timing)
     }
 
     /// Handles a new subscription (KIS-RT-14 to 17).
@@ -378,7 +295,7 @@ impl Task {
         socket: &mut Socket,
         entry: Entry,
         reply: oneshot::Sender<Result<()>>,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), Break> {
         if let Err(error) = self.admit(&entry) {
             let _ = reply.send(Err(error));
             return Ok(());
@@ -408,11 +325,11 @@ impl Task {
                         ErrorKind::Transport,
                         "the realtime connection was lost before the subscription was answered",
                     );
-                    outcome = Err((error, Some(Stop::Lost)));
+                    outcome = Err((error, Some(Break::Lost)));
                     break;
                 }
                 Answer::KeyInUse => {
-                    outcome = Err((key_in_use(), Some(Stop::Fatal(key_in_use()))));
+                    outcome = Err((key_in_use(), Some(Break::Fatal(key_in_use()))));
                     break;
                 }
             }
@@ -557,20 +474,20 @@ impl Task {
     async fn incoming(
         &mut self,
         socket: &mut Socket,
-        frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
-    ) -> Result<Incoming, Stop> {
+        frame: Option<Received>,
+    ) -> Result<Incoming, Break> {
         let message = match frame {
             Some(Ok(message)) => message,
-            Some(Err(_)) | None => return Err(Stop::Lost),
+            Some(Err(_)) | None => return Err(Break::Lost),
         };
         let text = match message {
             Message::Text(text) => text,
-            Message::Close(_) => return Err(Stop::Lost),
+            Message::Close(_) => return Err(Break::Lost),
             // The WebSocket library answers a ping by itself. Flush so the pong goes out now.
             Message::Ping(_) => {
                 return match socket.flush().await {
                     Ok(()) => Ok(Incoming::Handled),
-                    Err(_) => Err(Stop::Lost),
+                    Err(_) => Err(Break::Lost),
                 };
             }
             Message::Binary(_) | Message::Pong(_) | Message::Frame(_) => {
@@ -590,7 +507,7 @@ impl Task {
             // The keepalive is answered with the same text.
             return match socket.send(Message::text(text)).await {
                 Ok(()) => Ok(Incoming::Handled),
-                Err(_) => Err(Stop::Lost),
+                Err(_) => Err(Break::Lost),
             };
         }
         Ok(Incoming::Control(control))
@@ -670,67 +587,9 @@ impl Task {
         }
     }
 
-    /// Connects again and subscribes again, for as long as it takes (KIS-RT-41 to 44).
-    async fn reconnect(&mut self) -> Result<Socket, Stop> {
-        let backoff = RetryPolicy::default()
-            .with_base_delay(self.timing.backoff)
-            .with_max_delay(self.timing.backoff_max);
-        let mut failures = 0_u32;
-        loop {
-            if failures > 0 {
-                let delay = backoff.delay(failures);
-                tracing::warn!(
-                    failures,
-                    delay_ms = duration_millis(delay),
-                    "could not restore the realtime connection; trying again"
-                );
-                self.idle(delay).await?;
-            }
-            failures = failures.saturating_add(1);
-            let Ok(mut socket) = open(&self.address, self.connect_timeout).await else {
-                continue;
-            };
-            match self.resubscribe(&mut socket).await {
-                Ok(()) => {
-                    tracing::info!(
-                        subscriptions = self.routes.len(),
-                        "the realtime connection is restored"
-                    );
-                    return Ok(socket);
-                }
-                Err(Some(stop)) => return Err(stop),
-                Err(None) => {}
-            }
-        }
-    }
-
-    /// Waits between reconnect attempts while still answering the handles.
-    async fn idle(&mut self, delay: Duration) -> Result<(), Stop> {
-        let wake = tokio::time::sleep(delay);
-        tokio::pin!(wake);
-        loop {
-            tokio::select! {
-                biased;
-                command = self.commands.recv() => match command {
-                    None => return Err(Stop::Finished),
-                    Some(Command::Unsubscribe { id }) => self.unsubscribe(None, id).await,
-                    // A new subscription is not queued behind a connection that is down
-                    // (KIS-RT-46).
-                    Some(Command::Subscribe { reply, .. }) => {
-                        let _ = reply.send(Err(Error::new(
-                            ErrorKind::Transport,
-                            "the realtime connection is down; hoga is reconnecting",
-                        )));
-                    }
-                },
-                () = &mut wake => return Ok(()),
-            }
-        }
-    }
-
-    /// Subscribes every alive subscription again on a new connection. `Err(None)` means this
-    /// attempt failed and another should be made.
-    async fn resubscribe(&mut self, socket: &mut Socket) -> Result<(), Option<Stop>> {
+    /// Subscribes every alive subscription again on a new connection. [`Break::Lost`] means
+    /// this attempt failed and another should be made.
+    async fn resubscribe(&mut self, socket: &mut Socket) -> Result<(), Break> {
         let mut index = 0_usize;
         while let Some(entry) = self.entries.get(index) {
             let (id, tr_id, keys) = (entry.id, entry.tr_id, entry.keys.clone());
@@ -753,10 +612,10 @@ impl Task {
                                 tracing::warn!(kind = ?error.kind(), "could not issue a connection key");
                             }
                         }
-                        return Err(None);
+                        return Err(Break::Lost);
                     }
-                    Answer::KeyInUse => return Err(Some(Stop::Fatal(key_in_use()))),
-                    Answer::Lost => return Err(None),
+                    Answer::KeyInUse => return Err(Break::Fatal(key_in_use())),
+                    Answer::Lost => return Err(Break::Lost),
                 }
             }
             match refusal {
@@ -776,6 +635,94 @@ impl Task {
             }
         }
         Ok(())
+    }
+}
+
+/// The loop of `hoga-transport` drives the connection (TRANSPORT-RT); this is what it asks of
+/// KIS's protocol.
+impl Session for Task {
+    type Socket = Socket;
+    type Frame = Received;
+    type Command = Command;
+
+    /// Connects again and subscribes again (KIS-RT-41 to 44).
+    async fn connect(&mut self) -> Result<Socket, Break> {
+        let Ok(mut socket) = open(&self.address, self.connect_timeout).await else {
+            return Err(Break::Lost);
+        };
+        self.resubscribe(&mut socket).await?;
+        Ok(socket)
+    }
+
+    async fn command(&mut self, socket: &mut Socket, command: Command) -> Result<(), Break> {
+        match command {
+            Command::Unsubscribe { id } => {
+                self.unsubscribe(Some(socket), id).await;
+                Ok(())
+            }
+            Command::Subscribe {
+                id,
+                tr_id,
+                keys,
+                sink,
+                reply,
+            } => {
+                let entry = Entry {
+                    id,
+                    tr_id,
+                    keys,
+                    sink,
+                    cipher: None,
+                };
+                self.subscribe(socket, entry, reply).await
+            }
+        }
+    }
+
+    async fn frame(&mut self, socket: &mut Socket, frame: Option<Received>) -> Result<(), Break> {
+        match self.incoming(socket, frame).await? {
+            Incoming::Control(control) => {
+                if control.code() == Some(KEY_IN_USE) {
+                    return Err(Break::Fatal(key_in_use()));
+                }
+                // The answer to an unsubscription, or to nothing we are waiting for.
+                tracing::debug!(code = control.code(), "realtime control message");
+            }
+            Incoming::Handled => {}
+        }
+        Ok(())
+    }
+
+    /// A new subscription is not queued behind a connection that is down (KIS-RT-46), and
+    /// fails with the error that ended the connection (KIS-RT-45).
+    fn refuse(&mut self, command: Command, reason: &Error) {
+        match command {
+            Command::Unsubscribe { id } => {
+                self.forget(id);
+            }
+            Command::Subscribe { reply, .. } => {
+                let _ = reply.send(Err(reason.clone()));
+            }
+        }
+    }
+
+    /// Ends every subscription (KIS-RT-45, KIS-RT-57).
+    fn end(&mut self, fatal: Option<&Error>) {
+        if let Some(error) = fatal {
+            let _ = self.status.fatal.set(error.clone());
+        }
+        for entry in self.entries.drain(..) {
+            match fatal {
+                Some(error) => entry.sink.fail(error.clone()),
+                None => entry.sink.end(),
+            }
+        }
+        self.routes.clear();
+        self.status.subscribed.store(0, Ordering::Relaxed);
+    }
+
+    fn subscribed(&self) -> usize {
+        self.routes.len()
     }
 }
 

@@ -191,6 +191,8 @@ pub struct Trade {
 
 ### Keeping the connection
 
+The order of events here (commands, frames, the loss, the wait between attempts, the end) is that of the loop the broker crates share ([transport-realtime](transport-realtime.md)). These requirements state what a user of this broker sees.
+
 - **KIS-RT-40**: The connection is lost when the socket reports an error or the end of the stream, when KIS sends a close frame, or when no frame at all has arrived for 30 seconds. KIS sends `PINGPONG` about every 10 seconds on a connection with no data.
 - **KIS-RT-41**: After a loss, hoga reconnects by itself. The first attempt is made at once; after a failed attempt the wait is 1 second, doubling up to 30 seconds, with up to 50% added at random (CORE-RETRY-3). Attempts continue until the connection is back or everything that uses it has been dropped.
 - **KIS-RT-42**: On the new connection every alive subscription is subscribed again, in the order they were made. When the answers of a subscription have all arrived, it receives `Gap::Reconnected`. Records are not replayed; what was sent while the connection was down is lost.

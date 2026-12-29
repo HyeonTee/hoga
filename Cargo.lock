@@ -470,6 +470,7 @@ dependencies = [
 name = "hoga-transport"
 version = "0.2.1"
 dependencies = [
+ "futures-core",
  "hoga-core",
  "jiff",
  "reqwest",

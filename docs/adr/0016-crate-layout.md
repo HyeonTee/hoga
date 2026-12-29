@@ -25,6 +25,7 @@ Foundation types are built in `hoga-core` first (ADR-0002). That means several c
 - v0.1 has no common traits, so `hoga` is not released. v0.1 users depend on `hoga-kis` directly.
 - The crates in the workspace are released together under the same version number.
 - The code that `hoga-kis` and `hoga-kiwoom` turned out to share below the public API lives in `hoga-transport`. It is published because the broker crates depend on it, and a third-party broker implementation may use it, but it is not part of what users program against: broker crates and `hoga` do not re-export it, and it may break compatibility in any release. Its types do not appear in the public API of a broker crate.
+- Of a realtime connection, `hoga-transport` holds only the loop that keeps it alive: serving, noticing a loss, reconnecting with a growing wait, and ending (`docs/spec/transport-realtime.md`). Opening the socket, the broker's messages and the bookkeeping of subscriptions stay in each broker crate, because the brokers differ there: KIS and Kiwoom add and remove items, and Toss replaces the whole subscription. The loop sees the socket only as a stream of frames, so `hoga-transport` gains no WebSocket dependency.
 - `hoga-core` stays free of HTTP, TLS and WebSocket dependencies. What a common trait returns (for example the subscription type) lives in `hoga-core`; `hoga-transport` holds only what drives it.
 - Other implementation details are not split out into public crates. If a split becomes necessary, this ADR is amended.
 
