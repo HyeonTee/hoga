@@ -2,7 +2,7 @@
 
 Notable changes to the crates of this repository. The crates share one version number and follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change the public API.
 
-## Unreleased
+## 0.2.1 (2026-12-29)
 
 - Raw calls (ADR-0021): `raw_query` and `raw_mutation` on `Kis` and `Kiwoom` call a broker API hoga has no method for, with hoga's token, rate limiter, retries and error classification. New types `RawQuery`, `RawMutation` and `RawResponse` in both broker crates, and `RawPage` in `hoga-kiwoom`. Request bodies are `impl Serialize` and responses are read with `decode::<T: Deserialize>()` or `text()`. A mutation is sent exactly once and exists only in the modes that may order
 - `hoga-transport`: `Raw::body`, `Raw::sent_at` and `Transport::mutate_undecoded`
