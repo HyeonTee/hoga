@@ -450,6 +450,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hoga-server-check"
+version = "0.0.0"
+dependencies = [
+ "hoga",
+ "tokio",
+]
+
+[[package]]
 name = "hoga-test"
 version = "0.2.0"
 dependencies = [

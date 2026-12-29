@@ -36,7 +36,7 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME#v}"
           cargo metadata --no-deps --format-version 1 --locked \
-            | python3 -c 'import json,sys; tag=sys.argv[1]; bad=[p["name"]+" "+p["version"] for p in json.load(sys.stdin)["packages"] if p["version"]!=tag]; sys.exit("version does not match tag "+tag+": "+", ".join(bad) if bad else 0)' "$tag"
+            | python3 -c 'import json,sys; tag=sys.argv[1]; bad=[p["name"]+" "+p["version"] for p in json.load(sys.stdin)["packages"] if p["publish"]!=[] and p["version"]!=tag]; sys.exit("version does not match tag "+tag+": "+", ".join(bad) if bad else 0)' "$tag"
       # A release published by hand (needed the first time a crate name is used) still gets
       # its tag. Then there is nothing left to publish.
       - name: see whether this version is already on crates.io
@@ -46,6 +46,8 @@ jobs:
           import json, os, sys, urllib.error, urllib.request
           there, missing = [], []
           for package in json.load(sys.stdin)["packages"]:
+              if package["publish"] == []:
+                  continue  # a tool of this repository, never published
               name, version = package["name"], package["version"]
               url = f"https://crates.io/api/v1/crates/{name}/{version}"
               request = urllib.request.Request(url, headers={"User-Agent": "hoga-release-workflow"})

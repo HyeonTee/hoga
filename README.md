@@ -264,7 +264,7 @@ Foundation types that are already settled independently of any broker live in `h
 **Keeping up with the brokers** (between releases)
 
 1. Watch the brokers' official repositories for changes to what hoga relies on (done)
-2. Regular checks against the paper trading servers
+2. Daily checks against the paper trading servers, queries and realtime data (done)
 
 **v0.3: Toss Securities**
 

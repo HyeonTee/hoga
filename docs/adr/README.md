@@ -41,3 +41,4 @@ This directory records decisions that are hard to reverse, or that will later pr
 | [0017](0017-stream-trait-and-websocket-library.md) | Expose realtime data as `futures_core::Stream`, and keep the WebSocket library internal | Accepted |
 | [0018](0018-symbol-list-from-master-files.md) | Read the symbol list from the published files, behind a default feature | Accepted |
 | [0019](0019-watch-official-repositories.md) | Watch the brokers' official repositories for changes to what hoga relies on | Accepted |
+| [0020](0020-check-paper-servers-every-day.md) | Check the paper trading servers every weekday from one machine | Accepted |

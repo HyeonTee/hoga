@@ -22,6 +22,8 @@ To handle such an issue:
 
 When hoga starts to call another API of a broker, add it to the watch list in the same commit.
 
+The servers themselves are checked too: every weekday morning `tools/server-check` sends each query of the common interface to the paper trading servers and listens to realtime data, and a failure opens an issue labelled `server-check` (ADR-0020). When the cause is a change of the server, record the new behaviour here as `Measured` and fix the code that relied on the old one.
+
 ## Confidence levels
 
 | Label | Meaning |

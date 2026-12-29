@@ -1,0 +1,17 @@
+[package]
+name = "hoga-server-check"
+version = "0.0.0"
+description = "Checks that the brokers' paper trading servers still answer the way hoga reads them."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# A tool of this repository (ADR-0020), not a crate to depend on.
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hoga = { path = "../../crates/hoga", features = ["kis", "kiwoom"] }
+tokio = { version = "1", features = ["macros", "rt", "time"] }
