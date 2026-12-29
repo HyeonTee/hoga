@@ -121,6 +121,16 @@ impl Raw {
     pub(crate) fn next_page(&self) -> Option<&NextKey> {
         self.0.page().as_ref()
     }
+
+    /// The body as Kiwoom Securities sent it (TRANSPORT-HTTP-73).
+    pub(crate) fn body(&self) -> &[u8] {
+        self.0.body()
+    }
+
+    /// When sending the mutation started (TRANSPORT-HTTP-58). Queries have none.
+    pub(crate) fn sent_at(&self) -> Option<Timestamp> {
+        self.0.sent_at()
+    }
 }
 
 /// Sends requests to Kiwoom Securities.
@@ -190,6 +200,17 @@ impl Transport {
             body: request.payload,
         };
         self.engine.mutate(mutation).await.map(Response::from)
+    }
+
+    /// Sends a mutation exactly once and returns the accepted response undecoded
+    /// (TRANSPORT-HTTP-74).
+    pub(crate) async fn mutate_raw(&self, request: Request<Mutation>) -> Result<Raw> {
+        let mutation = engine::Mutation {
+            path: request.path,
+            api: request.api_id,
+            body: request.payload,
+        };
+        self.engine.mutate_undecoded(mutation).await.map(Raw)
     }
 }
 

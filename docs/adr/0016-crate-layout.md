@@ -41,7 +41,7 @@ Foundation types are built in `hoga-core` first (ADR-0002). That means several c
 
 - From v0.2, most users depend on `hoga` alone. Users who want fewer dependencies depend on a broker crate directly.
 - A third-party broker implementation only needs to depend on `hoga-core`. It may also use `hoga-transport`, accepting that it can change in any release.
-- Because `hoga-transport` may break in any release, `hoga-kis` and `hoga-kiwoom` require its exact version (`=x.y.z`), and the crates are always released together under one version number. The 0.2.0 broker crates were published with a caret requirement, so `hoga-transport` stays compatible within 0.2.x.
+- Because `hoga-transport` may break in any release, `hoga-kis` and `hoga-kiwoom` require its exact version (`=x.y.z`), and the crates are always released together under one version number. The 0.2.0 broker crates were published with a caret requirement, so `hoga-transport` only gains items within 0.2.x and removes or changes none.
 - Breaking compatibility in `hoga-core` raises the major version of every broker crate with it.
 - One more crate is published and released with the others.
 - The names `hoga`, `hoga-core` and `hoga-kis` were reserved on crates.io on 2026-12-17 by publishing empty `0.0.0` versions. The real first release is `0.1.0`. The names of other broker crates are reserved when work on that broker starts.

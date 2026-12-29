@@ -204,6 +204,19 @@ impl<G> Raw<G> {
         &self.page
     }
 
+    /// The body as the broker sent it (TRANSPORT-HTTP-73). It can hold account data: the
+    /// caller decides where it goes.
+    #[must_use]
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+
+    /// When sending the mutation started (TRANSPORT-HTTP-58). Queries have none.
+    #[must_use]
+    pub const fn sent_at(&self) -> Option<Timestamp> {
+        self.sent_at
+    }
+
     /// Decodes the body into an owned value.
     ///
     /// # Errors
@@ -444,6 +457,20 @@ impl<P: Protocol> Transport<P> {
         }
     }
 
+    /// Sends a mutation exactly once and returns the accepted response without decoding it
+    /// (TRANSPORT-HTTP-74). Sending and failures are those of [`Transport::mutate`]; once this
+    /// returns a response, the broker has accepted the request.
+    ///
+    /// # Errors
+    ///
+    /// Every error says whether the order was not placed or whether that is unknown
+    /// (ADR-0007).
+    pub async fn mutate_undecoded(&self, mutation: Mutation) -> Result<Raw<P::Page>> {
+        self.mutate_raw(mutation)
+            .await
+            .map_err(MutationFailure::into_error)
+    }
+
     /// Sends a mutation exactly once (TRANSPORT-HTTP-43).
     ///
     /// If this future is dropped before sending, the request does not go out. If it is dropped
@@ -458,10 +485,7 @@ impl<P: Protocol> Transport<P> {
         &self,
         mutation: Mutation,
     ) -> Result<Response<T, P::Page>> {
-        let raw = self
-            .mutate_raw(mutation)
-            .await
-            .map_err(MutationFailure::into_error)?;
+        let raw = self.mutate_undecoded(mutation).await?;
         // The order was accepted, but the response could not be read (TRANSPORT-HTTP-47).
         let sent_at = raw.sent_at;
         raw.into_response().map_err(|error| {

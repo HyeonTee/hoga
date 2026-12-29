@@ -99,6 +99,28 @@ let trader: Kiwoom<LiveTrading> = Kiwoom::builder()
 # }
 ```
 
+## APIs hoga has no method for
+
+Kiwoom has many more APIs than hoga wraps. `raw_query` and `raw_mutation` call any of them with hoga's token, rate limiter, retries and error classification; the path, the API ID and the body come from Kiwoom's API guide, and you read the response into your own type.
+
+```rust,no_run
+# use hoga_kiwoom::{Kiwoom, RawQuery};
+# use serde::Serialize;
+#[derive(Serialize)]
+struct Body<'a> {
+    stk_cd: &'a str,
+}
+
+# async fn example(kiwoom: Kiwoom) -> hoga_kiwoom::Result<()> {
+let query = RawQuery::new("/api/dostk/stkinfo", "ka10002", &Body { stk_cd: "005930" })?;
+let response = kiwoom.raw_query(query).await?;
+println!("{}", response.text()?); // or response.decode::<YourType>()?
+# Ok(())
+# }
+```
+
+A query may be retried, so anything that changes the account must go through `raw_mutation`, which is sent exactly once and exists only on clients that may order. Every Kiwoom API is a `POST`, so hoga cannot tell the two apart for you: it refuses the order APIs it knows in `raw_query`, and the rest is your choice.
+
 ## One interface
 
 `Kiwoom` implements the common traits of hoga (`MarketData`, `Account`, `Trading`, and through its realtime connection `RealtimeMarketData` and `RealtimeOrders`), so code written against them runs on this client and on the client of any other broker. The crate [`hoga`](https://crates.io/crates/hoga) offers the brokers together, and [`hoga-test`](https://crates.io/crates/hoga-test) a fake broker for testing such code without an account.

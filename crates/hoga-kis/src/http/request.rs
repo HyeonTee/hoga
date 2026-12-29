@@ -50,6 +50,18 @@ pub(crate) struct Request<K: Kind> {
     pub(super) payload: K::Payload,
 }
 
+impl<K: Kind> Request<K> {
+    /// The path the request goes to.
+    pub(crate) fn path(&self) -> &'static str {
+        self.path
+    }
+
+    /// The `tr_id` of the request.
+    pub(crate) fn tr_id(&self) -> &'static str {
+        self.tr_id
+    }
+}
+
 impl Request<Query> {
     /// Creates a `GET` query.
     pub(crate) fn get(path: &'static str, tr_id: &'static str) -> Self {

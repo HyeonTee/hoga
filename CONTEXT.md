@@ -112,6 +112,7 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | Supported scope | What a client takes within a trait it implements: which quote sources, candle periods, routings and order types. Asked as a value before calling (ADR-0003) | `MarketDataSupport`, `TradingSupport` |
 | Fake broker | A broker that exists only in memory, with one account and the prices a test gives it, for testing code written against the common interface (ADR-0016) | `FakeBroker` |
 | Broker-specific feature | A feature that is not in the common interface and is reachable only through the broker's own module | |
+| Raw call | A call to a broker API hoga has no method for: the caller names the API and reads the response, hoga supplies the token, rate limiter, retries and error classification (ADR-0021) | `raw_query`, `raw_mutation` |
 | Broker facts | How a broker's API actually behaves, as recorded in `docs/brokers/` | |
 | Spec watch | The scheduled comparison of a broker's official repository with the commit the broker facts were last read against, which opens an issue when a part hoga relies on changed (ADR-0019) | |
 | Server check | The daily run of every query of the common interface, and of realtime data, against the brokers' paper trading servers, which opens an issue when one fails (ADR-0020) | |

@@ -1,6 +1,6 @@
 [package]
 name = "hoga"
-version = "0.2.0"
+version = "0.2.1"
 description = "Async Rust SDK that puts the Open APIs of Korean brokers behind one interface. Pick the brokers with features."
 edition.workspace = true
 rust-version.workspace = true
@@ -21,9 +21,9 @@ kis = ["dep:hoga-kis"]
 kiwoom = ["dep:hoga-kiwoom"]
 
 [dependencies]
-hoga-core = { path = "../hoga-core", version = "0.2.0" }
-hoga-kis = { path = "../hoga-kis", version = "0.2.0", optional = true }
-hoga-kiwoom = { path = "../hoga-kiwoom", version = "0.2.0", optional = true }
+hoga-core = { path = "../hoga-core", version = "0.2.1" }
+hoga-kis = { path = "../hoga-kis", version = "0.2.1", optional = true }
+hoga-kiwoom = { path = "../hoga-kiwoom", version = "0.2.1", optional = true }
 
 [dev-dependencies]
 # The tests and the examples in the documentation use both brokers.

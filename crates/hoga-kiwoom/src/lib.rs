@@ -49,6 +49,7 @@ mod order;
 mod order_book;
 mod portfolio;
 mod quote;
+mod raw;
 mod realtime;
 mod support;
 mod symbols;
@@ -71,6 +72,7 @@ pub use hoga_core::{
     TokenKey, TokenStore, Trade, Trading, TradingSupport, TradingWarning, Venue, WhenLimited, jiff,
     mode, rust_decimal,
 };
+pub use raw::{RawMutation, RawPage, RawQuery, RawResponse};
 pub use realtime::{Gap, Realtime, RealtimeBuilder, Subscription, Update, WhenFull};
 
 /// Types that represent the state of the builder.

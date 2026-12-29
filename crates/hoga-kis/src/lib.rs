@@ -54,6 +54,7 @@ mod order;
 mod order_book;
 mod portfolio;
 mod quote;
+mod raw;
 mod realtime;
 #[cfg(test)]
 mod serde_tests;
@@ -81,6 +82,7 @@ pub use hoga_core::{
     TokenKey, TokenStore, Trade, Trading, TradingSupport, TradingWarning, Venue, WhenLimited, jiff,
     mode, rust_decimal,
 };
+pub use raw::{RawMutation, RawQuery, RawResponse};
 pub use realtime::{Gap, KisOrders, Realtime, RealtimeBuilder, Subscription, Update, WhenFull};
 
 /// Types that represent the state of the builder.

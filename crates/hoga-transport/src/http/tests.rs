@@ -160,6 +160,10 @@ impl Transport {
     ) -> Result<Response<T, Option<String>>> {
         self.0.mutate(mutation).await
     }
+
+    async fn mutate_undecoded(&self, mutation: Mutation) -> Result<Raw<Option<String>>> {
+        self.0.mutate_undecoded(mutation).await
+    }
 }
 
 fn ok() -> Reply {
@@ -982,6 +986,51 @@ async fn transport_http_47_an_accepted_mutation_that_cannot_be_decoded_has_an_un
     assert_eq!(error.kind(), ErrorKind::OrderOutcomeUnknown);
     assert!(!error.order_definitely_not_placed());
     assert!(!format!("{error} {error:?}").contains("0000117"));
+}
+
+#[tokio::test]
+async fn transport_http_73_an_undecoded_response_gives_its_body_but_does_not_show_it() {
+    let server = start().await;
+    server.script([Reply::json(
+        200,
+        r#"{"status":"ok","output":{"n":"12345678-01"}}"#,
+    )]);
+
+    let raw = transport(&server).query_raw(quote()).await.unwrap();
+
+    assert_eq!(
+        raw.body(),
+        br#"{"status":"ok","output":{"n":"12345678-01"}}"#
+    );
+    assert_eq!(raw.sent_at(), None);
+    assert!(!format!("{raw:?}").contains("12345678"));
+}
+
+#[tokio::test]
+async fn transport_http_74_a_mutation_can_be_sent_without_decoding_its_response() {
+    let server = start().await;
+    server.script([
+        Reply::json(200, r#"{"anything":["at", "all"],"status":"ok"}"#),
+        Reply::json(400, r#"{"status":"error","code":"E1","message":"no"}"#),
+        Reply::Close,
+    ]);
+    let transport = transport(&server);
+    let before = hoga_core::jiff::Timestamp::now();
+
+    let accepted = transport.mutate_undecoded(order()).await.unwrap();
+    let rejected = transport.mutate_undecoded(order()).await.unwrap_err();
+    let cut = transport.mutate_undecoded(order()).await.unwrap_err();
+
+    assert_eq!(
+        accepted.body(),
+        br#"{"anything":["at", "all"],"status":"ok"}"#
+    );
+    assert!(accepted.sent_at().unwrap() >= before);
+    assert!(rejected.order_definitely_not_placed());
+    assert_eq!(cut.kind(), ErrorKind::OrderOutcomeUnknown);
+    assert!(cut.order_sent_at().is_some());
+    // Each was sent once.
+    assert_eq!(server.requests().len(), 3);
 }
 
 #[tokio::test]

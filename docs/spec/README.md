@@ -63,6 +63,7 @@ What must be answered before implementation. This section must be empty when the
 | [kis-realtime.md](kis-realtime.md) | Draft |
 | [kis-buying-power.md](kis-buying-power.md) | Draft |
 | [kis-calendar.md](kis-calendar.md) | Draft |
+| [kis-raw.md](kis-raw.md) | Draft |
 | [kis-symbols.md](kis-symbols.md) | Draft |
 | [kis-serde.md](kis-serde.md) | Draft |
 | [core-types.md](core-types.md) | Draft |
@@ -83,6 +84,7 @@ What must be answered before implementation. This section must be empty when the
 | [kiwoom-client.md](kiwoom-client.md) | Draft |
 | [kiwoom-account.md](kiwoom-account.md) | Draft |
 | [kiwoom-traits.md](kiwoom-traits.md) | Draft |
+| [kiwoom-raw.md](kiwoom-raw.md) | Draft |
 | [kiwoom-quote.md](kiwoom-quote.md) | Draft |
 | [kiwoom-order-book.md](kiwoom-order-book.md) | Draft |
 | [kiwoom-candle.md](kiwoom-candle.md) | Draft |

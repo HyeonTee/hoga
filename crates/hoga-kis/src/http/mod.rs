@@ -85,6 +85,16 @@ impl Raw {
     pub(crate) fn has_next_page(&self) -> bool {
         matches!(self.0.page().as_deref(), Some("M" | "F"))
     }
+
+    /// The body as KIS sent it (TRANSPORT-HTTP-73).
+    pub(crate) fn body(&self) -> &[u8] {
+        self.0.body()
+    }
+
+    /// When sending the mutation started (TRANSPORT-HTTP-58). Queries have none.
+    pub(crate) fn sent_at(&self) -> Option<Timestamp> {
+        self.0.sent_at()
+    }
 }
 
 /// Sends requests to Korea Investment & Securities (KIS).
@@ -161,6 +171,17 @@ impl Transport {
             body: request.payload,
         };
         self.engine.mutate(mutation).await.map(Response::from)
+    }
+
+    /// Sends a mutation exactly once and returns the accepted response undecoded
+    /// (TRANSPORT-HTTP-74).
+    pub(crate) async fn mutate_raw(&self, request: Request<Mutation>) -> Result<Raw> {
+        let mutation = engine::Mutation {
+            path: request.path,
+            api: request.tr_id,
+            body: request.payload,
+        };
+        self.engine.mutate_undecoded(mutation).await.map(Raw)
     }
 }
 

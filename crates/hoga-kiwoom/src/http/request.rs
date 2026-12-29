@@ -58,6 +58,18 @@ pub(crate) struct Request<K: Kind> {
     pub(super) payload: K::Payload,
 }
 
+impl<K: Kind> Request<K> {
+    /// The path the request goes to.
+    pub(crate) fn path(&self) -> &'static str {
+        self.path
+    }
+
+    /// The API ID of the request.
+    pub(crate) fn api_id(&self) -> &'static str {
+        self.api_id
+    }
+}
+
 impl Request<Query> {
     /// Creates a query. The parameters are sent as a JSON body.
     pub(crate) fn query(

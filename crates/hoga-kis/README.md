@@ -97,6 +97,27 @@ let trader: Kis<LiveTrading> = Kis::builder()
 # }
 ```
 
+## APIs hoga has no method for
+
+KIS has many more APIs than hoga wraps. `raw_query` and `raw_mutation` call any of them with hoga's token, rate limiter, retries and error classification; the path, the `tr_id` and the parameters come from KIS's documentation, and you read the response into your own type.
+
+```rust,no_run
+# use hoga_kis::{Kis, RawQuery};
+# async fn example(kis: Kis) -> hoga_kis::Result<()> {
+let response = kis
+    .raw_query(
+        RawQuery::get("/uapi/domestic-stock/v1/quotations/inquire-member", "FHKST01010600")
+            .param("FID_COND_MRKT_DIV_CODE", "J")
+            .param("FID_INPUT_ISCD", "005930"),
+    )
+    .await?;
+println!("{}", response.text()?); // or response.decode::<YourType>()?
+# Ok(())
+# }
+```
+
+`raw_mutation` is for anything that changes the account, such as an order type hoga does not offer. It is sent exactly once and exists only on clients that may order.
+
 ## Safeguards
 
 - **Orders are sent once.** An order, amend or cancel is never resent. If the response is lost, the error says the outcome is unknown, and `find_orders` looks for the order in today's orders.

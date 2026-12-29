@@ -281,6 +281,20 @@ Nothing in this document has been measured on the live server yet.
 | Behaviour when the token expires or is replaced during a connection | | Unverified | |
 | Order updates and orders on the live server | | Unverified | |
 
+## Order APIs
+
+Every Kiwoom API is a `POST`, so the request does not tell an order from a query. These are the API IDs of the contract file (commit `9234fda`) that place, amend or cancel an order or request a currency exchange. hoga never sends them as a query, which may be retried (KIWOOM-RAW-8).
+
+| Group | API IDs | Path | Confidence | Verified on |
+|---|---|---|---|---|
+| Stock orders (buy, sell, amend, cancel) | `kt10000` to `kt10003` | `/api/dostk/ordr` | Official, Measured (paper) | 2026-12-23 |
+| Credit orders | `kt10006` to `kt10009` | `/api/dostk/crdordr` | Official | 2026-12-29 |
+| Gold spot orders | `kt50000` to `kt50003` | `/api/dostk/ordr` | Official | 2026-12-29 |
+| US stock orders | `ust20000` to `ust20003` | `/api/us/ordr` | Official | 2026-12-29 |
+| Currency exchange request | `ust31302` | `/api/us/exchange` | Official | 2026-12-29 |
+
+The other IDs that begin with `kt` or `ust` are account queries (`/api/dostk/acnt`, `/api/us/acnt`), the orderable quantity query `ust31490` and the exchange rate queries `ust31300` and `ust31301`.
+
 ## Live server
 
 Measured on 2026-12-26 (a Saturday, with the market closed) and, for realtime data, on 2026-12-28 during the regular session, with a live key through `Kiwoom<LiveReadOnly>`, queries and realtime registrations only. No order, amend or cancel was sent. The account held at least one position and had placed no order that day. Every response below was read by the decoders written against the paper server.

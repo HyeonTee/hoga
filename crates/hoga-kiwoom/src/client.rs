@@ -184,6 +184,11 @@ impl<M: OrdersAllowed> Kiwoom<M> {
     ) -> Result<Response<T>> {
         self.inner.transport.mutate(request).await
     }
+
+    /// Sends a mutation and returns the accepted response undecoded.
+    pub(crate) async fn mutate_raw(&self, request: Request<Mutation>) -> Result<Raw> {
+        self.inner.transport.mutate_raw(request).await
+    }
 }
 
 impl<M: Mode> Clone for Kiwoom<M> {
