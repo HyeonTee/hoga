@@ -9,7 +9,8 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-BUYING-1~9 |
+| Implemented | TOSS-BUYING-1~8 |
+| Not implemented | TOSS-BUYING-9 |
 
 The numbering is this spec's own.
 
@@ -20,7 +21,7 @@ Covers the amount of won an account can buy with. Toss Securities answers with o
 ## Public API
 
 ```rust
-impl<M: Mode> TossAccount<M> {
+impl<M: LiveMode> TossAccount<M> {
     /// The amount of won the account can buy with, without margin.
     pub async fn buying_power(&self, symbol: Symbol, order_type: OrderType) -> Result<BuyingPower>;
 }

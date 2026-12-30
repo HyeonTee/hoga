@@ -9,7 +9,8 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-PORTFOLIO-1~15 |
+| Implemented | TOSS-PORTFOLIO-1~14 |
+| Not implemented | TOSS-PORTFOLIO-15 |
 
 The numbering is this spec's own.
 
@@ -20,7 +21,7 @@ Covers the Korean stock positions of an account and the totals Toss Securities g
 ## Public API
 
 ```rust
-impl<M: Mode> TossAccount<M> {
+impl<M: LiveMode> TossAccount<M> {
     /// The Korean stock positions of the account and their totals.
     pub async fn portfolio(&self) -> Result<Portfolio>;
     /// How many shares of a symbol the account can sell now.
@@ -32,7 +33,7 @@ impl<M: Mode> TossAccount<M> {
 
 - **TOSS-PORTFOLIO-1**: Both methods are available in both modes. Their futures are `Send`.
 - **TOSS-PORTFOLIO-2**: `portfolio` sends `GET /api/v1/holdings` without a `symbol` parameter, as a query in the group `ASSET`, on the account of the handle (TOSS-HTTP-66). The response is one page.
-- **TOSS-PORTFOLIO-3**: The positions are the elements of `items` whose `marketCountry` is `KR`, in the order received. Elements of another country are left out (ADR-0022).
+- **TOSS-PORTFOLIO-3**: The positions are the elements of `items` whose `marketCountry` is `KR`, in the order received. Elements of another country are left out (ADR-0022). An element whose `marketCountry` is missing or is not a string is a `Decode` error.
 
   | `Position` field | Response field | Type |
   |---|---|---|
@@ -61,7 +62,7 @@ impl<M: Mode> TossAccount<M> {
 - **TOSS-PORTFOLIO-5**: The profit and loss are the amounts before selling costs (`amount`), not the ones after (`amountAfterCost`). `Position::profit_loss` documents that this depends on the broker.
 - **TOSS-PORTFOLIO-6**: A rate of the response is a ratio (`0.1077` is 10.77%). It is multiplied by 100 in decimal arithmetic to give the `Percent` (`10.77`).
 - **TOSS-PORTFOLIO-7**: If a field in the tables is missing, is not a string, or cannot be parsed as its type, the result is a `Decode` error. The error carries only the field's name, not its value. A partially filled result is not returned. A `KR` element whose `currency` is not `KRW` is a `Decode` error too.
-- **TOSS-PORTFOLIO-8**: Numbers are converted to decimal types without passing through floating point (ADR-0005). A quantity of a Korean position must be a whole number.
+- **TOSS-PORTFOLIO-8**: Numbers are converted to decimal types without passing through floating point (ADR-0005). Amounts and rates may be negative; prices and quantities may not. A quantity of a Korean position must be a whole number.
 - **TOSS-PORTFOLIO-9**: An account without positions returns totals of zero and no positions, not an error.
 - **TOSS-PORTFOLIO-10**: Fields not in the tables and unknown fields are ignored. An unknown `marketCountry` is left out like `US`.
 - **TOSS-PORTFOLIO-11**: `sellable_quantity` sends `GET /api/v1/sellable-quantity?symbol=<code>` as a query in the group `ORDER_INFO`, on the account of the handle, and returns `sellableQuantity`. A symbol that is not on the Korean market is an `Unsupported` error without a request.

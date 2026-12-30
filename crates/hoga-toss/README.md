@@ -15,9 +15,10 @@ This crate is being built. What exists now is the foundation the features stand 
 - The client and its builder, with the mode in the type: a read-only client cannot place an order because the code does not compile
 - Accounts: the list of accounts a client can use, and a handle for one of them
 - Market data for Korean stocks on the consolidated feed of KRX and NXT: the last price of one symbol or of up to 200 at once, price limits, the order book, daily and 1-minute candles, and the list of listed symbols
+- An account's Korean positions with their totals, the quantity of a symbol it can sell, and the won it can buy with
 - The HTTP layer: a rate limiter for each group of APIs, retries for queries, and orders that are never sent twice
 
-The portfolio, orders and realtime data come next. None of it has been checked against the server yet.
+Orders and realtime data come next. None of it has been checked against the server yet.
 
 ## Building a client
 

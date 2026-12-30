@@ -249,10 +249,6 @@ impl<M: LiveMode> TossAccount<M> {
     }
 
     /// Sends a query on this account (TOSS-ACCOUNT-10).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the features of an account come after the handle")
-    )]
     pub(crate) async fn query(&self, request: Request<Query>) -> Result<Raw> {
         self.toss.query(request.on_account(self.seq)).await
     }

@@ -7,7 +7,7 @@
 use std::str::FromStr;
 
 use hoga_core::rust_decimal::Decimal;
-use hoga_core::{Error, ErrorKind, Market, Price, Quantity, Result, Symbol};
+use hoga_core::{Amount, Error, ErrorKind, Market, Percent, Price, Quantity, Result, Symbol};
 use serde_json::Value;
 
 /// The response a field belongs to, named in errors.
@@ -44,6 +44,36 @@ impl Fields {
             .ok_or_else(|| self.unreadable(field))
     }
 
+    /// A price that need not be a whole number of won, such as an average purchase price: a
+    /// string in decimal notation that is not negative.
+    pub(crate) fn price(self, field: &'static str, value: Option<&Value>) -> Result<Price> {
+        value
+            .and_then(Value::as_str)
+            .and_then(decimal)
+            .and_then(|number| Price::new(number).ok())
+            .ok_or_else(|| self.unreadable(field))
+    }
+
+    /// An amount of money, which can be negative.
+    pub(crate) fn amount(self, field: &'static str, value: Option<&Value>) -> Result<Amount> {
+        value
+            .and_then(Value::as_str)
+            .and_then(signed)
+            .map(Amount::new)
+            .ok_or_else(|| self.unreadable(field))
+    }
+
+    /// A rate the broker writes as a ratio (`0.1077`), as a percentage (`10.77`). The
+    /// arithmetic is decimal.
+    pub(crate) fn ratio(self, field: &'static str, value: Option<&Value>) -> Result<Percent> {
+        value
+            .and_then(Value::as_str)
+            .and_then(signed)
+            .and_then(|ratio| ratio.checked_mul(Decimal::ONE_HUNDRED))
+            .map(|percent| Percent::new(percent.normalize()))
+            .ok_or_else(|| self.unreadable(field))
+    }
+
     /// Checks that the currency of an element is the won. Korean symbols are priced in it.
     pub(crate) fn expect_won(self, value: Option<&Value>) -> Result<()> {
         match value.and_then(Value::as_str) {
@@ -61,6 +91,14 @@ pub(crate) fn decimal(text: &str) -> Option<Decimal> {
     (digits(whole) && digits(fraction))
         .then(|| Decimal::from_str(text).ok())
         .flatten()
+}
+
+/// A number in plain decimal notation that may start with a minus sign.
+pub(crate) fn signed(text: &str) -> Option<Decimal> {
+    match text.strip_prefix('-') {
+        Some(rest) => decimal(rest).map(|number| -number),
+        None => decimal(text),
+    }
 }
 
 /// The code of a Korean symbol, as the queries take it. Symbols of other markets are refused
@@ -84,6 +122,41 @@ mod tests {
 
     fn won(text: &str) -> Result<Price> {
         FIELDS.won("lastPrice", Some(&Value::String(text.to_owned())))
+    }
+
+    #[test]
+    fn amounts_and_rates_can_be_negative() {
+        let text = |text: &str| Value::String(text.to_owned());
+
+        assert_eq!(
+            FIELDS.amount("amount", Some(&text("-700000"))).unwrap(),
+            Amount::new(Decimal::from(-700_000))
+        );
+        assert_eq!(
+            FIELDS.ratio("rate", Some(&text("0.1077"))).unwrap(),
+            Percent::new("10.77".parse().unwrap())
+        );
+        assert_eq!(
+            FIELDS.ratio("rate", Some(&text("-0.05"))).unwrap(),
+            Percent::new(Decimal::from(-5))
+        );
+        assert_eq!(
+            FIELDS
+                .price("averagePurchasePrice", Some(&text("65000.5")))
+                .unwrap(),
+            Price::new("65000.5".parse().unwrap()).unwrap()
+        );
+        for bad in ["", "-", "--1", "+1", "1e3", "- 1", "NaN"] {
+            assert!(FIELDS.amount("amount", Some(&text(bad))).is_err(), "{bad}");
+            assert!(FIELDS.ratio("rate", Some(&text(bad))).is_err(), "{bad}");
+        }
+        assert!(FIELDS.price("price", Some(&text("-1"))).is_err());
+        assert!(
+            FIELDS
+                .amount("amount", Some(&serde_json::json!(1)))
+                .is_err()
+        );
+        assert!(FIELDS.amount("amount", None).is_err());
     }
 
     #[test]
