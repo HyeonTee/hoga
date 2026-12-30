@@ -75,8 +75,7 @@ impl<M: LiveMode> Toss<M> {
         symbol: Symbol,
         source: impl Into<QuoteSource>,
     ) -> Result<OrderBook> {
-        let source = source.into();
-        consolidated(source)?;
+        consolidated(source.into())?;
         let code = korean_code(&symbol)?;
         let request = Request::get(
             Path::fixed(PATH),
@@ -84,24 +83,31 @@ impl<M: LiveMode> Toss<M> {
             vec![("symbol", code.to_owned())],
         );
         let raw = self.query(request).await?;
-        let wire = raw.result::<Wire>()?;
-        FIELDS.expect_won(wire.currency.as_ref())?;
-        Ok(OrderBook::new(
-            symbol,
-            source,
-            levels(&wire.asks)?,
-            levels(&wire.bids)?,
-        ))
+        raw.result::<Wire>()?.book(symbol)
     }
 }
 
 /// The fields read from the response. `timestamp` is not read (TOSS-BOOK-11).
 #[derive(Deserialize)]
-struct Wire {
+pub(crate) struct Wire {
     #[serde(default)]
     currency: Option<Value>,
     asks: Vec<WireLevel>,
     bids: Vec<WireLevel>,
+}
+
+impl Wire {
+    /// The order book of the consolidated feed. The REST query and the realtime frame have
+    /// the same shape (TOSS-RT-33).
+    pub(crate) fn book(&self, symbol: Symbol) -> Result<OrderBook> {
+        FIELDS.expect_won(self.currency.as_ref())?;
+        Ok(OrderBook::new(
+            symbol,
+            QuoteSource::Consolidated,
+            levels(&self.asks)?,
+            levels(&self.bids)?,
+        ))
+    }
 }
 
 /// One level, read leniently so that a wrong value is reported by field.

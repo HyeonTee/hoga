@@ -17,9 +17,10 @@ This crate is being built. What exists now is the foundation the features stand 
 - Market data for Korean stocks on the consolidated feed of KRX and NXT: the last price of one symbol or of up to 200 at once, price limits, the order book, daily and 1-minute candles, and the list of listed symbols
 - An account's Korean positions with their totals, the quantity of a symbol it can sell, and the won it can buy with
 - Orders for Korean stocks: placing limit and market orders for the day, amending the price, cancelling, today's orders, and the search for an order whose outcome is unknown. An order request is sent once and never again
+- Realtime data over one WebSocket connection: trades and order books of Korean stocks on the consolidated feed, and the order events of an account, with fills worked out from the difference between two events. The connection sends its own keepalive, reconnects and subscribes again, and tells every subscription when it did
 - The HTTP layer: a rate limiter for each group of APIs, retries for queries, and orders that are never sent twice
 
-Realtime data comes next. The order requests have been checked against a fake server only: Toss Securities has no paper trading, and the check against the live server comes before the release. None of it has been checked against the server yet.
+The traits of `hoga-core` come next. The order requests and the realtime connection have been checked against a fake server only: Toss Securities has no paper trading, and the check against the live server comes before the release. None of it has been checked against the server yet.
 
 ## Building a client
 

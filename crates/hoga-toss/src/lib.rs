@@ -15,10 +15,12 @@
 //! ([`TossAccount::buying_power`]). An account of a client with order permission places,
 //! amends and cancels orders ([`TossAccount::place`], [`TossAccount::amend`],
 //! [`TossAccount::cancel`]), and any account reads today's orders ([`TossAccount::orders`],
-//! [`TossAccount::find_orders`]). Realtime data is not in this version yet.
+//! [`TossAccount::find_orders`]). A realtime connection ([`Toss::realtime`], [`Realtime`])
+//! gives the trades and order books of symbols and the order events of an account
+//! ([`TossOrders`]).
 //!
-//! The order requests have been checked against a fake server only; Toss Securities has no
-//! paper trading.
+//! The order requests and the realtime connection have been checked against a fake server
+//! only; Toss Securities has no paper trading.
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
 //! re-exported here. Depending on this crate alone is enough.
@@ -56,6 +58,7 @@ mod order;
 mod order_book;
 mod portfolio;
 mod quote;
+mod realtime;
 mod symbols;
 #[cfg(test)]
 mod test_log;
@@ -67,13 +70,14 @@ pub use credentials::Credentials;
 pub use hoga_core::{
     AccountId, Amount, Balance, BoxFuture, BrokerError, BuyingPower, Candle, CandlePeriod, Error,
     ErrorKind, FileTokenStore, Level, ListedSymbol, Listing, LiveMode, LiveReadOnly, LiveTrading,
-    Market, MemoryTokenStore, MinuteCandle, Mode, Order, OrderBook, OrderBuilder, OrderKind,
-    OrderRecord, OrderRef, OrderType, OrdersAllowed, Percent, Portfolio, Position, Price, Priority,
-    Quantity, Quote, QuoteSource, RateLimit, RateLimiter, Result, RetryPolicy, Routing, Secret,
-    SecurityKind, Side, StoredToken, Symbol, SymbolState, TokenKey, TokenStore, TradingWarning,
-    Venue, WhenLimited, jiff, mode, rust_decimal,
+    Market, MemoryTokenStore, MinuteCandle, Mode, Order, OrderBook, OrderBuilder, OrderEvent,
+    OrderKind, OrderRecord, OrderRef, OrderType, OrderUpdate, OrdersAllowed, Percent, Portfolio,
+    Position, Price, Priority, Quantity, Quote, QuoteSource, RateLimit, RateLimiter, Result,
+    RetryPolicy, Routing, Secret, SecurityKind, Side, StoredToken, Symbol, SymbolState, TokenKey,
+    TokenStore, Trade, TradingWarning, Venue, WhenLimited, jiff, mode, rust_decimal,
 };
 pub use quote::PriceLimits;
+pub use realtime::{Gap, Realtime, RealtimeBuilder, Subscription, TossOrders, Update, WhenFull};
 
 /// Types that represent the state of the builder.
 ///

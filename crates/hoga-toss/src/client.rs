@@ -77,6 +77,8 @@ struct Inner {
     tokens: Tokens,
     token_key: TokenKey,
     base_url: BaseUrl,
+    /// What the realtime connection needs from this client.
+    realtime: Arc<crate::realtime::Seed>,
 }
 
 impl Toss<LiveReadOnly> {
@@ -170,6 +172,11 @@ impl Toss<LiveTrading> {
 }
 
 impl<M: LiveMode> Toss<M> {
+    /// What the realtime connection needs from this client.
+    pub(crate) fn realtime_seed(&self) -> Arc<crate::realtime::Seed> {
+        Arc::clone(&self.inner.realtime)
+    }
+
     /// Sends a query. The modules that implement features use it.
     pub(crate) async fn query(&self, request: Request<Query>) -> Result<Raw> {
         self.inner.transport.query(request).await
@@ -703,6 +710,10 @@ impl<M: LiveMode> TossBuilder<M, HasCredentials, HasTokenStore> {
             },
         )?;
         let transport = Transport::new(&config, Arc::new(tokens.clone()), Arc::new(limiter))?;
+        let realtime = Arc::new(crate::realtime::Seed {
+            connect_timeout: config.connect_timeout,
+            tokens: Arc::new(tokens.clone()),
+        });
 
         Ok(Toss {
             inner: Arc::new(Inner {
@@ -710,6 +721,7 @@ impl<M: LiveMode> TossBuilder<M, HasCredentials, HasTokenStore> {
                 tokens,
                 token_key,
                 base_url,
+                realtime,
             }),
             mode: PhantomData,
         })

@@ -470,14 +470,18 @@ dependencies = [
 name = "hoga-toss"
 version = "0.3.0"
 dependencies = [
+ "futures-util",
  "hoga-core",
  "hoga-transport",
  "jiff",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
  "url",

@@ -36,7 +36,7 @@ use tracing::{Span, field};
 
 use crate::account::AccountSeq;
 
-const USER_AGENT: &str = concat!("hoga-toss/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("hoga-toss/", env!("CARGO_PKG_VERSION"));
 const CONTENT_TYPE: &str = "application/json";
 
 /// The header that names the account a request is on (TOSS-HTTP-66).

@@ -9,8 +9,10 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-RT-1~8, 10~22, 30~39, 40~46, 50~53, 60~70 |
+| Implemented | TOSS-RT-1~8, 10~22, 30~39, 40~46, 50~53, 60~70 |
 | Not offered | US symbols, conditional order events |
+
+Nothing here has been checked against the server: every test runs against a fake WebSocket server. The implementations of `RealtimeMarketData` and `RealtimeOrders` are requirements of [toss-traits](toss-traits.md) and are not implemented yet.
 
 The numbering is this spec's own.
 
@@ -80,10 +82,10 @@ impl TossOrders {
 
 - **TOSS-RT-10**: `trades` and `order_books` use `QuoteSource::Consolidated`. Another source, or a symbol that is not on the Korean market, is an `Unsupported` error and nothing is sent. An empty slice or a repeated symbol is an `InvalidRequest` error.
 - **TOSS-RT-11**: hoga keeps the complete set of what is subscribed: for each of trades, order books and order events, the codes and the subscriptions that receive them. Two subscriptions to the same code share one item of the declaration.
-- **TOSS-RT-12**: A subscription sends one declaration: a JSON array with an `id` element hoga generates and, for each type that has codes, one element `{"type": …, "codes": […]}` with the types `trade:kr`, `orderbook:kr` and `personal:order`. The codes of `personal:order` are account sequences written as strings.
-- **TOSS-RT-13**: The call returns the subscription when the acknowledgement with the same `id` (`subscriptions`) arrives and lists every new item under `subscribed`.
+- **TOSS-RT-12**: A declaration is the whole set: a JSON array with an `id` element hoga generates and, for each type that has codes, one element `{"type": …, "codes": […]}` with the types `trade:kr`, `orderbook:kr` and `personal:order`. The codes of `personal:order` are account sequences written as strings. A declaration is sent when the set differs from the one the server holds, so a subscription whose items are all subscribed already sends nothing. An empty set is declared as `[]`, without an `id`.
+- **TOSS-RT-13**: The call returns the subscription when the acknowledgement with the same `id` (`subscriptions`) arrives and lists none of its items under `rejected`. hoga does not require the items to be listed under `subscribed`: whether the server lists items it held already is not known.
 - **TOSS-RT-14**: If the acknowledgement lists a new item under `rejected`, the call returns an error and the item is taken out of the set, so that later declarations do not repeat it. `stock-not-found` is `NotFound`, `account-not-found` is `NotFound`, `symbol-market-mismatch` is `InvalidRequest`, and another code is `Other`; the broker's code and message are kept. If only some of the new items were rejected, the call still fails, and the ones accepted are taken out with the next declaration.
-- **TOSS-RT-15**: If the answer is an `error` frame with the same `id`, the declaration was refused as a whole and the server kept the previous set. hoga restores its own set to match and returns the error: `too-many-topics` and `too-many` are `InvalidRequest`, `rate-limit-exceeded` is `RateLimited`, another code is `Other`.
+- **TOSS-RT-15**: If the answer is an `error` frame with the same `id`, the declaration was refused as a whole and the server kept the previous set. hoga restores its own set to match, by taking out the subscriptions that were waiting, and returns the error: `too-many-topics` and `too-many` are `InvalidRequest`, `rate-limit-exceeded` is `RateLimited`, another code is `Other`.
 - **TOSS-RT-16**: A subscription that would make the set larger than 100 items is an `InvalidRequest` error and nothing is sent.
 - **TOSS-RT-17**: Declarations are sent at least 200 ms apart (the limit is 5 a second). A declaration waits for the acknowledgement of the previous one; calls made meanwhile are merged into the next declaration and answered by its acknowledgement.
 - **TOSS-RT-18**: If no answer to a declaration arrives within 10 seconds, the connection is treated as lost (TRANSPORT-RT-6) and the calls waiting on it return a `Transport` error.
@@ -111,7 +113,7 @@ impl TossOrders {
 - **TOSS-RT-41**: If no frame of any kind arrives for 150 seconds, the connection is treated as lost (TRANSPORT-RT-4). A healthy connection answers every `PING` with a `pong`, so it is never silent that long.
 - **TOSS-RT-42**: A WebSocket ping is answered with a pong, and a close frame or the end of the stream is a loss of the connection.
 - **TOSS-RT-43**: The first reconnection attempt is made at once, then after 1 second, doubling up to 30 seconds, without a limit on attempts (TRANSPORT-RT-7).
-- **TOSS-RT-44**: A reconnection opens the socket with the client's current token (TOSS-RT-3, 5) and, if the set is not empty, sends one declaration of the whole set and waits for its acknowledgement. Items it rejects are taken out and their subscriptions end with the error of TOSS-RT-14.
+- **TOSS-RT-44**: A reconnection opens the socket with the client's current token (TOSS-RT-3, 5) and, if the set is not empty, sends one declaration of the whole set and waits for its acknowledgement. Items it rejects are taken out and their subscriptions end with the error of TOSS-RT-14; if that leaves items the server accepted for an ended subscription, a second declaration without them follows before the reconnection counts as made. If the declaration is refused as a whole or not answered, the attempt has failed and another is made (TOSS-RT-43).
 - **TOSS-RT-45**: After a reconnection every subscription receives `Gap::Reconnected` before its next update.
 - **TOSS-RT-46**: An opening refused with 403 ends the connection for good (`Break::Fatal`): the address is not allowed, and trying again does not change that. Every subscription ends with that error.
 
@@ -153,7 +155,7 @@ impl TossOrders {
 
 - **TOSS-RT-63**: An `event` this version does not know is counted as unreadable (TOSS-RT-34); the broker says its values may grow.
 - **TOSS-RT-64**: hoga keeps, for each order ID seen on the connection, the filled quantity and the filled amount of its last snapshot. A fill event reports the quantity filled since then and, as its price, the amount filled since then divided by that quantity (ADR-0022). An order not seen before starts from zero.
-- **TOSS-RT-65**: If the filled quantity did not grow, no `Filled` is delivered and the totals are kept. If the amount is missing or the division does not give a price that is exact to the won, the price is the snapshot's average fill price, and if that is missing too the event is counted as unreadable.
+- **TOSS-RT-65**: If the filled quantity did not grow, no `Filled` is delivered and the totals are kept. If the amount is missing or the division does not give a price that is exact to the won, the price is the snapshot's average fill price, and if that is missing too the event is counted as unreadable. A snapshot with nothing filled counts as an amount of zero, whether or not it has one.
 - **TOSS-RT-66**: The totals of an order are forgotten when it reaches a status that ends it (`FILLED`, `CANCELED`, `REJECTED`, `REPLACED`), and all of them when the connection is lost. After a reconnection a fill is therefore reported from zero again for an order hoga had seen; the `Gap::Reconnected` before it says that events were missed, and `filled_quantity` is the total.
 - **TOSS-RT-67**: Every snapshot of an order updates the kept totals, whatever its event.
 - **TOSS-RT-68**: At most 10,000 orders are remembered per connection. Beyond that the oldest is forgotten, and a later fill of it is reported from zero.
@@ -180,7 +182,7 @@ impl TossOrders {
 
 ## Verification
 
-A fake WebSocket server tests the declarations, the acknowledgements and the frames, with paused time for the keepalive and the limits. The loop itself is tested in `hoga-transport`.
+A fake WebSocket server tests the opening request and its refusals, the declarations, the acknowledgements and the frames, with the waits of the keepalive, the pace and the limits shortened. The loop itself is tested in `hoga-transport`.
 
 Against the live server, the example `toss_realtime` listens to trades and order books in read-only mode. Order events are observed during the user's order run (ADR-0022).
 
@@ -189,4 +191,4 @@ Against the live server, the example `toss_realtime` listens to trades and order
 - Whether a fill event is sent for every fill, and whether `FILL` follows a `PARTIAL_FILL` of the same quantity.
 - What the snapshot of `REPLACED` holds, and whether the new order of an amend announces itself with `PENDING`.
 - Whether `auth-revoked` is sent at once when a token is replaced.
-- Whether the acknowledgement lists items that were already subscribed.
+- Whether the acknowledgement lists items that were already subscribed (TOSS-RT-13 does not depend on it).

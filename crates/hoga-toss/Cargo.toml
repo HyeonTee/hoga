@@ -21,8 +21,12 @@ hoga-transport = { path = "../hoga-transport", version = "=0.3.0" }
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+tokio-rustls = { version = "0.26", default-features = false }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 url = "2"
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
 
