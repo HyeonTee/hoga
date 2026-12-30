@@ -184,8 +184,14 @@ fn core_order_7_a_reference_is_rebuilt_only_from_well_formed_numbers() {
         assert!(bad.is_empty() || !shown.contains(bad), "{shown}");
     }
     // Digits, as KIS and Kiwoom issue them, and an opaque token, as Toss Securities does.
-    let token = "0d5QIHjmtksbsmM-hBRAgP-ExI8iodGm9fAR5txelPfnMM8XQ_swoJdwL5RpGWMo";
-    for good in ["1", "12345678901234567890", token, "a".repeat(256).as_str()] {
+    let opaque = "an-order-id_that-is-not-a-number";
+    for good in [
+        "1",
+        "12345678901234567890",
+        opaque,
+        "a.b~c=d",
+        "a".repeat(256).as_str(),
+    ] {
         let order = OrderRef::new(samsung(), good, Routing::default()).unwrap();
         assert_eq!(order.number(), good);
     }
