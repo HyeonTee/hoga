@@ -14,9 +14,10 @@ This crate is being built. What exists now is the foundation the features stand 
 - The access token: issued, stored, refreshed and shared between clients of one client ID
 - The client and its builder, with the mode in the type: a read-only client cannot place an order because the code does not compile
 - Accounts: the list of accounts a client can use, and a handle for one of them
+- Market data for Korean stocks on the consolidated feed of KRX and NXT: the last price of one symbol or of up to 200 at once, price limits, the order book, daily and 1-minute candles, and the list of listed symbols
 - The HTTP layer: a rate limiter for each group of APIs, retries for queries, and orders that are never sent twice
 
-Market data, the portfolio, orders and realtime data for Korean stocks come next. None of it has been checked against the server yet.
+The portfolio, orders and realtime data come next. None of it has been checked against the server yet.
 
 ## Building a client
 
@@ -42,6 +43,34 @@ async fn main() -> hoga_toss::Result<()> {
     }
     Ok(())
 }
+```
+
+## Market data
+
+Toss Securities gives one feed, KRX and NXT merged, and no way to ask for one venue. Its price query returns the last price alone, so the other fields of a `Quote` are `None`.
+
+```rust,no_run
+use hoga_toss::jiff::civil::date;
+use hoga_toss::{CandlePeriod, Symbol, Toss};
+
+# async fn example(toss: Toss) -> hoga_toss::Result<()> {
+let samsung = Symbol::kr("005930")?;
+
+let quote = toss.quote(samsung).await?;
+let limits = toss.price_limits(samsung).await?;
+println!("{} (today {} to {})", quote.price, limits.lower, limits.upper);
+
+let book = toss.order_book(samsung).await?;
+if let Some(best) = book.asks.first() {
+    println!("best ask {} x {}", best.price, best.quantity);
+}
+
+let december = date(2026, 12, 1)..=date(2026, 12, 30);
+for candle in toss.candles(samsung, CandlePeriod::Day, december).await? {
+    println!("{} {}", candle.date, candle.close);
+}
+# Ok(())
+# }
 ```
 
 ## One token for each client ID

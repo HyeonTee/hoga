@@ -9,7 +9,8 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-QUOTE-1~16 |
+| Implemented | TOSS-QUOTE-1~15 |
+| Not implemented | TOSS-QUOTE-16 |
 
 The numbering is this spec's own.
 
@@ -31,7 +32,7 @@ The price query of Toss Securities returns the last price and its time and nothi
 ## Public API
 
 ```rust
-impl<M: Mode> Toss<M> {
+impl<M: LiveMode> Toss<M> {
     /// The last price on the consolidated feed.
     pub async fn quote(&self, symbol: Symbol) -> Result<Quote>;
     /// The same, naming the source. Only `QuoteSource::Consolidated` is supported.

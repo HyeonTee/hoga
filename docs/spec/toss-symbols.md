@@ -9,7 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-SYMBOL-1~16 |
+| Implemented | TOSS-SYMBOL-1~16 |
 
 The numbering is this spec's own.
 
@@ -22,7 +22,7 @@ Toss Securities has two queries. The list of a market gives the code, the name, 
 ## Public API
 
 ```rust
-impl<M: Mode> Toss<M> {
+impl<M: LiveMode> Toss<M> {
     /// Every active symbol on KOSPI and KOSDAQ that Toss Securities trades.
     pub async fn symbols(&self) -> Result<Vec<ListedSymbol>>;
 }
@@ -41,9 +41,9 @@ impl<M: Mode> Toss<M> {
 
 - **TOSS-SYMBOL-5**: From an element of a market's list `symbol` is read; from the details of the same symbol `name`, `isinCode`, `securityType`, `market`, `listDate`, `sharesOutstanding` and `koreanMarketDetail.nxtSupported`.
 - **TOSS-SYMBOL-6**: `listing` follows `market` of the details: `KOSPI` is `Kospi` and `KOSDAQ` is `Kosdaq`. Any other value is a `Decode` error; the symbol was listed under one of the two.
-- **TOSS-SYMBOL-7**: `kind` follows `securityType`: `STOCK` is `Stock`, `ETF` and `FOREIGN_ETF` are `Etf`, `ETN` is `Etn`, `REIT` is `Reit` and `INFRASTRUCTURE_FUND` is `InfrastructureFund`. Any other value, including `FOREIGN_STOCK`, `DEPOSITARY_RECEIPT` and `STOCK_WARRANTS`, is `Other`.
+- **TOSS-SYMBOL-7**: `kind` follows `securityType`: `STOCK` is `Stock`, `ETF` and `FOREIGN_ETF` are `Etf`, `ETN` is `Etn`, `REIT` is `Reit`, `INFRASTRUCTURE_FUND` is `InfrastructureFund`, `FOREIGN_STOCK` is `ForeignStock`, `DEPOSITARY_RECEIPT` is `DepositaryReceipt` and `STOCK_WARRANTS` is `Warrant`. Any other value is `Other`; the broker says its enumerations may grow.
 - **TOSS-SYMBOL-8**: `nxt` is `nxtSupported`. Details without `koreanMarketDetail` are a `Decode` error.
-- **TOSS-SYMBOL-9**: `isin` is `isinCode`, `listed_on` is `listDate` (`None` when `null`) and `shares` is `sharesOutstanding`. `base_price` is `None`.
+- **TOSS-SYMBOL-9**: `isin` is `isinCode`, `listed_on` is `listDate`, written as `YYYY-MM-DD` (`None` when `null`) and `shares` is `sharesOutstanding`. `base_price` is `None`.
 - **TOSS-SYMBOL-10**: `state` is `None`. The details say whether trading is suspended on KRX and whether the symbol is in liquidation trading, but not whether it is an administrative issue or carries a warning, and a `SymbolState` claims all of them.
 - **TOSS-SYMBOL-11**: The result holds the symbols of KOSPI, then KOSDAQ, each in the order of its list.
 - **TOSS-SYMBOL-12**: A symbol of a list whose details are missing from the response is left out of the result, and the number left out is recorded as a `tracing` warning. A list can change between the two queries.
@@ -61,7 +61,7 @@ impl<M: Mode> Toss<M> {
 
 ## Edge cases
 
-- **Duration**: About 2,700 symbols make 14 detail requests after the two lists. At the default intervals the call takes about four seconds. The broker recommends reading the list once a day.
+- **Duration**: About 2,700 symbols make 14 detail requests after the two lists. At the default intervals the call takes about four seconds: one second between the two lists and 200 ms between detail requests. The broker recommends reading the list once a day.
 - **Only what Toss Securities trades**: The list can be shorter than the exchange's.
 - **KONEX**: Whether `KR_ETC` holds KONEX symbols is not documented, so it is not read, and no symbol has `Listing::Konex`.
 - **Suspended symbols**: They are in the list. `state` does not say so (TOSS-SYMBOL-10); the details can be read with a raw call.
@@ -73,5 +73,4 @@ A fake server tests the requests, the batching and the decoding of the responses
 ## Open questions
 
 - What `KR_ETC` holds.
-- Whether foreign stocks and depositary receipts should be `Stock`, as the other brokers' lists may classify them.
 - Whether to offer the suspension flags through a method of `Toss`, or to make the parts of `SymbolState` optional.

@@ -9,7 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-CANDLE-1~20 |
+| Implemented | TOSS-CANDLE-1~8, 10~20 |
 | Not offered | Weekly, monthly and yearly candles, unadjusted prices, minute candles longer than 1 minute |
 
 The numbering is this spec's own.
@@ -23,7 +23,7 @@ Toss Securities has one candle query with two intervals, `1d` and `1m`. It retur
 ## Public API
 
 ```rust
-impl<M: Mode> Toss<M> {
+impl<M: LiveMode> Toss<M> {
     /// Consolidated daily candles whose date falls in `dates`, oldest first.
     pub async fn candles(&self, symbol: Symbol, period: CandlePeriod, dates: RangeInclusive<Date>) -> Result<Vec<Candle>>;
     pub async fn candles_on(&self, symbol: Symbol, source: impl Into<QuoteSource>, period: CandlePeriod, dates: RangeInclusive<Date>) -> Result<Vec<Candle>>;

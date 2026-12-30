@@ -9,7 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-BOOK-1~12 |
+| Implemented | TOSS-BOOK-1~12 |
 
 The numbering is this spec's own.
 
@@ -20,7 +20,7 @@ Covers the order book of one Korean symbol on the consolidated feed. It does not
 ## Public API
 
 ```rust
-impl<M: Mode> Toss<M> {
+impl<M: LiveMode> Toss<M> {
     /// The consolidated order book of KRX and NXT.
     pub async fn order_book(&self, symbol: Symbol) -> Result<OrderBook>;
     /// The same, naming the source. Only `QuoteSource::Consolidated` is supported.
