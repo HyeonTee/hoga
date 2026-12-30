@@ -29,7 +29,10 @@ impl<M: Mode> Kis<M> {
     ///
     /// let samsung = Symbol::kr("005930")?;
     /// let quote = kis.quote(samsung).await?;
-    /// println!("{samsung} last price {} ({}%)", quote.price, quote.change_rate);
+    /// println!("{samsung} last price {}", quote.price);
+    /// if let Some(rate) = quote.change_rate {
+    ///     println!("{rate}% from the previous close");
+    /// }
     /// # Ok(())
     /// # }
     /// ```
@@ -178,21 +181,19 @@ impl Wire<'_> {
             Some(_) => {}
         }
 
-        Ok(Quote::new(
-            symbol,
-            source,
-            field("stck_prpr", &output.stck_prpr)?,
-            field("prdy_vrss", &output.prdy_vrss)?,
-            field("prdy_ctrt", &output.prdy_ctrt)?,
-            field("stck_oprc", &output.stck_oprc)?,
-            field("stck_hgpr", &output.stck_hgpr)?,
-            field("stck_lwpr", &output.stck_lwpr)?,
-            field("stck_sdpr", &output.stck_sdpr)?,
-            field("stck_mxpr", &output.stck_mxpr)?,
-            field("stck_llam", &output.stck_llam)?,
-            field("acml_vol", &output.acml_vol)?,
+        Ok(
+            Quote::new(symbol, source, field("stck_prpr", &output.stck_prpr)?)
+                .with_change(field("prdy_vrss", &output.prdy_vrss)?)
+                .with_change_rate(field("prdy_ctrt", &output.prdy_ctrt)?)
+                .with_open(field("stck_oprc", &output.stck_oprc)?)
+                .with_high(field("stck_hgpr", &output.stck_hgpr)?)
+                .with_low(field("stck_lwpr", &output.stck_lwpr)?)
+                .with_base_price(field("stck_sdpr", &output.stck_sdpr)?)
+                .with_upper_limit(field("stck_mxpr", &output.stck_mxpr)?)
+                .with_lower_limit(field("stck_llam", &output.stck_llam)?)
+                .with_volume(field("acml_vol", &output.acml_vol)?)
+                .with_turnover(field("acml_tr_pbmn", &output.acml_tr_pbmn)?),
         )
-        .with_turnover(field("acml_tr_pbmn", &output.acml_tr_pbmn)?))
     }
 }
 

@@ -163,15 +163,15 @@ fn kiwoom_order_3_a_limit_price_must_be_above_zero_but_ticks_are_not_checked() {
 }
 
 #[test]
-fn kiwoom_order_4_orders_go_to_krx_unless_told_otherwise() {
+fn kiwoom_order_4_an_order_names_no_routing_unless_told_otherwise() {
     let order = limit_buy();
 
-    assert_eq!(order.routing(), Routing::Venue(Venue::Krx));
+    assert_eq!(order.routing(), None);
     assert_eq!(
         order.clone().on(Venue::Nxt).routing(),
-        Routing::Venue(Venue::Nxt)
+        Some(Routing::Venue(Venue::Nxt))
     );
-    assert_eq!(order.smart().routing(), Routing::Smart);
+    assert_eq!(order.smart().routing(), Some(Routing::Smart));
 }
 
 #[test]

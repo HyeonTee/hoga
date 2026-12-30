@@ -98,7 +98,7 @@ async fn show(account: &KisAccount<Paper>) -> hoga_kis::Result<()> {
             record.order.number(),
             record.kind,
             record.side,
-            record.name,
+            record.name.as_deref().unwrap_or(""),
             record.quantity,
             record.filled_quantity,
             record.remaining_quantity

@@ -44,7 +44,7 @@ impl<M: Mode> Kiwoom<M> {
     /// let nothing = Quantity::from(0_u32);
     /// for record in kiwoom.orders().await? {
     ///     if record.remaining_quantity > nothing {
-    ///         println!("{}: {} unfilled", record.name, record.remaining_quantity);
+    ///         println!("{}: {} unfilled", record.symbol, record.remaining_quantity);
     ///     }
     /// }
     /// # Ok(())
@@ -278,14 +278,14 @@ impl Row<'_> {
             original.map(str::to_owned),
             ordered_at,
             symbol,
-            required("stk_nm", &self.stk_nm)?.trim().to_owned(),
             side,
             FIELDS.plain("ord_qty", &self.ord_qty)?,
             nonzero(FIELDS.plain("ord_uv", &self.ord_uv)?).filter(|_| !market),
             FIELDS.plain("cntr_qty", &self.cntr_qty)?,
             nonzero(FIELDS.plain("cntr_uv", &self.cntr_uv)?),
             FIELDS.plain("ord_remnq", &self.ord_remnq)?,
-        ))
+        )
+        .with_name(required("stk_nm", &self.stk_nm)?.trim().to_owned()))
     }
 }
 

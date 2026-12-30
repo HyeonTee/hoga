@@ -425,11 +425,11 @@ async fn kis_portfolio_10_the_balance_is_read_from_the_first_summary() {
     let portfolio = portfolio_of([last(&[])]).await.unwrap();
 
     let amount = |value: i64| Amount::from(value);
-    assert_eq!(portfolio.balance.deposit, amount(10_000_000));
+    assert_eq!(portfolio.balance.deposit, Some(amount(10_000_000)));
     assert_eq!(portfolio.balance.purchase_amount, amount(1_057_500));
     assert_eq!(portfolio.balance.valuation, amount(1_084_800));
     assert_eq!(portfolio.balance.profit_loss, amount(27_300));
-    assert_eq!(portfolio.balance.total_assets, amount(10_359_400));
+    assert_eq!(portfolio.balance.total_assets, Some(amount(10_359_400)));
     assert_eq!(portfolio.balance.net_assets, Some(amount(10_359_400)));
     assert_eq!(portfolio.balance.settled_deposit, None);
 }
@@ -456,7 +456,10 @@ async fn kis_portfolio_10_the_summary_comes_from_the_first_page_that_has_one() {
 
     let portfolio = portfolio_of([first, second, third]).await.unwrap();
 
-    assert_eq!(portfolio.balance.deposit, Amount::from(10_000_000_i64));
+    assert_eq!(
+        portfolio.balance.deposit,
+        Some(Amount::from(10_000_000_i64))
+    );
 }
 
 #[tokio::test]
@@ -484,7 +487,7 @@ async fn kis_portfolio_11_positions_are_read_in_the_order_given() {
     assert_eq!(position.symbol, Symbol::kr("005930").unwrap());
     assert_eq!(position.name, "삼성전자");
     assert_eq!(position.quantity, Quantity::from(6_u32));
-    assert_eq!(position.orderable_quantity, Quantity::from(4_u32));
+    assert_eq!(position.orderable_quantity, Some(Quantity::from(4_u32)));
     assert_eq!(position.average_price, "176250".parse().unwrap());
     assert_eq!(position.purchase_amount, Amount::from(1_057_500_i64));
     assert_eq!(position.price, Price::from(180_800_u32));

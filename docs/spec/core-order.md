@@ -1,7 +1,7 @@
 # Common order types
 
 - Status: Implemented
-- Related ADRs: ADR-0002, ADR-0004, ADR-0005, ADR-0007, ADR-0011, ADR-0015
+- Related ADRs: ADR-0002, ADR-0004, ADR-0005, ADR-0007, ADR-0011, ADR-0015, ADR-0022
 - Related specs: [core-types](core-types.md), [core-market](core-market.md), [core-portfolio](core-portfolio.md)
 
 ## Scope
@@ -30,7 +30,7 @@ impl Order {
     pub const fn side(&self) -> Side;
     pub const fn quantity(&self) -> Quantity;
     pub const fn order_type(&self) -> OrderType;
-    pub const fn routing(&self) -> Routing;
+    pub const fn routing(&self) -> Option<Routing>;   // None: the broker's default routing
 }
 
 #[must_use]
@@ -65,7 +65,7 @@ pub struct OrderRecord {
     pub original: Option<String>,          // number of the order that was amended or cancelled
     pub ordered_at: Timestamp,
     pub symbol: Symbol,
-    pub name: String,
+    pub name: Option<String>,
     pub side: Side,
     pub quantity: Quantity,
     pub price: Option<Price>,              // none for a market order and for a cancel
@@ -78,8 +78,9 @@ pub struct OrderRecord {
 }
 
 impl OrderRecord {
-    pub const fn new(order, kind, original, ordered_at, symbol, name, side, quantity, price,
+    pub const fn new(order, kind, original, ordered_at, symbol, side, quantity, price,
                      filled_quantity, average_fill_price, remaining_quantity) -> Self;
+    pub fn with_name(self, name: String) -> Self;
     pub const fn with_filled_amount(self, filled_amount: Amount) -> Self;
     pub const fn with_canceled_quantity(self, canceled_quantity: Quantity) -> Self;
     pub const fn with_rejected_quantity(self, rejected_quantity: Quantity) -> Self;
@@ -93,19 +94,21 @@ pub struct OrderUpdate {
     pub symbol: Symbol,
     pub side: Side,
     pub order_quantity: Quantity,
-    pub time: Timestamp,
+    pub time: Option<Timestamp>,
     pub event: OrderEvent,
     pub account: Option<AccountId>,
     pub branch: Option<String>,
     pub open_quantity: Option<Quantity>,
+    pub filled_quantity: Option<Quantity>,   // filled so far, over the whole order
 }
 
 impl OrderUpdate {
-    pub const fn new(order_number, original, kind, symbol, side, order_quantity, time,
-                     event) -> Self;
+    pub const fn new(order_number, original, kind, symbol, side, order_quantity, event) -> Self;
+    pub const fn with_time(self, time: Timestamp) -> Self;
     pub fn with_account(self, account: AccountId) -> Self;
     pub fn with_branch(self, branch: String) -> Self;
     pub const fn with_open_quantity(self, open_quantity: Quantity) -> Self;
+    pub const fn with_filled_quantity(self, filled_quantity: Quantity) -> Self;
 }
 
 #[non_exhaustive]
@@ -127,7 +130,7 @@ pub enum OrderEvent {
 - **CORE-ORDER-1**: An order is built only by starting with `Order::buy` or `Order::sell` and finishing with `limit` or `market`. `OrderBuilder` is not an order, so code that passes one where an `Order` is wanted does not compile. A limit order always has a price and a market order cannot have one (`OrderType`).
 - **CORE-ORDER-2**: The quantity must be a whole number of at least 1. If it is 0 or has a fractional part, `limit` and `market` return an `InvalidRequest` error.
 - **CORE-ORDER-3**: The price of a limit order must be greater than 0. Otherwise `limit` returns an `InvalidRequest` error. Tick size and the upper and lower price limits are not checked; they are left to the broker.
-- **CORE-ORDER-4**: The default routing of an order is KRX (ADR-0004). `on` and `smart` change it.
+- **CORE-ORDER-4**: An order names no routing unless `on` or `smart` sets one: `Order::routing` returns `None` until then. An order that names none goes by the broker's default routing (ADR-0022).
 - **CORE-ORDER-5**: `Order`, `OrderType` and `OrderKind` are `Clone`, `Debug`, `PartialEq` and `Eq`. `OrderType` and `OrderKind` are `#[non_exhaustive]` and serialize by the snake_case name of the variant (`{"limit": "70000"}`, `"market"`, `"amend"`). The values of an `Order` are read through accessors, so an order that has not passed validation does not exist.
 
 ### Order references
@@ -140,12 +143,12 @@ pub enum OrderEvent {
 ### Order history
 
 - **CORE-ORDER-10**: `OrderRecord::new` puts each argument in the field of the same position, and a record serializes as a map of its field names in declaration order. The time serializes as RFC 3339 text in UTC (ADR-0015).
-- **CORE-ORDER-11**: `filled_amount`, `canceled_quantity` and `rejected_quantity` are `None` after `new` and are set by the `with_*` method of the same name.
+- **CORE-ORDER-11**: `name`, `filled_amount`, `canceled_quantity` and `rejected_quantity` are `None` after `new` and are set by the `with_*` method of the same name.
 
 ### Order updates
 
 - **CORE-ORDER-12**: `OrderUpdate::new` puts each argument in the field of the same position. `OrderUpdate` is `Clone`, `Debug`, `PartialEq` and `Eq`.
-- **CORE-ORDER-13**: `account`, `branch` and `open_quantity` are `None` after `new` and are set by the `with_*` method of the same name. The `Debug` output shows only the last four digits of the account (CORE-TYPE-42).
+- **CORE-ORDER-13**: `time`, `account`, `branch`, `open_quantity` and `filled_quantity` are `None` after `new` and are set by the `with_*` method of the same name. The `Debug` output shows only the last four digits of the account (CORE-TYPE-42).
 - **CORE-ORDER-14**: `OrderEvent` serializes a variant with data as a map with one key, the snake_case name of the variant, and `Rejected` as that name alone.
 - **CORE-ORDER-15**: `OrderUpdate` does not implement `Serialize`, because it can hold an account number (ADR-0011). Code that serializes one does not compile.
 

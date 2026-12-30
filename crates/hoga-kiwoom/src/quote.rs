@@ -28,7 +28,10 @@ impl<M: Mode> Kiwoom<M> {
     ///
     /// let samsung = Symbol::kr("005930")?;
     /// let quote = kiwoom.quote(samsung).await?;
-    /// println!("{samsung} last price {} ({}%)", quote.price, quote.change_rate);
+    /// println!("{samsung} last price {}", quote.price);
+    /// if let Some(rate) = quote.change_rate {
+    ///     println!("{rate}% from the previous close");
+    /// }
     /// # Ok(())
     /// # }
     /// ```
@@ -180,20 +183,18 @@ impl Wire<'_> {
     fn into_quote(self, symbol: Symbol, source: QuoteSource) -> Result<Quote> {
         self.check_code(symbol, source)?;
 
-        Ok(Quote::new(
-            symbol,
-            source,
-            FIELDS.price("cur_prc", &self.cur_prc)?,
-            FIELDS.signed("pred_pre", &self.pred_pre)?,
-            FIELDS.signed("flu_rt", &self.flu_rt)?,
-            FIELDS.price("open_pric", &self.open_pric)?,
-            FIELDS.price("high_pric", &self.high_pric)?,
-            FIELDS.price("low_pric", &self.low_pric)?,
-            FIELDS.price("base_pric", &self.base_pric)?,
-            FIELDS.price("upl_pric", &self.upl_pric)?,
-            FIELDS.price("lst_pric", &self.lst_pric)?,
-            FIELDS.plain("trde_qty", &self.trde_qty)?,
-        ))
+        Ok(
+            Quote::new(symbol, source, FIELDS.price("cur_prc", &self.cur_prc)?)
+                .with_change(FIELDS.signed("pred_pre", &self.pred_pre)?)
+                .with_change_rate(FIELDS.signed("flu_rt", &self.flu_rt)?)
+                .with_open(FIELDS.price("open_pric", &self.open_pric)?)
+                .with_high(FIELDS.price("high_pric", &self.high_pric)?)
+                .with_low(FIELDS.price("low_pric", &self.low_pric)?)
+                .with_base_price(FIELDS.price("base_pric", &self.base_pric)?)
+                .with_upper_limit(FIELDS.price("upl_pric", &self.upl_pric)?)
+                .with_lower_limit(FIELDS.price("lst_pric", &self.lst_pric)?)
+                .with_volume(FIELDS.plain("trde_qty", &self.trde_qty)?),
+        )
     }
 }
 

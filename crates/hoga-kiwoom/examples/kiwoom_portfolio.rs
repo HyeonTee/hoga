@@ -24,26 +24,33 @@ async fn main() -> hoga_kiwoom::Result<()> {
 
     let portfolio = kiwoom.portfolio().await?;
     let balance = &portfolio.balance;
-    println!("deposit            {}", balance.deposit);
+    // A field a broker does not give is `None`.
+    if let Some(deposit) = balance.deposit {
+        println!("deposit            {deposit}");
+    }
     if let Some(settled) = balance.settled_deposit {
         println!("after settlement   {settled}");
     }
     println!("purchase amount    {}", balance.purchase_amount);
     println!("valuation          {}", balance.valuation);
     println!("profit and loss    {}", balance.profit_loss);
-    println!("total assets       {}", balance.total_assets);
+    if let Some(total_assets) = balance.total_assets {
+        println!("total assets       {total_assets}");
+    }
     for position in &portfolio.positions {
         println!(
-            "{} {} x{} (orderable {}) bought at {} now {} profit {} ({}%)",
+            "{} {} x{} bought at {} now {} profit {} ({}%)",
             position.symbol,
             position.name,
             position.quantity,
-            position.orderable_quantity,
             position.average_price,
             position.price,
             position.profit_loss,
             position.profit_loss_rate,
         );
+        if let Some(orderable) = position.orderable_quantity {
+            println!("  {orderable} can be ordered now");
+        }
     }
     Ok(())
 }

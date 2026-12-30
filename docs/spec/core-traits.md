@@ -1,7 +1,7 @@
 # Common interface
 
 - Status: Implemented
-- Related ADRs: ADR-0002, ADR-0003, ADR-0006, ADR-0007
+- Related ADRs: ADR-0002, ADR-0003, ADR-0006, ADR-0007, ADR-0022
 - Related specs: [core-market](core-market.md), [core-portfolio](core-portfolio.md), [core-order](core-order.md), [core-symbols](core-symbols.md), [core-realtime](core-realtime.md), [core-support](core-support.md), [kis-traits](kis-traits.md), [kiwoom-traits](kiwoom-traits.md)
 
 ## Scope
@@ -23,7 +23,7 @@ pub trait MarketData: Send + Sync {
     async fn symbols(&self) -> Result<Vec<ListedSymbol>>;
     fn market_data_support(&self) -> MarketDataSupport;      // provided: everything
 
-    // Provided: the same from KRX.
+    // Provided: the same from the broker's default source.
     async fn quote(&self, symbol: Symbol) -> Result<Quote>;
     async fn order_book(&self, symbol: Symbol) -> Result<OrderBook>;
     async fn candles(&self, symbol: Symbol, period: CandlePeriod, dates: RangeInclusive<Date>) -> Result<Vec<Candle>>;
@@ -50,9 +50,11 @@ pub trait RealtimeMarketData: Send + Sync {
     async fn trades_on(&self, symbols: &[Symbol], source: impl Into<QuoteSource> + Send) -> Result<Subscription<Trade>>;
     async fn order_books_on(&self, symbols: &[Symbol], source: impl Into<QuoteSource> + Send) -> Result<Subscription<OrderBook>>;
 
-    // Provided: the same from KRX.
+    // Provided: the same from the broker's default source.
     async fn trades(&self, symbols: &[Symbol]) -> Result<Subscription<Trade>>;
     async fn order_books(&self, symbols: &[Symbol]) -> Result<Subscription<OrderBook>>;
+    // Provided: KRX.
+    fn default_source(&self) -> QuoteSource;
 }
 
 pub trait RealtimeOrders: Send + Sync {
@@ -74,7 +76,7 @@ The methods are written here as `async fn`. In the source each is a `fn` that re
 ## Requirements
 
 - **CORE-TRAIT-1**: Each trait method passes its arguments on unchanged. No method takes an account: the value that implements `Account`, `Trading` or `RealtimeOrders` stands for one (ADR-0003).
-- **CORE-TRAIT-2**: The short forms (`quote`, `order_book`, `candles`, `minute_candles`, `trades`, `order_books`) are provided methods that call the `_on` form with `Venue::Krx`. An implementation writes the `_on` forms and `symbols`.
+- **CORE-TRAIT-2**: The short forms (`quote`, `order_book`, `candles`, `minute_candles`, `trades`, `order_books`) are provided methods that call the `_on` form with the broker's default source (ADR-0022): `market_data_support().default_source()` for the queries, and `RealtimeMarketData::default_source()` for the subscriptions. Both are KRX unless the implementation says otherwise. An implementation writes the `_on` forms and `symbols`.
 - **CORE-TRAIT-3**: `Broker` has no methods and is implemented for every type that implements `MarketData`, `Account` and `Trading`, sized or not. The realtime traits are not part of it.
 - **CORE-TRAIT-4**: `&T`, `Box<T>` and `Arc<T>` implement a trait when `T` does, by calling `T`. `T` may be unsized.
 - **CORE-TRAIT-5**: Every type that implements a trait implements its `dyn` companion, and `dyn DynMarketData`, `dyn DynAccount`, `dyn DynTrading`, `dyn DynBroker`, `dyn DynRealtimeMarketData` and `dyn DynRealtimeOrders` implement the traits they stand for. With CORE-TRAIT-4, a `Box<dyn DynBroker>` or an `Arc<dyn DynBroker>` is a `Broker`, so code written against the traits takes a broker chosen at run time. The methods of a companion are named `dyn_<name>`, so having a trait and its companion in scope makes no call ambiguous. A call through a companion allocates one boxed future; a call on a concrete type allocates none.
@@ -83,6 +85,7 @@ The methods are written here as `async fn`. In the source each is a `fn` that re
 - **CORE-TRAIT-8**: The traits are not sealed. A type outside hoga can implement them.
 - **CORE-TRAIT-9**: `MarketData::market_data_support` and `Trading::trading_support` return what the client supports within the trait ([core-support](core-support.md)). They are provided methods that answer `all()`, so an implementation that says nothing is taken to support every argument. A call with an argument its client answers false for returns an `Unsupported` error before anything is sent.
 - **CORE-TRAIT-10**: `&T`, `Box<T>`, `Arc<T>` and the `dyn` companions return the supported scope of the value they stand for, not the provided answer. The companions have `dyn_market_data_support` and `dyn_trading_support` for this.
+- **CORE-TRAIT-11**: Through `&T`, `Box<T>`, `Arc<T>` and the `dyn` companions the short forms use the default source of the value they stand for. `DynRealtimeMarketData` has `dyn_default_source` for this.
 
 ## Edge cases
 

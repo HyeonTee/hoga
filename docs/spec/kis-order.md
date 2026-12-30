@@ -66,7 +66,7 @@ impl<M: Mode> KisAccount<M> {
 - **KIS-ORDER-1**: An order is built only by starting with `Order::buy` or `Order::sell` and finishing with `limit` or `market`. `OrderBuilder` is not an order, so code that passes one to `place` without choosing an order type does not compile. A limit order always has a price and a market order cannot have one (`OrderType`).
 - **KIS-ORDER-2**: The quantity must be an integer of at least 1. If it is 0 or has a fractional part, `limit` and `market` return an `InvalidRequest` error.
 - **KIS-ORDER-3**: The price of a limit order must be greater than 0. Otherwise `limit` returns an `InvalidRequest` error. Tick size and the upper and lower price limits are not checked. They depend on the symbol and the price band, so the decision is left to the broker.
-- **KIS-ORDER-4**: The default routing of an order is KRX (ADR-0004). `on` and `smart` change it.
+- **KIS-ORDER-4**: An order names no routing unless `on` or `smart` sets one. An order that names none is sent to KRX, the default routing of KIS (ADR-0022), and the returned reference says KRX.
 - **KIS-ORDER-5**: `Order` is `Clone`, `Debug`, `PartialEq` and `Eq`. Its values are read through accessor methods. Fields cannot be changed directly, so an order that has not passed validation does not exist.
 - **KIS-ORDER-6**: `Side` has only `Buy` and `Sell` and will not grow. `OrderType` may grow (`#[non_exhaustive]`).
 

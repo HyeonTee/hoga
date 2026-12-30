@@ -133,13 +133,13 @@ async fn test_fake_3_a_quote_is_built_from_the_prices_given() {
     assert_eq!(quote.symbol, samsung());
     assert_eq!(quote.source, QuoteSource::Venue(Venue::Krx));
     assert_eq!(quote.price, won(71_400));
-    assert_eq!(quote.open, won(70_000));
-    assert_eq!(quote.high, won(73_500));
-    assert_eq!(quote.low, won(69_000));
-    assert_eq!(quote.base_price, won(70_000));
-    assert_eq!(quote.change, PriceChange::from(1_400_u32));
-    assert_eq!(quote.change_rate, "2.00".parse::<Percent>().unwrap());
-    assert_eq!(quote.volume, Quantity::ZERO);
+    assert_eq!(quote.open, Some(won(70_000)));
+    assert_eq!(quote.high, Some(won(73_500)));
+    assert_eq!(quote.low, Some(won(69_000)));
+    assert_eq!(quote.base_price, Some(won(70_000)));
+    assert_eq!(quote.change, Some(PriceChange::from(1_400_u32)));
+    assert_eq!(quote.change_rate, Some("2.00".parse::<Percent>().unwrap()));
+    assert_eq!(quote.volume, Some(Quantity::ZERO));
     assert_eq!(quote.turnover, Some(Amount::ZERO));
 
     let elsewhere = broker
@@ -161,12 +161,12 @@ async fn test_fake_4_the_base_price_sets_the_change_and_the_limits() {
     broker.trade(samsung(), won(69_500), shares(5));
 
     let quote = broker.quote(samsung()).await.unwrap();
-    assert_eq!(quote.base_price, won(70_050));
-    assert_eq!(quote.change, PriceChange::from(-550_i32));
-    assert_eq!(quote.change_rate, "-0.79".parse::<Percent>().unwrap());
-    assert_eq!(quote.upper_limit, won(91_065));
-    assert_eq!(quote.lower_limit, won(49_035));
-    assert_eq!(quote.volume, shares(15));
+    assert_eq!(quote.base_price, Some(won(70_050)));
+    assert_eq!(quote.change, Some(PriceChange::from(-550_i32)));
+    assert_eq!(quote.change_rate, Some("-0.79".parse::<Percent>().unwrap()));
+    assert_eq!(quote.upper_limit, Some(won(91_065)));
+    assert_eq!(quote.lower_limit, Some(won(49_035)));
+    assert_eq!(quote.volume, Some(shares(15)));
     assert_eq!(quote.turnover, Some(cash(690_000 + 347_500)));
 }
 
@@ -183,9 +183,8 @@ async fn test_fake_5_an_order_book_is_the_one_given_under_the_source_asked_for()
         QuoteSource::Venue(Venue::Krx),
         vec![Level::new(won(70_100), shares(30))],
         vec![Level::new(won(70_000), shares(20))],
-        shares(30),
-        shares(20),
-    );
+    )
+    .with_totals(shares(30), shares(20));
     broker.set_order_book(book.clone());
 
     assert_eq!(broker.order_book(samsung()).await.unwrap(), book);
@@ -205,8 +204,8 @@ async fn test_fake_6_candles_are_those_given_that_fall_in_what_was_asked() {
             won(1),
             won(1),
             shares(1),
-            cash(1),
         )
+        .with_turnover(cash(1))
     };
     broker.set_candles(
         samsung(),
@@ -251,7 +250,10 @@ async fn test_fake_7_the_symbol_list_is_the_one_given_and_names_the_rows() {
     let broker = funded();
     assert!(broker.symbols().await.unwrap().is_empty());
     broker.place(&buy(1, 70_000)).await.unwrap();
-    assert_eq!(broker.orders().await.unwrap()[0].name, "005930");
+    assert_eq!(
+        broker.orders().await.unwrap()[0].name.as_deref(),
+        Some("005930")
+    );
 
     let listed = ListedSymbol::new(
         samsung(),
@@ -283,7 +285,7 @@ async fn test_fake_8_the_portfolio_follows_the_holdings_and_the_prices() {
     };
     assert_eq!(first.symbol, samsung());
     assert_eq!(first.quantity, shares(10));
-    assert_eq!(first.orderable_quantity, shares(10));
+    assert_eq!(first.orderable_quantity, Some(shares(10)));
     assert_eq!(first.average_price, won(60_000));
     assert_eq!(first.purchase_amount, cash(600_000));
     assert_eq!(first.price, won(66_000));
@@ -295,11 +297,11 @@ async fn test_fake_8_the_portfolio_follows_the_holdings_and_the_prices() {
     assert_eq!(second.profit_loss, Amount::ZERO);
 
     let balance = portfolio.balance;
-    assert_eq!(balance.deposit, cash(500_000));
+    assert_eq!(balance.deposit, Some(cash(500_000)));
     assert_eq!(balance.purchase_amount, cash(800_000));
     assert_eq!(balance.valuation, cash(860_000));
     assert_eq!(balance.profit_loss, cash(60_000));
-    assert_eq!(balance.total_assets, cash(1_360_000));
+    assert_eq!(balance.total_assets, Some(cash(1_360_000)));
     assert_eq!(balance.settled_deposit, Some(cash(500_000)));
     assert_eq!(balance.net_assets, Some(cash(1_360_000)));
 
@@ -318,11 +320,11 @@ async fn test_fake_9_buying_power_is_the_unclaimed_cash_at_the_price_asked() {
         .await
         .unwrap();
     assert_eq!(limit.symbol, samsung());
-    assert_eq!(limit.cash, cash(800_000));
+    assert_eq!(limit.cash, Some(cash(800_000)));
     assert_eq!(limit.amount, cash(800_000));
-    assert_eq!(limit.unit_price, won(30_000));
-    assert_eq!(limit.quantity, shares(26));
-    assert_eq!(limit.margin_amount, limit.amount);
+    assert_eq!(limit.unit_price, Some(won(30_000)));
+    assert_eq!(limit.quantity, Some(shares(26)));
+    assert_eq!(limit.margin_amount, Some(limit.amount));
     assert_eq!(limit.margin_quantity, limit.quantity);
 
     // A market order is counted at the upper price limit: 91,000 won.
@@ -330,8 +332,8 @@ async fn test_fake_9_buying_power_is_the_unclaimed_cash_at_the_price_asked() {
         .buying_power(samsung(), OrderType::Market)
         .await
         .unwrap();
-    assert_eq!(market.unit_price, won(91_000));
-    assert_eq!(market.quantity, shares(8));
+    assert_eq!(market.unit_price, Some(won(91_000)));
+    assert_eq!(market.quantity, Some(shares(8)));
 
     let unknown = broker.buying_power(hynix(), OrderType::Market).await;
     assert_eq!(unknown.unwrap_err().kind(), ErrorKind::NotFound);
@@ -406,7 +408,7 @@ async fn test_fake_11_an_order_the_account_cannot_cover_is_refused() {
 
     assert_eq!(broker.orders().await.unwrap().len(), 4);
     let position = &broker.portfolio().await.unwrap().positions[0];
-    assert_eq!(position.orderable_quantity, Quantity::ZERO);
+    assert_eq!(position.orderable_quantity, Some(Quantity::ZERO));
 }
 
 #[tokio::test]
@@ -478,7 +480,7 @@ async fn test_fake_14_a_fill_moves_cash_and_holdings_at_once() {
     broker.place(&buy(2, 80_000)).await.unwrap();
 
     let portfolio = broker.portfolio().await.unwrap();
-    assert_eq!(portfolio.balance.deposit, cash(700_000));
+    assert_eq!(portfolio.balance.deposit, Some(cash(700_000)));
     assert_eq!(portfolio.positions[0].quantity, shares(4));
     assert_eq!(portfolio.positions[0].average_price, won(75_000));
     assert_eq!(portfolio.positions[0].purchase_amount, cash(300_000));
@@ -486,13 +488,13 @@ async fn test_fake_14_a_fill_moves_cash_and_holdings_at_once() {
     // Selling leaves the average price of what is kept as it was.
     broker.place(&sell(1, 80_000)).await.unwrap();
     let portfolio = broker.portfolio().await.unwrap();
-    assert_eq!(portfolio.balance.deposit, cash(780_000));
+    assert_eq!(portfolio.balance.deposit, Some(cash(780_000)));
     assert_eq!(portfolio.positions[0].quantity, shares(3));
     assert_eq!(portfolio.positions[0].average_price, won(75_000));
 
     broker.place(&sell(3, 80_000)).await.unwrap();
     let portfolio = broker.portfolio().await.unwrap();
-    assert_eq!(portfolio.balance.deposit, cash(1_020_000));
+    assert_eq!(portfolio.balance.deposit, Some(cash(1_020_000)));
     assert!(portfolio.positions.is_empty());
 }
 
@@ -517,7 +519,7 @@ async fn test_fake_15_with_automatic_fills_off_only_fill_fills() {
     assert_eq!(row.average_fill_price, Some(won(69_000)));
     assert_eq!(
         broker.portfolio().await.unwrap().balance.deposit,
-        cash(586_000)
+        Some(cash(586_000))
     );
 
     let too_many = broker.fill(&placed, shares(5), won(70_000)).unwrap_err();
@@ -717,10 +719,12 @@ async fn test_fake_20_each_step_of_an_order_reaches_every_subscriber_in_order() 
             samsung(),
             Side::Buy,
             shares(quantity),
-            at(7),
             event,
         )
+        .with_time(at(7))
         .with_open_quantity(shares(open))
+        // Only the fill below has filled anything of its order.
+        .with_filled_quantity(shares(0))
     };
     let accepted = |quantity: u32, price: Option<u32>| OrderEvent::Accepted {
         quantity: shares(quantity),
@@ -744,7 +748,7 @@ async fn test_fake_20_each_step_of_an_order_reaches_every_subscriber_in_order() 
             accepted(10, Some(60_000)),
             10,
         ),
-        update(one, None, OrderKind::New, 10, filled, 6),
+        update(one, None, OrderKind::New, 10, filled, 6).with_filled_quantity(shares(4)),
         update(
             two,
             Some(one),
@@ -822,12 +826,12 @@ async fn test_fake_21_a_trade_reaches_the_subscribers_of_its_symbol() {
     assert_eq!(first.price, won(71_400));
     assert_eq!(first.quantity, shares(3));
     assert_eq!(first.side, None);
-    assert_eq!(first.change, PriceChange::from(1_400_u32));
-    assert_eq!(first.change_rate, "2.00".parse::<Percent>().unwrap());
-    assert_eq!(first.volume, shares(3));
-    assert_eq!(first.turnover, cash(214_200));
-    assert_eq!(last.volume, shares(5));
-    assert_eq!(last.turnover, cash(356_200));
+    assert_eq!(first.change, Some(PriceChange::from(1_400_u32)));
+    assert_eq!(first.change_rate, Some("2.00".parse::<Percent>().unwrap()));
+    assert_eq!(first.volume, Some(shares(3)));
+    assert_eq!(first.turnover, Some(cash(214_200)));
+    assert_eq!(last.volume, Some(shares(5)));
+    assert_eq!(last.turnover, Some(cash(356_200)));
 
     let consolidated = drain(&mut all);
     assert_eq!(consolidated.len(), 2);
@@ -850,9 +854,8 @@ async fn test_fake_22_an_order_book_reaches_the_subscribers_of_its_symbol() {
         QuoteSource::Venue(Venue::Krx),
         vec![Level::new(won(70_100), shares(30))],
         Vec::new(),
-        shares(30),
-        Quantity::ZERO,
-    );
+    )
+    .with_totals(shares(30), Quantity::ZERO);
     broker.set_order_book(book.clone());
 
     let received = drain(&mut nxt);
@@ -987,4 +990,23 @@ fn test_fake_27_it_supports_everything_hoga_has() {
     let broker = FakeBroker::new();
     assert_eq!(broker.market_data_support(), hoga::MarketDataSupport::all());
     assert_eq!(broker.trading_support(), hoga::TradingSupport::all());
+}
+
+#[tokio::test]
+async fn test_fake_27_an_order_without_a_routing_goes_to_krx() {
+    let broker = funded();
+    let order = buy(1, 70_000);
+    assert_eq!(order.routing(), None);
+
+    let placed = broker.place(&order).await.unwrap();
+
+    assert_eq!(placed.routing(), hoga::Routing::Venue(Venue::Krx));
+    assert_eq!(
+        broker.trading_support().default_routing(),
+        hoga::Routing::Venue(Venue::Krx)
+    );
+    assert_eq!(
+        broker.market_data_support().default_source(),
+        QuoteSource::Venue(Venue::Krx)
+    );
 }

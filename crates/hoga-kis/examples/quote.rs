@@ -30,13 +30,17 @@ async fn main() -> hoga_kis::Result<()> {
     ];
     for (name, source) in sources {
         match kis.quote_on(symbol, source).await {
-            Ok(quote) => println!(
-                "{symbol} {name}: last price {} ({:+}, {}%), volume {}",
-                quote.price,
-                quote.change.as_decimal(),
-                quote.change_rate,
-                quote.volume
-            ),
+            Ok(quote) => {
+                print!("{symbol} {name}: last price {}", quote.price);
+                // A field a broker does not give is `None`. This broker gives all three.
+                if let (Some(change), Some(rate)) = (quote.change, quote.change_rate) {
+                    print!(" ({:+}, {rate}%)", change.as_decimal());
+                }
+                if let Some(volume) = quote.volume {
+                    print!(", volume {volume}");
+                }
+                println!();
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 println!("{symbol} {name}: {error}");
             }

@@ -273,16 +273,16 @@ async fn kiwoom_quote_10_the_measured_response_becomes_a_quote() {
     let quote = kiwoom.quote(samsung()).await.unwrap();
 
     assert_eq!(quote.price, Price::from(178_100_u32));
-    assert_eq!(quote.change, PriceChange::from(-7_500_i32));
-    assert_eq!(quote.change_rate, "-4.04".parse().unwrap());
-    assert_eq!(quote.open, Price::from(183_900_u32));
-    assert_eq!(quote.high, Price::from(185_600_u32));
-    assert_eq!(quote.low, Price::from(178_000_u32));
-    assert_eq!(quote.base_price, Price::from(185_600_u32));
-    assert_eq!(quote.upper_limit, Price::from(241_000_u32));
-    assert_eq!(quote.lower_limit, Price::from(130_000_u32));
-    assert_eq!(quote.volume, Quantity::from(12_075_970_u32));
-    assert_eq!(quote.price - quote.base_price, quote.change);
+    assert_eq!(quote.change, Some(PriceChange::from(-7_500_i32)));
+    assert_eq!(quote.change_rate, Some("-4.04".parse().unwrap()));
+    assert_eq!(quote.open, Some(Price::from(183_900_u32)));
+    assert_eq!(quote.high, Some(Price::from(185_600_u32)));
+    assert_eq!(quote.low, Some(Price::from(178_000_u32)));
+    assert_eq!(quote.base_price, Some(Price::from(185_600_u32)));
+    assert_eq!(quote.upper_limit, Some(Price::from(241_000_u32)));
+    assert_eq!(quote.lower_limit, Some(Price::from(130_000_u32)));
+    assert_eq!(quote.volume, Some(Quantity::from(12_075_970_u32)));
+    assert_eq!(Some(quote.price - quote.base_price.unwrap()), quote.change);
 }
 
 #[tokio::test]
@@ -320,7 +320,7 @@ async fn kiwoom_quote_11_decimal_values_are_kept_exactly() {
     let quote = kiwoom.quote(samsung()).await.unwrap();
 
     assert_eq!(quote.price.to_string(), "12.30");
-    assert_eq!(quote.change_rate.to_string(), "-0.10");
+    assert_eq!(quote.change_rate.unwrap().to_string(), "-0.10");
 }
 
 #[tokio::test]
@@ -344,15 +344,15 @@ async fn kiwoom_quote_12_the_direction_prefix_of_a_price_is_dropped() {
 
     // Prices are never negative.
     assert_eq!(fallen.price, Price::from(178_100_u32));
-    assert_eq!(fallen.open, Price::from(183_900_u32));
-    assert_eq!(fallen.lower_limit, Price::from(130_000_u32));
-    assert_eq!(fallen.upper_limit, Price::from(241_000_u32));
+    assert_eq!(fallen.open, Some(Price::from(183_900_u32)));
+    assert_eq!(fallen.lower_limit, Some(Price::from(130_000_u32)));
+    assert_eq!(fallen.upper_limit, Some(Price::from(241_000_u32)));
     assert_eq!(risen.price, Price::from(20_985_u32));
     // The change and the change rate keep their sign.
-    assert_eq!(fallen.change, PriceChange::from(-7_500_i32));
-    assert!(fallen.change_rate < Percent::ZERO);
-    assert_eq!(risen.change, PriceChange::from(125_i32));
-    assert_eq!(risen.change_rate, "0.60".parse().unwrap());
+    assert_eq!(fallen.change, Some(PriceChange::from(-7_500_i32)));
+    assert!(fallen.change_rate < Some(Percent::ZERO));
+    assert_eq!(risen.change, Some(PriceChange::from(125_i32)));
+    assert_eq!(risen.change_rate, Some("0.60".parse().unwrap()));
 }
 
 #[tokio::test]

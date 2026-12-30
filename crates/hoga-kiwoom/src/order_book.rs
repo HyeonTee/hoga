@@ -208,6 +208,8 @@ impl<'a> Levels<'a> {
             source,
             side(BookSide::Ask, &self.ask_prices, &self.ask_quantities)?,
             side(BookSide::Bid, &self.bid_prices, &self.bid_quantities)?,
+        )
+        .with_totals(
             FIELDS.plain("tot_sel_req", &self.total_ask_quantity)?,
             FIELDS.plain("tot_buy_req", &self.total_bid_quantity)?,
         ))

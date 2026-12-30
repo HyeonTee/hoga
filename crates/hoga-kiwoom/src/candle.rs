@@ -461,13 +461,13 @@ impl PeriodRow<'_> {
             FIELDS.price("low_pric", &self.low_pric)?,
             FIELDS.price("cur_prc", &self.cur_prc)?,
             FIELDS.plain("trde_qty", &self.trde_qty)?,
-            match period {
-                Period::Day => FIELDS.millions("trde_prica", &self.trde_prica)?,
-                Period::Week | Period::Month | Period::Year => {
-                    FIELDS.plain("trde_prica", &self.trde_prica)?
-                }
-            },
-        ))
+        )
+        .with_turnover(match period {
+            Period::Day => FIELDS.millions("trde_prica", &self.trde_prica)?,
+            Period::Week | Period::Month | Period::Year => {
+                FIELDS.plain("trde_prica", &self.trde_prica)?
+            }
+        }))
     }
 }
 

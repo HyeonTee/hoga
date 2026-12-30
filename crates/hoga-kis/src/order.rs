@@ -79,19 +79,20 @@ impl<M: OrdersAllowed> KisAccount<M> {
     /// - Any other reason the request failed. Rate limit and authentication failures are not
     ///   resent either.
     pub async fn place(&self, order: &Order) -> Result<OrderRef> {
-        if !self.trading_support().routing(order.routing()) {
+        let routing = order.routing().unwrap_or(DEFAULT_ROUTING);
+        if !self.trading_support().routing(routing) {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "KIS does not take orders with this routing in this mode; see `trading_support`",
             )
             .order_not_placed());
         }
-        let request = place_request(Site::of::<M::Environment>(), self.parts(), order)
+        let request = place_request(Site::of::<M::Environment>(), self.parts(), order, routing)
             .map_err(ErrorExt::order_not_placed)?;
         let accepted = self.client().mutate::<Accepted>(request).await?;
         accepted
             .value
-            .order_ref(order.symbol(), order.routing(), accepted.sent_at)
+            .order_ref(order.symbol(), routing, accepted.sent_at)
     }
 
     /// Changes the price of the whole remaining quantity of an order.
@@ -186,6 +187,10 @@ const fn revise_tr_id(site: Site) -> &'static str {
 }
 
 /// Converts a routing into the venue code of Korea Investment & Securities (KIS).
+/// Where an order goes when it names no routing: KRX, the default routing of this broker
+/// (ADR-0022).
+const DEFAULT_ROUTING: Routing = Routing::Venue(Venue::Krx);
+
 fn venue_code(routing: Routing) -> Result<&'static str> {
     match routing {
         Routing::Venue(Venue::Krx) => Ok(KRX),
@@ -232,6 +237,7 @@ fn place_request(
     site: Site,
     (cano, acnt_prdt_cd): (&str, &str),
     order: &Order,
+    routing: Routing,
 ) -> Result<Request<Mutation>> {
     let symbol = order.symbol();
     match symbol.market() {
@@ -261,7 +267,7 @@ fn place_request(
         ord_dvsn,
         ord_qty: plain(order.quantity().as_decimal()),
         ord_unpr,
-        excg_id_dvsn_cd: venue_code(order.routing())?,
+        excg_id_dvsn_cd: venue_code(routing)?,
         sll_type: "",
         cndt_pric: "",
     };

@@ -281,8 +281,8 @@ async fn kis_book_10_the_measured_response_becomes_an_order_book() {
     assert_eq!(book.asks[9], level(181_900, 20486));
     assert_eq!(book.bids[0], level(180_900, 7277));
     assert_eq!(book.bids[9], level(180_000, 7092));
-    assert_eq!(book.total_ask_quantity, Quantity::from(197_229_u32));
-    assert_eq!(book.total_bid_quantity, Quantity::from(46_588_u32));
+    assert_eq!(book.total_ask_quantity, Some(Quantity::from(197_229_u32)));
+    assert_eq!(book.total_bid_quantity, Some(Quantity::from(46_588_u32)));
 }
 
 #[tokio::test]

@@ -41,7 +41,11 @@ async fn main() -> hoga_kiwoom::Result<()> {
 
     let samsung = Symbol::kr("005930")?;
     let quote = kiwoom.quote(samsung).await?;
-    println!("{samsung} {} ({}%)", quote.price, quote.change_rate);
+    println!("{samsung} {}", quote.price);
+    // A value a broker does not give is `None`.
+    if let Some(rate) = quote.change_rate {
+        println!("{rate}% from the previous close");
+    }
 
     // A key of Kiwoom Securities belongs to one account, so no call names an account.
     let order = Order::buy(samsung, Quantity::from(1_u32)).limit(Price::from(70_000_u32))?;

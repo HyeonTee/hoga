@@ -7,10 +7,10 @@
 //! ```
 //! use hoga_core::{Broker, Result, Symbol};
 //!
-//! async fn deposit_after_quote(broker: &impl Broker, symbol: Symbol) -> Result<()> {
+//! async fn value_after_quote(broker: &impl Broker, symbol: Symbol) -> Result<()> {
 //!     let quote = broker.quote(symbol).await?;
 //!     let portfolio = broker.portfolio().await?;
-//!     println!("{} trades at {}, deposit {}", symbol, quote.price, portfolio.balance.deposit);
+//!     println!("{} trades at {}, positions worth {}", symbol, quote.price, portfolio.balance.valuation);
 //!     Ok(())
 //! }
 //! ```
@@ -37,7 +37,9 @@ mod tests;
 
 /// Quotes, order books, candles and the list of listed symbols.
 ///
-/// Each query comes in two forms: `quote_on` takes the quote source, and `quote` asks KRX. An
+/// Each query comes in two forms: `quote_on` takes the quote source, and `quote` asks the
+/// broker's default source ([`MarketDataSupport::default_source`]: KRX unless the broker says
+/// otherwise). An
 /// implementation writes the `_on` form and [`symbols`](Self::symbols); the short forms are
 /// provided.
 ///
@@ -62,9 +64,9 @@ pub trait MarketData: Send + Sync {
         source: impl Into<QuoteSource> + Send,
     ) -> impl Future<Output = Result<Quote>> + Send;
 
-    /// Queries the KRX quote of a symbol.
+    /// Queries the quote of a symbol from the broker's default source.
     fn quote(&self, symbol: Symbol) -> impl Future<Output = Result<Quote>> + Send {
-        self.quote_on(symbol, Venue::Krx)
+        self.quote_on(symbol, self.market_data_support().default_source())
     }
 
     /// Queries the order book of a symbol from the chosen quote source.
@@ -74,9 +76,9 @@ pub trait MarketData: Send + Sync {
         source: impl Into<QuoteSource> + Send,
     ) -> impl Future<Output = Result<OrderBook>> + Send;
 
-    /// Queries the KRX order book of a symbol.
+    /// Queries the order book of a symbol from the broker's default source.
     fn order_book(&self, symbol: Symbol) -> impl Future<Output = Result<OrderBook>> + Send {
-        self.order_book_on(symbol, Venue::Krx)
+        self.order_book_on(symbol, self.market_data_support().default_source())
     }
 
     /// Queries the candles of the chosen quote source whose date falls in `dates`, oldest first.
@@ -88,14 +90,20 @@ pub trait MarketData: Send + Sync {
         dates: RangeInclusive<Date>,
     ) -> impl Future<Output = Result<Vec<Candle>>> + Send;
 
-    /// Queries the KRX candles whose date falls in `dates`, oldest first.
+    /// Queries the candles whose date falls in `dates` from the broker's default source,
+    /// oldest first.
     fn candles(
         &self,
         symbol: Symbol,
         period: CandlePeriod,
         dates: RangeInclusive<Date>,
     ) -> impl Future<Output = Result<Vec<Candle>>> + Send {
-        self.candles_on(symbol, Venue::Krx, period, dates)
+        self.candles_on(
+            symbol,
+            self.market_data_support().default_source(),
+            period,
+            dates,
+        )
     }
 
     /// Queries the one-minute candles of a day from the chosen quote source, oldest first.
@@ -106,13 +114,14 @@ pub trait MarketData: Send + Sync {
         date: Date,
     ) -> impl Future<Output = Result<Vec<MinuteCandle>>> + Send;
 
-    /// Queries the KRX one-minute candles of a day, oldest first.
+    /// Queries the one-minute candles of a day from the broker's default source, oldest
+    /// first.
     fn minute_candles(
         &self,
         symbol: Symbol,
         date: Date,
     ) -> impl Future<Output = Result<Vec<MinuteCandle>>> + Send {
-        self.minute_candles_on(symbol, Venue::Krx, date)
+        self.minute_candles_on(symbol, self.market_data_support().default_source(), date)
     }
 
     /// Returns every symbol the broker lists.
@@ -713,12 +722,12 @@ pub trait RealtimeMarketData: Send + Sync {
         source: impl Into<QuoteSource> + Send,
     ) -> impl Future<Output = Result<Subscription<Trade>>> + Send;
 
-    /// Subscribes to the KRX trades of the given symbols.
+    /// Subscribes to the trades of the given symbols from the default source.
     fn trades(
         &self,
         symbols: &[Symbol],
     ) -> impl Future<Output = Result<Subscription<Trade>>> + Send {
-        self.trades_on(symbols, Venue::Krx)
+        self.trades_on(symbols, self.default_source())
     }
 
     /// Subscribes to the order books of the given symbols from the chosen quote source.
@@ -728,12 +737,20 @@ pub trait RealtimeMarketData: Send + Sync {
         source: impl Into<QuoteSource> + Send,
     ) -> impl Future<Output = Result<Subscription<OrderBook>>> + Send;
 
-    /// Subscribes to the KRX order books of the given symbols.
+    /// Subscribes to the order books of the given symbols from the default source.
     fn order_books(
         &self,
         symbols: &[Symbol],
     ) -> impl Future<Output = Result<Subscription<OrderBook>>> + Send {
-        self.order_books_on(symbols, Venue::Krx)
+        self.order_books_on(symbols, self.default_source())
+    }
+
+    /// The quote source [`trades`](Self::trades) and [`order_books`](Self::order_books) use:
+    /// the broker's default source.
+    ///
+    /// The provided method answers KRX.
+    fn default_source(&self) -> QuoteSource {
+        QuoteSource::Venue(Venue::Krx)
     }
 }
 
@@ -771,6 +788,10 @@ macro_rules! forward_realtime_market_data {
             ) -> impl Future<Output = Result<Subscription<OrderBook>>> + Send {
                 (**self).order_books(symbols)
             }
+
+            fn default_source(&self) -> QuoteSource {
+                (**self).default_source()
+            }
         }
         )+
     };
@@ -798,6 +819,9 @@ pub trait DynRealtimeMarketData: Send + Sync {
         symbols: &'a [Symbol],
         source: QuoteSource,
     ) -> BoxFuture<'a, Result<Subscription<OrderBook>>>;
+
+    /// [`RealtimeMarketData::default_source`].
+    fn dyn_default_source(&self) -> QuoteSource;
 }
 
 impl<T: RealtimeMarketData> DynRealtimeMarketData for T {
@@ -815,6 +839,10 @@ impl<T: RealtimeMarketData> DynRealtimeMarketData for T {
         source: QuoteSource,
     ) -> BoxFuture<'a, Result<Subscription<OrderBook>>> {
         Box::pin(RealtimeMarketData::order_books_on(self, symbols, source))
+    }
+
+    fn dyn_default_source(&self) -> QuoteSource {
+        RealtimeMarketData::default_source(self)
     }
 }
 
@@ -837,6 +865,10 @@ macro_rules! dyn_realtime_market_data {
                 source: impl Into<QuoteSource> + Send,
             ) -> Result<Subscription<OrderBook>> {
                 self.dyn_order_books_on(symbols, source.into()).await
+            }
+
+            fn default_source(&self) -> QuoteSource {
+                self.dyn_default_source()
             }
         }
         )+

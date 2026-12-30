@@ -51,8 +51,8 @@ async fn main() -> hoga_kis::Result<()> {
                 Update::Data(trade) => {
                     trade_count += 1;
                     println!(
-                        "trade {} {:>9} x {:<6} ({}%)",
-                        trade.time, trade.price.to_string(), trade.quantity.to_string(), trade.change_rate
+                        "trade {} {:>9} x {:<6}",
+                        trade.time, trade.price.to_string(), trade.quantity.to_string()
                     );
                 }
                 Update::Gap(gap) => println!("trades may be missing: {gap:?}"),

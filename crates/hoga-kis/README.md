@@ -39,7 +39,11 @@ async fn main() -> hoga_kis::Result<()> {
 
     let samsung = Symbol::kr("005930")?;
     let quote = kis.quote(samsung).await?;
-    println!("{samsung} {} ({}%)", quote.price, quote.change_rate);
+    println!("{samsung} {}", quote.price);
+    // A value a broker does not give is `None`.
+    if let Some(rate) = quote.change_rate {
+        println!("{rate}% from the previous close");
+    }
 
     // The account number is 8 digits followed by the 2-digit product code.
     let account = kis.account(AccountId::new("12345678-01")?)?;

@@ -388,8 +388,8 @@ impl PeriodRow<'_> {
             field("stck_lwpr", &self.stck_lwpr)?,
             field("stck_clpr", &self.stck_clpr)?,
             field("acml_vol", &self.acml_vol)?,
-            field("acml_tr_pbmn", &self.acml_tr_pbmn)?,
-        ))
+        )
+        .with_turnover(field("acml_tr_pbmn", &self.acml_tr_pbmn)?))
     }
 }
 

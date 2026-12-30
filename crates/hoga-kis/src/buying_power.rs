@@ -34,7 +34,9 @@ impl<M: Mode> KisAccount<M> {
     /// let power = account
     ///     .buying_power(Symbol::kr("005930")?, OrderType::Market)
     ///     .await?;
-    /// println!("can buy {} shares at up to {}", power.quantity, power.unit_price);
+    /// if let (Some(quantity), Some(unit_price)) = (power.quantity, power.unit_price) {
+    ///     println!("can buy {quantity} shares at up to {unit_price}");
+    /// }
     /// # Ok(())
     /// # }
     /// ```
@@ -146,15 +148,14 @@ impl Wire<'_> {
         if unit_price.as_decimal().is_zero() {
             return Err(Error::new(ErrorKind::NotFound, "no such symbol"));
         }
-        Ok(BuyingPower::new(
-            symbol,
-            field("ord_psbl_cash", &output.ord_psbl_cash)?,
-            field("nrcvb_buy_amt", &output.nrcvb_buy_amt)?,
-            field("nrcvb_buy_qty", &output.nrcvb_buy_qty)?,
-            unit_price,
-            field("max_buy_amt", &output.max_buy_amt)?,
-            field("max_buy_qty", &output.max_buy_qty)?,
-        ))
+        Ok(
+            BuyingPower::new(symbol, field("nrcvb_buy_amt", &output.nrcvb_buy_amt)?)
+                .with_cash(field("ord_psbl_cash", &output.ord_psbl_cash)?)
+                .with_quantity(field("nrcvb_buy_qty", &output.nrcvb_buy_qty)?)
+                .with_unit_price(unit_price)
+                .with_margin_amount(field("max_buy_amt", &output.max_buy_amt)?)
+                .with_margin_quantity(field("max_buy_qty", &output.max_buy_qty)?),
+        )
     }
 }
 

@@ -2,6 +2,20 @@
 
 Notable changes to the crates of this repository. The crates share one version number and follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change the public API.
 
+## Unreleased
+
+The common types now say what a broker does not give (ADR-0022). Toss Securities answers some queries with less than KIS and Kiwoom do, so a value not every broker gives became an `Option`. KIS and Kiwoom still give every one of them: where a field below became an `Option`, they return `Some`.
+
+- **Breaking** for every crate: `Quote` keeps `symbol`, `source` and `price` as plain fields; `change`, `change_rate`, `open`, `high`, `low`, `base_price`, `upper_limit`, `lower_limit` and `volume` are an `Option`. `Quote::new` takes the three plain fields, and each of the others has a `with_*` method
+- **Breaking**: `OrderBook::total_ask_quantity` and `total_bid_quantity` are an `Option`, set with `with_totals`. `Candle::turnover` is an `Option`, set with `with_turnover`. `Trade::change`, `change_rate`, `volume` and `turnover` are an `Option`
+- **Breaking**: `Balance::deposit` and `total_assets` are an `Option`. `Position::orderable_quantity` is an `Option`. `BuyingPower::cash`, `quantity`, `unit_price`, `margin_amount` and `margin_quantity` are an `Option`; `BuyingPower::new` takes the symbol and the amount
+- **Breaking**: `OrderRecord::name` is an `Option<String>`. `OrderUpdate::time` is an `Option`, and `OrderUpdate` gains `filled_quantity`, the quantity filled so far, `None` from KIS and Kiwoom
+- **Breaking**: `Order::routing()` returns an `Option<Routing>`. An order that names no routing holds none and goes by the broker's default routing, which is KRX at KIS and Kiwoom, as before. `TradingSupport::default_routing` says which it is, and `TradingSupport::order` judges such an order by it
+- The short forms of the common interface (`quote`, `order_book`, `candles`, `minute_candles`, `trades`, `order_books`) use the broker's default source instead of always KRX. It is KRX at KIS and Kiwoom, so nothing changes for them. `MarketDataSupport::default_source` and `RealtimeMarketData::default_source` say which it is
+- `hoga-test`: the fake broker fills `OrderUpdate::filled_quantity`
+
+To migrate: where the compiler reports an `Option`, a program that uses KIS or Kiwoom alone can take the value with `?` or `if let Some(..)`; a program written against the common interface should decide what to do when a broker does not give it.
+
 ## 0.2.1 (2026-12-29)
 
 - Raw calls (ADR-0021): `raw_query` and `raw_mutation` on `Kis` and `Kiwoom` call a broker API hoga has no method for, with hoga's token, rate limiter, retries and error classification. New types `RawQuery`, `RawMutation` and `RawResponse` in both broker crates, and `RawPage` in `hoga-kiwoom`. Request bodies are `impl Serialize` and responses are read with `decode::<T: Deserialize>()` or `text()`. A mutation is sent exactly once and exists only in the modes that may order

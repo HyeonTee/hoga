@@ -1133,11 +1133,11 @@ async fn kiwoom_rt_21_a_trade_entry_is_read_from_its_values() {
             kst::at(today, "170641").unwrap(),
             "181400".parse().unwrap(),
             "12".parse().unwrap(),
-            "2500".parse().unwrap(),
-            "1.40".parse().unwrap(),
-            "15572032".parse().unwrap(),
-            "2829914000000".parse().unwrap()
         )
+        .with_change("2500".parse().unwrap())
+        .with_change_rate("1.40".parse().unwrap())
+        .with_volume("15572032".parse().unwrap())
+        .with_turnover("2829914000000".parse().unwrap())
         .with_venue(Venue::Nxt)
         .with_side(Side::Sell)
     );
@@ -1180,9 +1180,8 @@ async fn kiwoom_rt_22_an_order_book_entry_is_read_from_its_values() {
                 level("181300", "21"),
                 level("181200", "22")
             ],
-            "33".parse().unwrap(),
-            "63".parse().unwrap()
         )
+        .with_totals("33".parse().unwrap(), "63".parse().unwrap())
     );
 }
 
@@ -1214,7 +1213,7 @@ async fn kiwoom_rt_23_entries_carry_the_source_and_symbol_of_their_subscription(
 
     let trade = data(next(&mut nxt).await);
     assert_eq!((trade.symbol, trade.source), (samsung(), Venue::Nxt.into()));
-    assert_eq!(trade.change, PriceChange::ZERO);
+    assert_eq!(trade.change, Some(PriceChange::ZERO));
     let book = data(next(&mut all).await);
     assert_eq!(
         (book.symbol, book.source),
@@ -1892,12 +1891,12 @@ async fn kiwoom_rt_63_an_order_update_is_read_from_its_values() {
             samsung(),
             Side::Buy,
             number("3"),
-            kst::at(today, "093657").unwrap(),
             OrderEvent::Accepted {
                 quantity: number("3"),
                 price: Some(won("165200")),
             }
         )
+        .with_time(kst::at(today, "093657").unwrap())
         .with_open_quantity(number("3"))
     );
     let amend = data(next(&mut updates).await);
@@ -2026,7 +2025,7 @@ async fn kiwoom_rt_65_the_time_is_on_the_korean_date_of_arrival() {
     assert!(
         [before, after]
             .map(|day| kst::at(day, "000001"))
-            .contains(&Some(time))
+            .contains(&time)
     );
 }
 

@@ -96,10 +96,10 @@ pub struct Trade {
     pub price: Price,
     pub quantity: Quantity,       // quantity of this trade
     pub side: Option<Side>,       // the side that took the trade
-    pub change: PriceChange,      // change from the previous close
-    pub change_rate: Percent,
-    pub volume: Quantity,         // cumulative volume
-    pub turnover: Amount,         // cumulative turnover, to the million won
+    pub change: Option<PriceChange>, // change from the previous close
+    pub change_rate: Option<Percent>,
+    pub volume: Option<Quantity>, // cumulative volume
+    pub turnover: Option<Amount>, // cumulative turnover, to the million won
 }
 
 // `OrderUpdate` and `OrderEvent` are defined in hoga-core (core-order) and re-exported.
@@ -109,6 +109,8 @@ pub struct Trade {
 `OrderBook` is the type of [kiwoom-order-book](kiwoom-order-book.md), and `Side` and `OrderKind` are those of [kiwoom-order](kiwoom-order.md).
 
 Unlike `hoga-kis`, there is no `allow_plaintext()` step: the connection is encrypted (KIWOOM-RT-2). `Trade` has two fields the `Trade` of `hoga-kis` lacks, `venue` and `side`, because Kiwoom sends them. An `OrderUpdate` from Kiwoom has no account and no branch, because a key belongs to one account and an order number stands alone; it has `open_quantity` and the event `Confirmed`, which KIS does not send. `order_updates()` takes no ID.
+
+A field that is an `Option` in the common type only because another broker does not give it is always `Some` here, unless a requirement below says otherwise.
 
 ## Requirements
 
@@ -211,7 +213,7 @@ The order of events here (commands, frames, the loss, the wait between attempts,
 - **KIWOOM-RT-64**: `event` follows `913`. `접수` is `Accepted` and `확인` is `Confirmed`, both with the quantity at `900` and the price at `901`, where a price of 0 (a market order, a cancel) or a `906` of `시장가` is `None`. `체결` is `Filled`, with the price at `914` and the quantity at `915`, whose official names (`단위체결가`, `단위체결량`) say they are of the single fill; a fill without a price is unreadable. `거부` is `Rejected`; this value comes from the official description and has not been measured. Any other value, including the `취소` the official description lists without saying when it is sent, is unreadable, so the subscription receives `Gap::Unreadable`.
 - **KIWOOM-RT-65**: The entry carries no date. `time` is the time of day at `908` on the date, in Korean time, on which hoga received the entry.
 - **KIWOOM-RT-66**: Every entry of the type goes to the one subscription, in the order received. hoga leaves none out and merges none.
-- **KIWOOM-RT-67**: `OrderUpdate` and `OrderEvent` are `Clone`, `Debug`, `PartialEq`, `Eq` and `#[non_exhaustive]`. The account number at `9201` is not read: `account` is `None`, and the number appears in no output (ADR-0011). `branch` is `None` too.
+- **KIWOOM-RT-67**: `OrderUpdate` and `OrderEvent` are `Clone`, `Debug`, `PartialEq`, `Eq` and `#[non_exhaustive]`. The account number at `9201` is not read: `account` is `None`, and the number appears in no output (ADR-0011). `branch` and `filled_quantity` are `None` too, and `time` is always `Some`.
 - **KIWOOM-RT-68**: After a reconnection the subscription to order updates is registered again with the others in the one message of KIWOOM-RT-42 and receives `Gap::Reconnected`. Updates sent while the connection was down are lost; the state of open orders is found with `orders()`.
 - **KIWOOM-RT-69**: When an amend or a cancel takes effect, Kiwoom sends the order it targeted once more, with its last status and its own time unchanged and an open quantity of 0. hoga delivers it as it is: an `Accepted` or `Confirmed` with an `open_quantity` of 0 means that nothing is left of that order, not that it was accepted again.
 

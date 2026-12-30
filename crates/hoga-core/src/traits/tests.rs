@@ -180,6 +180,78 @@ impl RealtimeMarketData for Echo {
     }
 }
 
+/// A broker whose default source is the consolidated feed. Every call goes on to [`Echo`].
+struct Whole;
+
+impl MarketData for Whole {
+    async fn quote_on(
+        &self,
+        symbol: Symbol,
+        source: impl Into<QuoteSource> + Send,
+    ) -> Result<Quote> {
+        Echo.quote_on(symbol, source).await
+    }
+
+    async fn order_book_on(
+        &self,
+        symbol: Symbol,
+        source: impl Into<QuoteSource> + Send,
+    ) -> Result<OrderBook> {
+        Echo.order_book_on(symbol, source).await
+    }
+
+    async fn candles_on(
+        &self,
+        symbol: Symbol,
+        source: impl Into<QuoteSource> + Send,
+        period: CandlePeriod,
+        dates: RangeInclusive<Date>,
+    ) -> Result<Vec<Candle>> {
+        Echo.candles_on(symbol, source, period, dates).await
+    }
+
+    async fn minute_candles_on(
+        &self,
+        symbol: Symbol,
+        source: impl Into<QuoteSource> + Send,
+        date: Date,
+    ) -> Result<Vec<MinuteCandle>> {
+        Echo.minute_candles_on(symbol, source, date).await
+    }
+
+    async fn symbols(&self) -> Result<Vec<ListedSymbol>> {
+        Echo.symbols().await
+    }
+
+    fn market_data_support(&self) -> MarketDataSupport {
+        MarketDataSupport::none()
+            .with_source(QuoteSource::Consolidated)
+            .with_default_source(QuoteSource::Consolidated)
+    }
+}
+
+impl RealtimeMarketData for Whole {
+    async fn trades_on(
+        &self,
+        symbols: &[Symbol],
+        source: impl Into<QuoteSource> + Send,
+    ) -> Result<Subscription<Trade>> {
+        Echo.trades_on(symbols, source).await
+    }
+
+    async fn order_books_on(
+        &self,
+        symbols: &[Symbol],
+        source: impl Into<QuoteSource> + Send,
+    ) -> Result<Subscription<OrderBook>> {
+        Echo.order_books_on(symbols, source).await
+    }
+
+    fn default_source(&self) -> QuoteSource {
+        QuoteSource::Consolidated
+    }
+}
+
 impl RealtimeOrders for Echo {
     async fn order_updates(&self) -> Result<Subscription<OrderUpdate>> {
         called("order_updates".to_owned())
@@ -307,7 +379,8 @@ async fn core_trait_1_every_method_passes_on_what_it_was_given() {
 }
 
 #[tokio::test]
-async fn core_trait_2_the_short_forms_ask_krx() {
+async fn core_trait_2_the_short_forms_ask_the_default_source() {
+    // KRX, unless the broker says otherwise.
     let krx = "quote Venue(Krx)";
     assert_eq!(reached(Echo.quote(samsung()).await), krx);
     assert_eq!(reached(Echo.quote_on(samsung(), Venue::Krx).await), krx);
@@ -315,6 +388,62 @@ async fn core_trait_2_the_short_forms_ask_krx() {
         reached(Echo.trades(&[samsung()]).await),
         reached(Echo.trades_on(&[samsung()], Venue::Krx).await)
     );
+    assert_eq!(Echo.default_source(), QuoteSource::Venue(Venue::Krx));
+
+    let day = date(2026, 12, 30);
+    assert_eq!(reached(Whole.quote(samsung()).await), "quote Consolidated");
+    assert_eq!(
+        reached(Whole.order_book(samsung()).await),
+        "order_book Consolidated"
+    );
+    assert_eq!(
+        reached(Whole.candles(samsung(), CandlePeriod::Day, day..=day).await),
+        "candles Consolidated Day 2026-12-30..=2026-12-30"
+    );
+    assert_eq!(
+        reached(Whole.minute_candles(samsung(), day).await),
+        "minute_candles Consolidated 2026-12-30"
+    );
+    assert_eq!(
+        reached(Whole.trades(&[samsung()]).await),
+        "trades 1 Consolidated"
+    );
+    assert_eq!(
+        reached(Whole.order_books(&[samsung()]).await),
+        "order_books 1 Consolidated"
+    );
+}
+
+#[tokio::test]
+async fn core_trait_11_pointers_and_dyn_companions_ask_the_default_source_of_the_broker() {
+    async fn books(realtime: impl RealtimeMarketData) -> (QuoteSource, String) {
+        (
+            realtime.default_source(),
+            reached(realtime.order_books(&[samsung()]).await),
+        )
+    }
+    let whole = (
+        QuoteSource::Consolidated,
+        "order_books 1 Consolidated".to_owned(),
+    );
+
+    let market: Box<dyn DynMarketData> = Box::new(Whole);
+    assert_eq!(reached(market.quote(samsung()).await), "quote Consolidated");
+    assert_eq!(
+        reached(Arc::new(Whole).order_book(samsung()).await),
+        "order_book Consolidated"
+    );
+
+    let realtime: Arc<dyn DynRealtimeMarketData> = Arc::new(Whole);
+    assert_eq!(realtime.default_source(), QuoteSource::Consolidated);
+    assert_eq!(
+        reached(realtime.trades(&[samsung()]).await),
+        "trades 1 Consolidated"
+    );
+    assert_eq!(books(&Whole).await, whole);
+    assert_eq!(books(Box::new(Whole)).await, whole);
+    assert_eq!(books(Arc::new(Whole)).await, whole);
+    assert_eq!(books(realtime).await, whole);
 }
 
 #[test]

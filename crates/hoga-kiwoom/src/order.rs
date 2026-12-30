@@ -81,11 +81,12 @@ impl<M: OrdersAllowed> Kiwoom<M> {
     /// - Any other reason the request failed. Rate limit and authentication failures are not
     ///   resent either.
     pub async fn place(&self, order: &Order) -> Result<OrderRef> {
-        let request = place_request(order).map_err(ErrorExt::order_not_placed)?;
+        let routing = order.routing().unwrap_or(DEFAULT_ROUTING);
+        let request = place_request(order, routing).map_err(ErrorExt::order_not_placed)?;
         let accepted = self.mutate::<Accepted>(request).await?;
         accepted
             .value
-            .order_ref(order.symbol(), order.routing(), accepted.sent_at)
+            .order_ref(order.symbol(), routing, accepted.sent_at)
     }
 
     /// Changes the price of the whole remaining quantity of an order.
@@ -194,7 +195,11 @@ struct PlaceBody<'a> {
     cond_uv: &'static str,
 }
 
-fn place_request(order: &Order) -> Result<Request<Mutation>> {
+/// Where an order goes when it names no routing: KRX, the default routing of this broker
+/// (ADR-0022).
+const DEFAULT_ROUTING: Routing = Routing::Venue(Venue::Krx);
+
+fn place_request(order: &Order, routing: Routing) -> Result<Request<Mutation>> {
     let symbol = korean(order.symbol())?;
     let (trde_tp, ord_uv) = match order.order_type() {
         OrderType::Limit(price) => (LIMIT, plain(price.as_decimal())),
@@ -208,7 +213,7 @@ fn place_request(order: &Order) -> Result<Request<Mutation>> {
         }
     };
     let body = PlaceBody {
-        dmst_stex_tp: venue_code(order.routing())?,
+        dmst_stex_tp: venue_code(routing)?,
         stk_cd: symbol.code(),
         ord_qty: plain(order.quantity().as_decimal()),
         ord_uv,

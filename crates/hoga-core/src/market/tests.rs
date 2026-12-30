@@ -27,20 +27,16 @@ fn amount(text: &str) -> Amount {
 }
 
 fn quote() -> Quote {
-    Quote::new(
-        samsung(),
-        QuoteSource::Venue(Venue::Nxt),
-        price("101"),
-        PriceChange::from_str("-2").unwrap(),
-        Percent::from_str("-1.94").unwrap(),
-        price("104"),
-        price("105"),
-        price("100"),
-        price("103"),
-        price("133"),
-        price("73"),
-        quantity("5000"),
-    )
+    Quote::new(samsung(), QuoteSource::Venue(Venue::Nxt), price("101"))
+        .with_change(PriceChange::from_str("-2").unwrap())
+        .with_change_rate(Percent::from_str("-1.94").unwrap())
+        .with_open(price("104"))
+        .with_high(price("105"))
+        .with_low(price("100"))
+        .with_base_price(price("103"))
+        .with_upper_limit(price("133"))
+        .with_lower_limit(price("73"))
+        .with_volume(quantity("5000"))
 }
 
 fn trade() -> Trade {
@@ -50,11 +46,11 @@ fn trade() -> Trade {
         Timestamp::from_second(1_800_000_000).unwrap(),
         price("101"),
         quantity("7"),
-        PriceChange::from_str("3").unwrap(),
-        Percent::from_str("3.06").unwrap(),
-        quantity("5000"),
-        amount("505000"),
     )
+    .with_change(PriceChange::from_str("3").unwrap())
+    .with_change_rate(Percent::from_str("3.06").unwrap())
+    .with_volume(quantity("5000"))
+    .with_turnover(amount("505000"))
 }
 
 #[test]
@@ -84,6 +80,17 @@ fn core_market_1_a_quote_holds_each_value_under_its_name() {
 #[test]
 fn core_market_2_the_turnover_of_a_quote_is_optional() {
     assert_eq!(quote().turnover, None);
+    let bare = Quote::new(samsung(), QuoteSource::Consolidated, price("101"));
+    assert_eq!(
+        (bare.change, bare.change_rate, bare.volume, bare.turnover),
+        (None, None, None, None)
+    );
+    assert_eq!(
+        (bare.open, bare.high, bare.low, bare.base_price),
+        (None, None, None, None)
+    );
+    assert_eq!((bare.upper_limit, bare.lower_limit), (None, None));
+    assert_eq!(serde_json::to_value(&bare).unwrap()["open"], json!(null));
 
     let quote = quote().with_turnover(amount("505000"));
 
@@ -104,9 +111,8 @@ fn core_market_3_an_order_book_holds_each_value_under_its_name() {
         QuoteSource::Venue(Venue::Krx),
         vec![level, Level::new(price("102"), quantity("40"))],
         vec![Level::new(price("100"), quantity("50"))],
-        quantity("70"),
-        quantity("50"),
-    );
+    )
+    .with_totals(quantity("70"), quantity("50"));
 
     assert_eq!(
         serde_json::to_value(&book).unwrap(),
@@ -122,6 +128,18 @@ fn core_market_3_an_order_book_holds_each_value_under_its_name() {
             "total_bid_quantity": "50",
         })
     );
+
+    // A broker that gives no totals leaves them out; they are not added up from the levels.
+    let bare = OrderBook::new(
+        samsung(),
+        QuoteSource::Consolidated,
+        vec![level],
+        Vec::new(),
+    );
+    assert_eq!(
+        (bare.total_ask_quantity, bare.total_bid_quantity),
+        (None, None)
+    );
 }
 
 #[test]
@@ -133,8 +151,8 @@ fn core_market_4_candles_hold_each_value_under_its_name() {
         price("100"),
         price("101"),
         quantity("5000"),
-        amount("505000"),
-    );
+    )
+    .with_turnover(amount("505000"));
     assert_eq!(
         serde_json::to_value(&candle).unwrap(),
         json!({
@@ -147,6 +165,16 @@ fn core_market_4_candles_hold_each_value_under_its_name() {
             "turnover": "505000",
         })
     );
+
+    let bare = Candle::new(
+        Date::constant(2026, 12, 24),
+        price("104"),
+        price("105"),
+        price("100"),
+        price("101"),
+        quantity("5000"),
+    );
+    assert_eq!(bare.turnover, None);
 
     let minute = MinuteCandle::new(
         Timestamp::from_second(1_800_000_000).unwrap(),
@@ -207,6 +235,17 @@ fn core_market_6_a_trade_holds_each_value_under_its_name() {
 fn core_market_7_the_venue_and_the_side_of_a_trade_are_optional() {
     let plain = trade();
     assert_eq!((plain.venue, plain.side), (None, None));
+    let bare = Trade::new(
+        samsung(),
+        QuoteSource::Consolidated,
+        Timestamp::from_second(1_800_000_000).unwrap(),
+        price("101"),
+        quantity("7"),
+    );
+    assert_eq!(
+        (bare.change, bare.change_rate, bare.volume, bare.turnover),
+        (None, None, None, None)
+    );
 
     let trade = trade().with_venue(Venue::Nxt).with_side(Side::Sell);
 

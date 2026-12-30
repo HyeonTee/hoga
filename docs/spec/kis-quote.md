@@ -44,18 +44,20 @@ pub struct Quote {
     pub symbol: Symbol,
     pub source: QuoteSource,
     pub price: Price,             // last price
-    pub change: PriceChange,      // change from the previous close
-    pub change_rate: Percent,     // change rate
-    pub open: Price,              // open
-    pub high: Price,              // high
-    pub low: Price,               // low
-    pub base_price: Price,        // base price
-    pub upper_limit: Price,       // upper price limit
-    pub lower_limit: Price,       // lower price limit
-    pub volume: Quantity,         // cumulative volume
+    pub change: Option<PriceChange>, // change from the previous close
+    pub change_rate: Option<Percent>, // change rate
+    pub open: Option<Price>,      // open
+    pub high: Option<Price>,      // high
+    pub low: Option<Price>,       // low
+    pub base_price: Option<Price>, // base price
+    pub upper_limit: Option<Price>, // upper price limit
+    pub lower_limit: Option<Price>, // lower price limit
+    pub volume: Option<Quantity>, // cumulative volume
     pub turnover: Option<Amount>, // cumulative turnover; KIS always gives it
 }
 ```
+
+A field that is an `Option` in the common type only because another broker does not give it is always `Some` here, unless a requirement below says otherwise.
 
 ## Requirements
 

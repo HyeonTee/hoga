@@ -1,6 +1,6 @@
 [package]
 name = "hoga-kiwoom"
-version = "0.2.1"
+version = "0.3.0"
 description = "Async client for the Kiwoom Securities (키움증권) REST and realtime APIs. Part of hoga."
 edition.workspace = true
 rust-version.workspace = true
@@ -15,9 +15,9 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
-hoga-core = { path = "../hoga-core", version = "0.2.1" }
+hoga-core = { path = "../hoga-core", version = "0.3.0" }
 # Pinned: hoga-transport makes no compatibility promise between releases (ADR-0016).
-hoga-transport = { path = "../hoga-transport", version = "=0.2.1" }
+hoga-transport = { path = "../hoga-transport", version = "=0.3.0" }
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

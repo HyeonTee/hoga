@@ -214,12 +214,12 @@ async fn kiwoom_power_5_the_measured_response_becomes_buying_power() {
         .unwrap();
 
     assert_eq!(power.symbol, samsung());
-    assert_eq!(power.cash, Amount::from(9_965_000_i64));
+    assert_eq!(power.cash, Some(Amount::from(9_965_000_i64)));
     assert_eq!(power.amount, Amount::from(9_965_000_i64));
-    assert_eq!(power.quantity, Quantity::from(55_u32));
-    assert_eq!(power.unit_price, Price::from(178_900_u32));
-    assert_eq!(power.margin_amount, Amount::from(50_000_000_i64));
-    assert_eq!(power.margin_quantity, Quantity::from(279_u32));
+    assert_eq!(power.quantity, Some(Quantity::from(55_u32)));
+    assert_eq!(power.unit_price, Some(Price::from(178_900_u32)));
+    assert_eq!(power.margin_amount, Some(Amount::from(50_000_000_i64)));
+    assert_eq!(power.margin_quantity, Some(Quantity::from(279_u32)));
 }
 
 #[tokio::test]
@@ -398,7 +398,7 @@ async fn kiwoom_power_9_a_market_order_is_asked_about_at_the_krx_upper_price_lim
         .await
         .unwrap();
 
-    assert_eq!(power.unit_price, Price::from(241_000_u32));
+    assert_eq!(power.unit_price, Some(Price::from(241_000_u32)));
     let requests = requests(&server);
     assert_eq!(requests[0].header("api-id"), Some("ka10001"));
     assert_eq!(sent(&requests[0]), json!({"stk_cd": "005930"}));
@@ -465,9 +465,13 @@ async fn kiwoom_power_10_the_margin_values_are_those_of_the_applied_rate() {
             .await
             .unwrap();
 
-        assert_eq!(power.margin_amount, Amount::from(amount), "{rate}");
-        assert_eq!(power.margin_quantity, Quantity::from(quantity), "{rate}");
+        assert_eq!(power.margin_amount, Some(Amount::from(amount)), "{rate}");
+        assert_eq!(
+            power.margin_quantity,
+            Some(Quantity::from(quantity)),
+            "{rate}"
+        );
         // The values without margin buying do not depend on the rate.
-        assert_eq!(power.quantity, Quantity::from(55_u32));
+        assert_eq!(power.quantity, Some(Quantity::from(55_u32)));
     }
 }

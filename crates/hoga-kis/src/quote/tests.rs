@@ -282,17 +282,17 @@ async fn kis_quote_10_the_measured_response_becomes_a_quote() {
     let quote = kis.quote(samsung()).await.unwrap();
 
     assert_eq!(quote.price, Price::from(180_800_u32));
-    assert_eq!(quote.change, PriceChange::from(6_800_i32));
-    assert_eq!(quote.change_rate, "3.91".parse().unwrap());
-    assert_eq!(quote.open, Price::from(180_700_u32));
-    assert_eq!(quote.high, Price::from(181_000_u32));
-    assert_eq!(quote.low, Price::from(176_200_u32));
-    assert_eq!(quote.base_price, Price::from(174_000_u32));
-    assert_eq!(quote.upper_limit, Price::from(226_000_u32));
-    assert_eq!(quote.lower_limit, Price::from(121_800_u32));
-    assert_eq!(quote.volume, Quantity::from(17_556_721_u32));
+    assert_eq!(quote.change, Some(PriceChange::from(6_800_i32)));
+    assert_eq!(quote.change_rate, Some("3.91".parse().unwrap()));
+    assert_eq!(quote.open, Some(Price::from(180_700_u32)));
+    assert_eq!(quote.high, Some(Price::from(181_000_u32)));
+    assert_eq!(quote.low, Some(Price::from(176_200_u32)));
+    assert_eq!(quote.base_price, Some(Price::from(174_000_u32)));
+    assert_eq!(quote.upper_limit, Some(Price::from(226_000_u32)));
+    assert_eq!(quote.lower_limit, Some(Price::from(121_800_u32)));
+    assert_eq!(quote.volume, Some(Quantity::from(17_556_721_u32)));
     assert_eq!(quote.turnover, Some(Amount::from(3_130_572_104_020_i64)));
-    assert_eq!(quote.price - quote.base_price, quote.change);
+    assert_eq!(Some(quote.price - quote.base_price.unwrap()), quote.change);
 }
 
 #[tokio::test]
@@ -330,7 +330,7 @@ async fn kis_quote_11_decimal_values_are_kept_exactly() {
     let quote = kis.quote(samsung()).await.unwrap();
 
     assert_eq!(quote.price.to_string(), "12.30");
-    assert_eq!(quote.change_rate.to_string(), "-0.10");
+    assert_eq!(quote.change_rate.unwrap().to_string(), "-0.10");
 }
 
 #[tokio::test]
@@ -356,8 +356,8 @@ async fn kis_quote_12_a_fall_is_a_negative_change_whatever_the_sign_field_says()
 
     for _ in 0..3 {
         let quote = kis.quote(samsung()).await.unwrap();
-        assert_eq!(quote.change, PriceChange::from(-110_i32));
-        assert!(quote.change_rate < Percent::ZERO);
+        assert_eq!(quote.change, Some(PriceChange::from(-110_i32)));
+        assert!(quote.change_rate < Some(Percent::ZERO));
     }
 }
 

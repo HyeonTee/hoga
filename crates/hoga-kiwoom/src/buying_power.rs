@@ -31,7 +31,9 @@ impl<M: Mode> Kiwoom<M> {
     /// let power = kiwoom
     ///     .buying_power(Symbol::kr("005930")?, OrderType::Market)
     ///     .await?;
-    /// println!("can buy {} shares at up to {}", power.quantity, power.unit_price);
+    /// if let (Some(quantity), Some(unit_price)) = (power.quantity, power.unit_price) {
+    ///     println!("can buy {quantity} shares at up to {unit_price}");
+    /// }
     /// # Ok(())
     /// # }
     /// ```
@@ -72,7 +74,12 @@ impl<M: Mode> Kiwoom<M> {
                 price
             }
             OrderType::Market => {
-                let limit = self.quote(symbol).await?.upper_limit;
+                let limit = self.quote(symbol).await?.upper_limit.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Decode,
+                        "quote response: the upper price limit is missing",
+                    )
+                })?;
                 if limit.as_decimal().is_zero() {
                     return Err(Error::new(
                         ErrorKind::Decode,
@@ -215,13 +222,13 @@ impl Wire<'_> {
         };
         Ok(BuyingPower::new(
             symbol,
-            FIELDS.plain("ord_alowa", &self.ord_alowa)?,
             FIELDS.plain("min_ord_alow_amt", &self.min_ord_alow_amt)?,
-            FIELDS.plain("min_ord_alowq", &self.min_ord_alowq)?,
-            unit_price,
-            FIELDS.plain(amount_name, amount)?,
-            FIELDS.plain(quantity_name, quantity)?,
-        ))
+        )
+        .with_cash(FIELDS.plain("ord_alowa", &self.ord_alowa)?)
+        .with_quantity(FIELDS.plain("min_ord_alowq", &self.min_ord_alowq)?)
+        .with_unit_price(unit_price)
+        .with_margin_amount(FIELDS.plain(amount_name, amount)?)
+        .with_margin_quantity(FIELDS.plain(quantity_name, quantity)?))
     }
 }
 

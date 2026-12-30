@@ -47,7 +47,7 @@ impl Symbol {
 #[non_exhaustive]
 pub enum Venue { Krx, Nxt }
 
-/// Where an order is sent. The default is KRX.
+/// Where an order is sent.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Routing { Venue(Venue), Smart }

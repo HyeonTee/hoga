@@ -58,7 +58,7 @@ impl<M: Mode> Kiwoom<M> {
 - **KIWOOM-ORDER-1**: An order is built only by starting with `Order::buy` or `Order::sell` and finishing with `limit` or `market`. `OrderBuilder` is not an order, so code that passes one to `place` without choosing an order type does not compile. A limit order always has a price and a market order cannot have one (`OrderType`).
 - **KIWOOM-ORDER-2**: The quantity must be an integer of at least 1. If it is 0 or has a fractional part, `limit` and `market` return an `InvalidRequest` error.
 - **KIWOOM-ORDER-3**: The price of a limit order must be greater than 0. Otherwise `limit` returns an `InvalidRequest` error. Tick size and the upper and lower price limits are not checked; the broker decides.
-- **KIWOOM-ORDER-4**: The default routing of an order is KRX (ADR-0004). `on` and `smart` change it.
+- **KIWOOM-ORDER-4**: An order names no routing unless `on` or `smart` sets one. An order that names none is sent to KRX, the default routing of Kiwoom (ADR-0022), and the returned reference says KRX.
 - **KIWOOM-ORDER-5**: `Order` is `Clone`, `Debug`, `PartialEq` and `Eq`. Its values are read through accessor methods. Fields cannot be changed directly, so an order that has not passed validation does not exist.
 - **KIWOOM-ORDER-6**: `Side` has only `Buy` and `Sell` and will not grow. `OrderType` may grow (`#[non_exhaustive]`).
 

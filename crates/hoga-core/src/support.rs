@@ -38,6 +38,7 @@ pub struct MarketDataSupport {
     month: bool,
     year: bool,
     symbol_list: bool,
+    default_source: QuoteSource,
 }
 
 impl MarketDataSupport {
@@ -54,6 +55,7 @@ impl MarketDataSupport {
             month: false,
             year: false,
             symbol_list: false,
+            default_source: QuoteSource::Venue(Venue::Krx),
         }
     }
 
@@ -70,6 +72,7 @@ impl MarketDataSupport {
             month: true,
             year: true,
             symbol_list: true,
+            default_source: QuoteSource::Venue(Venue::Krx),
         }
     }
 
@@ -97,6 +100,21 @@ impl MarketDataSupport {
     pub const fn with_symbol_list(mut self) -> Self {
         self.symbol_list = true;
         self
+    }
+
+    /// Sets the quote source a query uses when the caller names none (the broker's default).
+    /// It is KRX unless set. It does not add the source to what is supported.
+    #[must_use]
+    pub fn with_default_source(mut self, source: impl Into<QuoteSource>) -> Self {
+        self.default_source = source.into();
+        self
+    }
+
+    /// The quote source a query uses when the caller names none: `quote`, `order_book`,
+    /// `candles`, `minute_candles`, `trades` and `order_books` use it.
+    #[must_use]
+    pub const fn default_source(&self) -> QuoteSource {
+        self.default_source
     }
 
     /// Whether quotes, order books and candles can be asked of this quote source.
@@ -163,6 +181,7 @@ pub struct TradingSupport {
     smart: bool,
     limit: bool,
     market: bool,
+    default_routing: Routing,
 }
 
 impl TradingSupport {
@@ -176,6 +195,7 @@ impl TradingSupport {
             smart: false,
             limit: false,
             market: false,
+            default_routing: Routing::Venue(Venue::Krx),
         }
     }
 
@@ -189,6 +209,7 @@ impl TradingSupport {
             smart: true,
             limit: true,
             market: true,
+            default_routing: Routing::Venue(Venue::Krx),
         }
     }
 
@@ -201,6 +222,20 @@ impl TradingSupport {
             Routing::Smart => self.smart = true,
         }
         self
+    }
+
+    /// Sets where an order goes when it names no routing (the broker's default). It is KRX
+    /// unless set. It does not add the routing to what is supported.
+    #[must_use]
+    pub fn with_default_routing(mut self, routing: impl Into<Routing>) -> Self {
+        self.default_routing = routing.into();
+        self
+    }
+
+    /// Where an order goes when it names no routing.
+    #[must_use]
+    pub const fn default_routing(&self) -> Routing {
+        self.default_routing
     }
 
     /// Adds limit orders.
@@ -238,9 +273,11 @@ impl TradingSupport {
     }
 
     /// Whether this order can be placed: both its routing and its order type are supported.
-    /// It says nothing about the symbol, the price or the account.
+    /// An order that names no routing goes by the default routing. It says nothing about the
+    /// symbol, the price or the account.
     #[must_use]
     pub fn order(&self, order: &Order) -> bool {
-        self.routing(order.routing()) && self.order_type(&order.order_type())
+        self.routing(order.routing().unwrap_or(self.default_routing))
+            && self.order_type(&order.order_type())
     }
 }

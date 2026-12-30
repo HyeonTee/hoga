@@ -27,13 +27,9 @@ fn amount(text: &str) -> Amount {
 }
 
 fn balance() -> Balance {
-    Balance::new(
-        amount("1000"),
-        amount("2000"),
-        amount("1900"),
-        amount("-100"),
-        amount("2900"),
-    )
+    Balance::new(amount("2000"), amount("1900"), amount("-100"))
+        .with_deposit(amount("1000"))
+        .with_total_assets(amount("2900"))
 }
 
 fn position() -> Position {
@@ -41,7 +37,6 @@ fn position() -> Position {
         samsung(),
         "삼성전자".to_owned(),
         quantity("2"),
-        quantity("1"),
         price("1000"),
         amount("2000"),
         price("950"),
@@ -49,6 +44,7 @@ fn position() -> Position {
         amount("-100"),
         Percent::from_str("-5").unwrap(),
     )
+    .with_orderable_quantity(quantity("1"))
 }
 
 #[test]
@@ -79,7 +75,7 @@ fn core_portfolio_2_the_settled_deposit_and_net_assets_are_optional() {
 
     assert_eq!(balance.settled_deposit, Some(amount("700")));
     assert_eq!(balance.net_assets, Some(amount("2800")));
-    assert_eq!(balance.deposit, amount("1000"));
+    assert_eq!(balance.deposit, Some(amount("1000")));
 }
 
 #[test]
@@ -117,15 +113,12 @@ fn core_portfolio_4_a_portfolio_keeps_the_order_of_its_positions() {
 
 #[test]
 fn core_portfolio_5_a_buying_power_holds_each_value_under_its_name() {
-    let power = BuyingPower::new(
-        samsung(),
-        amount("10000"),
-        amount("9000"),
-        quantity("9"),
-        price("1000"),
-        amount("20000"),
-        quantity("20"),
-    );
+    let power = BuyingPower::new(samsung(), amount("9000"))
+        .with_cash(amount("10000"))
+        .with_quantity(quantity("9"))
+        .with_unit_price(price("1000"))
+        .with_margin_amount(amount("20000"))
+        .with_margin_quantity(quantity("20"));
 
     assert_eq!(
         serde_json::to_value(&power).unwrap(),
@@ -139,6 +132,35 @@ fn core_portfolio_5_a_buying_power_holds_each_value_under_its_name() {
             "margin_quantity": "20",
         })
     );
+}
+
+#[test]
+fn core_portfolio_7_what_a_broker_may_not_give_is_none_until_set() {
+    let balance = Balance::new(amount("2000"), amount("1900"), amount("-100"));
+    assert_eq!((balance.deposit, balance.total_assets), (None, None));
+    assert_eq!(
+        serde_json::to_value(&balance).unwrap()["deposit"],
+        json!(null)
+    );
+
+    let position = Position::new(
+        samsung(),
+        "삼성전자".to_owned(),
+        quantity("2"),
+        price("1000"),
+        amount("2000"),
+        price("950"),
+        amount("1900"),
+        amount("-100"),
+        Percent::from_str("-5").unwrap(),
+    );
+    assert_eq!(position.orderable_quantity, None);
+
+    let power = BuyingPower::new(samsung(), amount("9000"));
+    assert_eq!(power.amount, amount("9000"));
+    assert_eq!((power.cash, power.unit_price), (None, None));
+    assert_eq!((power.quantity, power.margin_quantity), (None, None));
+    assert_eq!(power.margin_amount, None);
 }
 
 #[test]

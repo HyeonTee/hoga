@@ -34,7 +34,6 @@ fn record() -> OrderRecord {
         Some("0000012344".to_owned()),
         Timestamp::from_second(1_800_000_000).unwrap(),
         samsung(),
-        "삼성전자".to_owned(),
         Side::Sell,
         quantity("10"),
         Some(price("70100")),
@@ -42,6 +41,7 @@ fn record() -> OrderRecord {
         Some(price("70050")),
         quantity("6"),
     )
+    .with_name("삼성전자".to_owned())
 }
 
 fn update() -> OrderUpdate {
@@ -52,9 +52,9 @@ fn update() -> OrderUpdate {
         samsung(),
         Side::Buy,
         quantity("10"),
-        Timestamp::from_second(1_800_000_000).unwrap(),
         OrderEvent::Rejected,
     )
+    .with_time(Timestamp::from_second(1_800_000_000).unwrap())
 }
 
 #[test]
@@ -103,16 +103,20 @@ fn core_order_3_a_limit_price_is_above_zero() {
 }
 
 #[test]
-fn core_order_4_an_order_goes_to_krx_unless_told_otherwise() {
+fn core_order_4_an_order_names_no_routing_unless_told_otherwise() {
     let order = Order::buy(samsung(), quantity("1")).market().unwrap();
 
-    assert_eq!(order.routing(), Routing::Venue(Venue::Krx));
+    assert_eq!(order.routing(), None);
     assert_eq!(
         order.clone().on(Venue::Nxt).routing(),
-        Routing::Venue(Venue::Nxt)
+        Some(Routing::Venue(Venue::Nxt))
     );
-    assert_eq!(order.clone().smart().routing(), Routing::Smart);
-    assert_eq!(order.clone().smart().on(Venue::Krx), order);
+    assert_eq!(order.clone().smart().routing(), Some(Routing::Smart));
+    assert_eq!(
+        order.clone().smart().on(Venue::Krx).routing(),
+        Some(Routing::Venue(Venue::Krx))
+    );
+    assert_ne!(order.clone().on(Venue::Krx), order);
 }
 
 #[test]
@@ -238,6 +242,30 @@ fn core_order_11_what_only_some_brokers_give_of_a_record_is_optional() {
     assert_eq!(record.canceled_quantity, Some(quantity("2")));
     assert_eq!(record.rejected_quantity, Some(quantity("1")));
     assert_eq!(record.remaining_quantity, quantity("6"));
+    assert_eq!(record.name.as_deref(), Some("삼성전자"));
+
+    let bare = OrderRecord::new(
+        placed(),
+        OrderKind::New,
+        None,
+        Timestamp::from_second(1_800_000_000).unwrap(),
+        samsung(),
+        Side::Buy,
+        quantity("10"),
+        None,
+        quantity("0"),
+        None,
+        quantity("10"),
+    );
+    assert_eq!(bare.name, None);
+    assert_eq!(
+        (
+            bare.filled_amount,
+            bare.canceled_quantity,
+            bare.rejected_quantity
+        ),
+        (None, None, None)
+    );
 }
 
 #[test]
@@ -250,24 +278,39 @@ fn core_order_12_an_update_holds_each_value_under_its_name() {
     assert_eq!(update.symbol, samsung());
     assert_eq!(update.side, Side::Buy);
     assert_eq!(update.order_quantity, quantity("10"));
-    assert_eq!(update.time, Timestamp::from_second(1_800_000_000).unwrap());
+    assert_eq!(
+        update.time,
+        Some(Timestamp::from_second(1_800_000_000).unwrap())
+    );
     assert_eq!(update.event, OrderEvent::Rejected);
     assert_eq!(update.clone(), update);
 }
 
 #[test]
 fn core_order_13_what_only_some_brokers_give_of_an_update_is_optional() {
-    let bare = update();
+    let bare = OrderUpdate::new(
+        "0000012345".to_owned(),
+        None,
+        OrderKind::New,
+        samsung(),
+        Side::Buy,
+        quantity("10"),
+        OrderEvent::Rejected,
+    );
     assert_eq!(bare.account, None);
     assert_eq!(bare.branch, None);
     assert_eq!(bare.open_quantity, None);
+    assert_eq!(bare.filled_quantity, None);
+    assert_eq!(bare.time, None);
 
     let account = AccountId::new("50123456-01").unwrap();
     let full = update()
         .with_account(account.clone())
         .with_branch("00950".to_owned())
-        .with_open_quantity(quantity("6"));
+        .with_open_quantity(quantity("6"))
+        .with_filled_quantity(quantity("4"));
 
+    assert_eq!(full.filled_quantity, Some(quantity("4")));
     assert_eq!(full.account, Some(account));
     assert_eq!(full.branch.as_deref(), Some("00950"));
     assert_eq!(full.open_quantity, Some(quantity("6")));

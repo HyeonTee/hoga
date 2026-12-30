@@ -320,7 +320,7 @@ async fn kis_order_53_a_row_is_read_into_a_record() {
     // 09:11:53 Korean time (KST).
     assert_eq!(resting.ordered_at, timestamp("2026-12-21T00:11:53Z"));
     assert_eq!(resting.symbol, Symbol::kr("005930").unwrap());
-    assert_eq!(resting.name, "삼성전자");
+    assert_eq!(resting.name.as_deref(), Some("삼성전자"));
     assert_eq!(resting.side, Side::Buy);
     assert_eq!(resting.quantity, Quantity::from(3_u32));
     assert_eq!(resting.price, Some(Price::from(124_700_u32)));
@@ -353,7 +353,7 @@ async fn kis_order_53_sells_and_padded_names_are_read() {
     let records = orders_of([last(&[row])]).await.unwrap();
 
     assert_eq!(records[0].side, Side::Sell);
-    assert_eq!(records[0].name, "삼성전자우");
+    assert_eq!(records[0].name.as_deref(), Some("삼성전자우"));
 }
 
 #[tokio::test]

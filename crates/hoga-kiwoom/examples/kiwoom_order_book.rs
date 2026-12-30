@@ -37,10 +37,10 @@ async fn main() -> hoga_kiwoom::Result<()> {
             }
             Err(error) => return Err(error),
         };
-        println!(
-            "{symbol} {name}: total ask quantity {} / total bid quantity {}",
-            book.total_ask_quantity, book.total_bid_quantity
-        );
+        // The totals are `None` at a broker whose order book does not carry them.
+        if let (Some(ask), Some(bid)) = (book.total_ask_quantity, book.total_bid_quantity) {
+            println!("{symbol} {name}: total ask quantity {ask} / total bid quantity {bid}");
+        }
         // Print asks from the highest price down, then bids below them from the highest price
         // down.
         for level in book.asks.iter().take(3).rev() {

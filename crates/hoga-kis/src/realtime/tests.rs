@@ -805,10 +805,10 @@ async fn kis_rt_21_a_trade_record_is_read_by_position() {
     assert_eq!(trade.time, "2026-12-22T00:26:11Z".parse().unwrap());
     assert_eq!(trade.price, Price::from(182_000_u32));
     assert_eq!(trade.quantity, Quantity::from(49_u32));
-    assert_eq!(trade.change.to_string(), "-3600");
-    assert_eq!(trade.change_rate.to_string(), "-1.94");
-    assert_eq!(trade.volume, Quantity::from(2_502_332_u32));
-    assert_eq!(trade.turnover, Amount::from(458_602_335_250_i64));
+    assert_eq!(trade.change.unwrap().to_string(), "-3600");
+    assert_eq!(trade.change_rate.unwrap().to_string(), "-1.94");
+    assert_eq!(trade.volume, Some(Quantity::from(2_502_332_u32)));
+    assert_eq!(trade.turnover, Some(Amount::from(458_602_335_250_i64)));
 }
 
 #[tokio::test]
@@ -835,8 +835,8 @@ async fn kis_rt_22_an_order_book_record_is_read_by_position() {
         book.bids,
         [level(181_900, 20), level(181_800, 21), level(181_700, 22)]
     );
-    assert_eq!(book.total_ask_quantity, Quantity::from(33_u32));
-    assert_eq!(book.total_bid_quantity, Quantity::from(63_u32));
+    assert_eq!(book.total_ask_quantity, Some(Quantity::from(33_u32)));
+    assert_eq!(book.total_bid_quantity, Some(Quantity::from(63_u32)));
 }
 
 #[tokio::test]
@@ -1747,7 +1747,7 @@ async fn kis_rt_65_the_time_takes_the_date_of_arrival_in_korean_time() {
     };
     let after = crate::kst::today();
 
-    let local = hoga_core::jiff::tz::offset(9).to_datetime(update.time);
+    let local = hoga_core::jiff::tz::offset(9).to_datetime(update.time.unwrap());
     assert!(local.date() == before || local.date() == after);
     assert_eq!((local.hour(), local.minute(), local.second()), (10, 26, 43));
 }

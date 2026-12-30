@@ -37,16 +37,18 @@ impl<M: Mode> KisAccount<M> {
 #[non_exhaustive]
 pub struct BuyingPower {
     pub symbol: Symbol,
-    pub cash: Amount,
+    pub cash: Option<Amount>,
     pub amount: Amount,
-    pub quantity: Quantity,
-    pub unit_price: Price,
-    pub margin_amount: Amount,
-    pub margin_quantity: Quantity,
+    pub quantity: Option<Quantity>,
+    pub unit_price: Option<Price>,
+    pub margin_amount: Option<Amount>,
+    pub margin_quantity: Option<Quantity>,
 }
 ```
 
 The call takes a symbol and an `OrderType` rather than an `Order`, so that an input with no meaning here, such as a sell order or an order quantity, cannot be written.
+
+A field that is an `Option` in the common type only because another broker does not give it is always `Some` here, unless a requirement below says otherwise.
 
 ## Requirements
 

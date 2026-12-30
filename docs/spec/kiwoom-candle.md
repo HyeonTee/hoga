@@ -77,7 +77,7 @@ pub struct Candle {
     pub low: Price,          // low
     pub close: Price,        // close
     pub volume: Quantity,    // volume
-    pub turnover: Amount,    // turnover
+    pub turnover: Option<Amount>, // turnover
 }
 
 #[non_exhaustive]
@@ -92,6 +92,8 @@ pub struct MinuteCandle {
 ```
 
 `Date` is `jiff::civil::Date` and `Timestamp` is `jiff::Timestamp` (ADR-0015). A daily candle is keyed by a date and a minute candle by an instant, so the types are separate.
+
+A field that is an `Option` in the common type only because another broker does not give it is always `Some` here, unless a requirement below says otherwise.
 
 ## Requirements
 

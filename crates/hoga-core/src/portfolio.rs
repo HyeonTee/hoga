@@ -45,8 +45,8 @@ impl Portfolio {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct Balance {
-    /// Deposit.
-    pub deposit: Amount,
+    /// Deposit. `None` when the broker's balance does not carry it.
+    pub deposit: Option<Amount>,
     /// Total purchase amount of the positions.
     pub purchase_amount: Amount,
     /// Total valuation of the positions.
@@ -55,8 +55,9 @@ pub struct Balance {
     /// costs are taken off depends on the broker.
     pub profit_loss: Amount,
     /// What the account is worth: cash and positions valued together. Whether selling costs
-    /// are taken off depends on the broker.
-    pub total_assets: Amount,
+    /// are taken off depends on the broker. `None` when the broker's balance does not carry
+    /// it.
+    pub total_assets: Option<Amount>,
     /// The deposit as it will be once today's trades are settled. `None` when the broker's
     /// balance does not carry it.
     pub settled_deposit: Option<Amount>,
@@ -68,22 +69,30 @@ impl Balance {
     /// Creates a balance from what every broker supplies. The arguments are in the order of
     /// the fields.
     #[must_use]
-    pub const fn new(
-        deposit: Amount,
-        purchase_amount: Amount,
-        valuation: Amount,
-        profit_loss: Amount,
-        total_assets: Amount,
-    ) -> Self {
+    pub const fn new(purchase_amount: Amount, valuation: Amount, profit_loss: Amount) -> Self {
         Self {
-            deposit,
+            deposit: None,
             purchase_amount,
             valuation,
             profit_loss,
-            total_assets,
+            total_assets: None,
             settled_deposit: None,
             net_assets: None,
         }
+    }
+
+    /// Sets the deposit.
+    #[must_use]
+    pub const fn with_deposit(mut self, deposit: Amount) -> Self {
+        self.deposit = Some(deposit);
+        self
+    }
+
+    /// Sets what the account is worth.
+    #[must_use]
+    pub const fn with_total_assets(mut self, total_assets: Amount) -> Self {
+        self.total_assets = Some(total_assets);
+        self
     }
 
     /// Sets the deposit as it will be once today's trades are settled.
@@ -111,8 +120,9 @@ pub struct Position {
     pub name: String,
     /// The quantity held.
     pub quantity: Quantity,
-    /// The quantity that can be ordered (sold) now.
-    pub orderable_quantity: Quantity,
+    /// The quantity that can be ordered (sold) now. `None` when the broker's positions do not
+    /// carry it.
+    pub orderable_quantity: Option<Quantity>,
     /// The average purchase price.
     pub average_price: Price,
     /// The purchase amount.
@@ -129,7 +139,8 @@ pub struct Position {
 }
 
 impl Position {
-    /// Creates a position. The arguments are in the order of the fields.
+    /// Creates a position from what every broker supplies. The arguments are in the order of
+    /// the fields.
     #[expect(
         clippy::too_many_arguments,
         reason = "one argument per required field; a broker crate calls this in one place"
@@ -139,7 +150,6 @@ impl Position {
         symbol: Symbol,
         name: String,
         quantity: Quantity,
-        orderable_quantity: Quantity,
         average_price: Price,
         purchase_amount: Amount,
         price: Price,
@@ -151,7 +161,7 @@ impl Position {
             symbol,
             name,
             quantity,
-            orderable_quantity,
+            orderable_quantity: None,
             average_price,
             purchase_amount,
             price,
@@ -159,6 +169,13 @@ impl Position {
             profit_loss,
             profit_loss_rate,
         }
+    }
+
+    /// Sets the quantity that can be ordered now.
+    #[must_use]
+    pub const fn with_orderable_quantity(mut self, orderable_quantity: Quantity) -> Self {
+        self.orderable_quantity = Some(orderable_quantity);
+        self
     }
 }
 
@@ -173,42 +190,74 @@ impl Position {
 pub struct BuyingPower {
     /// The symbol that was asked about.
     pub symbol: Symbol,
-    /// The cash that can be used for orders.
-    pub cash: Amount,
+    /// The cash that can be used for orders. `None` when the broker's answer does not carry
+    /// it.
+    pub cash: Option<Amount>,
     /// The amount that can be bought without margin buying.
     pub amount: Amount,
-    /// The quantity that can be bought without margin buying, at `unit_price`.
-    pub quantity: Quantity,
+    /// The quantity that can be bought without margin buying, at `unit_price`. `None` when
+    /// the broker's answer does not carry it; hoga does not work it out from the amount.
+    pub quantity: Option<Quantity>,
     /// The price per share the quantities were worked out with. For a limit order it is the
     /// price asked about. For a market order it is the upper price limit, so the quantity is
-    /// what can be bought in the worst case.
-    pub unit_price: Price,
-    /// The largest amount that can be bought with margin buying.
-    pub margin_amount: Amount,
-    /// The largest quantity that can be bought with margin buying, at `unit_price`.
-    pub margin_quantity: Quantity,
+    /// what can be bought in the worst case. `None` when the broker gives no quantities.
+    pub unit_price: Option<Price>,
+    /// The largest amount that can be bought with margin buying. `None` when the broker's
+    /// answer does not carry it.
+    pub margin_amount: Option<Amount>,
+    /// The largest quantity that can be bought with margin buying, at `unit_price`. `None`
+    /// when the broker's answer does not carry it.
+    pub margin_quantity: Option<Quantity>,
 }
 
 impl BuyingPower {
-    /// Creates a buying power. The arguments are in the order of the fields.
+    /// Creates a buying power from what every broker supplies: the symbol asked about and the
+    /// amount that can be bought without margin buying.
     #[must_use]
-    pub const fn new(
-        symbol: Symbol,
-        cash: Amount,
-        amount: Amount,
-        quantity: Quantity,
-        unit_price: Price,
-        margin_amount: Amount,
-        margin_quantity: Quantity,
-    ) -> Self {
+    pub const fn new(symbol: Symbol, amount: Amount) -> Self {
         Self {
             symbol,
-            cash,
+            cash: None,
             amount,
-            quantity,
-            unit_price,
-            margin_amount,
-            margin_quantity,
+            quantity: None,
+            unit_price: None,
+            margin_amount: None,
+            margin_quantity: None,
         }
+    }
+
+    /// Sets the cash that can be used for orders.
+    #[must_use]
+    pub const fn with_cash(mut self, cash: Amount) -> Self {
+        self.cash = Some(cash);
+        self
+    }
+
+    /// Sets the quantity that can be bought without margin buying.
+    #[must_use]
+    pub const fn with_quantity(mut self, quantity: Quantity) -> Self {
+        self.quantity = Some(quantity);
+        self
+    }
+
+    /// Sets the price per share the quantities were worked out with.
+    #[must_use]
+    pub const fn with_unit_price(mut self, unit_price: Price) -> Self {
+        self.unit_price = Some(unit_price);
+        self
+    }
+
+    /// Sets the largest amount that can be bought with margin buying.
+    #[must_use]
+    pub const fn with_margin_amount(mut self, margin_amount: Amount) -> Self {
+        self.margin_amount = Some(margin_amount);
+        self
+    }
+
+    /// Sets the largest quantity that can be bought with margin buying.
+    #[must_use]
+    pub const fn with_margin_quantity(mut self, margin_quantity: Quantity) -> Self {
+        self.margin_quantity = Some(margin_quantity);
+        self
     }
 }

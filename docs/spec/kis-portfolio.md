@@ -46,11 +46,11 @@ pub struct Portfolio {
 
 #[non_exhaustive]
 pub struct Balance {
-    pub deposit: Amount,                  // deposit
+    pub deposit: Option<Amount>,          // deposit
     pub purchase_amount: Amount,          // total purchase amount of the positions
     pub valuation: Amount,                // total valuation of the positions
     pub profit_loss: Amount,              // total unrealized profit and loss of the positions
-    pub total_assets: Amount,             // total valuation of the account
+    pub total_assets: Option<Amount>,     // total valuation of the account
     pub settled_deposit: Option<Amount>,  // always None from KIS
     pub net_assets: Option<Amount>,       // net assets; always Some from KIS
 }
@@ -60,7 +60,7 @@ pub struct Position {
     pub symbol: Symbol,
     pub name: String,
     pub quantity: Quantity,           // quantity held
-    pub orderable_quantity: Quantity, // orderable quantity
+    pub orderable_quantity: Option<Quantity>, // orderable quantity
     pub average_price: Price,         // average purchase price
     pub purchase_amount: Amount,      // purchase amount
     pub price: Price,                 // last price
@@ -71,6 +71,8 @@ pub struct Position {
 ```
 
 The account is the one the `KisAccount` is bound to ([kis-account](kis-account.md)). One client handles several accounts tied to the same key, each through its own `KisAccount`.
+
+A field that is an `Option` in the common type only because another broker does not give it is always `Some` here, unless a requirement below says otherwise.
 
 ## Requirements
 

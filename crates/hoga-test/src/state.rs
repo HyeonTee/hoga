@@ -95,21 +95,17 @@ impl Ticker {
 
     fn quote(&self, symbol: Symbol, source: QuoteSource) -> Quote {
         let (upper, lower) = self.limits();
-        Quote::new(
-            symbol,
-            source,
-            self.price,
-            self.price - self.base,
-            self.change_rate(),
-            self.open,
-            self.high,
-            self.low,
-            self.base,
-            upper,
-            lower,
-            self.volume,
-        )
-        .with_turnover(self.turnover)
+        Quote::new(symbol, source, self.price)
+            .with_change(self.price - self.base)
+            .with_change_rate(self.change_rate())
+            .with_open(self.open)
+            .with_high(self.high)
+            .with_low(self.low)
+            .with_base_price(self.base)
+            .with_upper_limit(upper)
+            .with_lower_limit(lower)
+            .with_volume(self.volume)
+            .with_turnover(self.turnover)
     }
 }
 
@@ -263,17 +259,11 @@ impl State {
             if !feed.symbols.contains(&symbol) {
                 continue;
             }
-            let trade = Trade::new(
-                symbol,
-                feed.source,
-                time,
-                price,
-                quantity,
-                change,
-                change_rate,
-                volume,
-                turnover,
-            );
+            let trade = Trade::new(symbol, feed.source, time, price, quantity)
+                .with_change(change)
+                .with_change_rate(change_rate)
+                .with_volume(volume)
+                .with_turnover(turnover);
             let trade = match feed.source {
                 QuoteSource::Venue(venue) => trade.with_venue(venue),
                 // The consolidated feed, and any source added later, names no venue.
@@ -394,7 +384,6 @@ impl State {
                     holding.symbol,
                     self.name_of(holding.symbol),
                     holding.quantity,
-                    self.orderable(holding.symbol),
                     average,
                     holding.cost,
                     price,
@@ -402,18 +391,15 @@ impl State {
                     profit,
                     percent_of(profit.as_decimal(), holding.cost.as_decimal()),
                 )
+                .with_orderable_quantity(self.orderable(holding.symbol))
             })
             .collect();
         let total = add(self.cash, valuation);
-        let balance = Balance::new(
-            self.cash,
-            purchase,
-            valuation,
-            sub(valuation, purchase),
-            total,
-        )
-        .with_settled_deposit(self.cash)
-        .with_net_assets(total);
+        let balance = Balance::new(purchase, valuation, sub(valuation, purchase))
+            .with_deposit(self.cash)
+            .with_total_assets(total)
+            .with_settled_deposit(self.cash)
+            .with_net_assets(total);
         Portfolio::new(balance, positions)
     }
 
@@ -436,9 +422,12 @@ impl State {
             .and_then(|quantity| Quantity::new(quantity.trunc()).ok())
             .unwrap_or(Quantity::ZERO);
         // The fake account has no margin buying, so the margin figures are the cash figures.
-        Ok(BuyingPower::new(
-            symbol, cash, cash, quantity, unit_price, cash, quantity,
-        ))
+        Ok(BuyingPower::new(symbol, cash)
+            .with_cash(cash)
+            .with_quantity(quantity)
+            .with_unit_price(unit_price)
+            .with_margin_amount(cash)
+            .with_margin_quantity(quantity))
     }
 
     pub(crate) fn orders(&self) -> Vec<OrderRecord> {
@@ -505,14 +494,14 @@ impl State {
             None,
             self.now(),
             symbol,
-            self.name_of(symbol),
             order.side(),
             quantity,
             price,
             Quantity::ZERO,
             None,
             quantity,
-        );
+        )
+        .with_name(self.name_of(symbol));
         let index = self.add_order(record, OrderEvent::Accepted { quantity, price });
         if self.automatic {
             self.fill_if_the_price_allows(index, Arrival::New);
@@ -551,14 +540,14 @@ impl State {
             Some(order.number().to_owned()),
             self.now(),
             symbol,
-            self.name_of(symbol),
             side,
             quantity,
             Some(price),
             Quantity::ZERO,
             None,
             quantity,
-        );
+        )
+        .with_name(self.name_of(symbol));
         if let Some(target) = self.orders.get_mut(index) {
             target.remaining_quantity = Quantity::ZERO;
         }
@@ -591,14 +580,14 @@ impl State {
             Some(order.number().to_owned()),
             self.now(),
             symbol,
-            self.name_of(symbol),
             side,
             quantity,
             None,
             Quantity::ZERO,
             None,
             Quantity::ZERO,
-        );
+        )
+        .with_name(self.name_of(symbol));
         record.canceled_quantity = Some(quantity);
         let price = None;
         let index = self.add_order(record, OrderEvent::Accepted { quantity, price });
@@ -650,7 +639,8 @@ impl State {
 
     fn next_reference(&mut self, symbol: Symbol, order: &Order) -> Result<OrderRef> {
         let number = self.next_number();
-        OrderRef::new(symbol, &number, order.routing())
+        // An order that names no routing goes to KRX, the fake broker's default routing.
+        OrderRef::new(symbol, &number, order.routing().unwrap_or_default())
     }
 
     /// The index of the order the reference names, if it still has a remaining quantity.
@@ -722,10 +712,11 @@ impl State {
             record.symbol,
             record.side,
             record.quantity,
-            self.now(),
             event,
         )
-        .with_open_quantity(record.remaining_quantity);
+        .with_time(self.now())
+        .with_open_quantity(record.remaining_quantity)
+        .with_filled_quantity(record.filled_quantity);
         self.order_feeds.retain(|publisher| !publisher.is_closed());
         for publisher in &self.order_feeds {
             publish(publisher, update.clone());

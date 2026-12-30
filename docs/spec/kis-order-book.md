@@ -46,8 +46,8 @@ pub struct OrderBook {
     pub source: QuoteSource,
     pub asks: Vec<Level>,               // asks, lowest price first
     pub bids: Vec<Level>,               // bids, highest price first
-    pub total_ask_quantity: Quantity,   // total ask quantity
-    pub total_bid_quantity: Quantity,   // total bid quantity
+    pub total_ask_quantity: Option<Quantity>, // total ask quantity
+    pub total_bid_quantity: Option<Quantity>, // total bid quantity
 }
 
 #[non_exhaustive]
@@ -56,6 +56,8 @@ pub struct Level {
     pub quantity: Quantity,
 }
 ```
+
+A field that is an `Option` in the common type only because another broker does not give it is always `Some` here, unless a requirement below says otherwise.
 
 ## Requirements
 

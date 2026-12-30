@@ -114,17 +114,19 @@ pub(crate) fn trade(record: &[&str], symbol: Symbol, source: QuoteSource) -> Opt
         return None;
     }
     let date = kst::date(record.get(33)?)?;
-    Some(Trade::new(
-        symbol,
-        source,
-        kst::timestamp(date, record.get(1)?)?,
-        record.get(2)?.parse().ok()?,
-        record.get(12)?.parse().ok()?,
-        record.get(4)?.parse().ok()?,
-        record.get(5)?.parse().ok()?,
-        record.get(13)?.parse().ok()?,
-        record.get(14)?.parse().ok()?,
-    ))
+    Some(
+        Trade::new(
+            symbol,
+            source,
+            kst::timestamp(date, record.get(1)?)?,
+            record.get(2)?.parse().ok()?,
+            record.get(12)?.parse().ok()?,
+        )
+        .with_change(record.get(4)?.parse().ok()?)
+        .with_change_rate(record.get(5)?.parse().ok()?)
+        .with_volume(record.get(13)?.parse().ok()?)
+        .with_turnover(record.get(14)?.parse().ok()?),
+    )
 }
 
 /// Reads an order book record (KIS-RT-22).
@@ -148,14 +150,10 @@ pub(crate) fn order_book(
         }
         Some(levels)
     };
-    Some(OrderBook::new(
-        symbol,
-        source,
-        side(3, 23)?,
-        side(13, 33)?,
-        record.get(43)?.parse().ok()?,
-        record.get(44)?.parse().ok()?,
-    ))
+    Some(
+        OrderBook::new(symbol, source, side(3, 23)?, side(13, 33)?)
+            .with_totals(record.get(43)?.parse().ok()?, record.get(44)?.parse().ok()?),
+    )
 }
 
 /// The fewest fields an order update can have: the order quantity is at position 16.
@@ -209,9 +207,9 @@ pub(crate) fn order_update(record: &[&str], today: Date) -> Option<OrderUpdate> 
             Symbol::kr(record.get(8)?).ok()?,
             side,
             record.get(16)?.parse().ok()?,
-            kst::timestamp(today, record.get(11)?)?,
             event,
         )
+        .with_time(kst::timestamp(today, record.get(11)?)?)
         .with_account(
             record
                 .get(1)

@@ -38,7 +38,10 @@ impl<M: Mode> KisAccount<M> {
     ///
     /// let account = kis.account(AccountId::new("12345678-01")?)?;
     /// let portfolio = account.portfolio().await?;
-    /// println!("{} deposit {}", account.id(), portfolio.balance.deposit);
+    /// println!("{} holds {}", account.id(), portfolio.balance.valuation);
+    /// if let Some(deposit) = portfolio.balance.deposit {
+    ///     println!("deposit {deposit}");
+    /// }
     /// for position in &portfolio.positions {
     ///     println!("{} {} ({}%)", position.name, position.quantity, position.profit_loss_rate);
     /// }
@@ -250,26 +253,26 @@ impl Holding<'_> {
             symbol,
             text("prdt_name", &self.prdt_name)?.trim().to_owned(),
             field("hldg_qty", &self.hldg_qty)?,
-            field("ord_psbl_qty", &self.ord_psbl_qty)?,
             field("pchs_avg_pric", &self.pchs_avg_pric)?,
             field("pchs_amt", &self.pchs_amt)?,
             field("prpr", &self.prpr)?,
             field("evlu_amt", &self.evlu_amt)?,
             field("evlu_pfls_amt", &self.evlu_pfls_amt)?,
             field("evlu_pfls_rt", &self.evlu_pfls_rt)?,
-        ))
+        )
+        .with_orderable_quantity(field("ord_psbl_qty", &self.ord_psbl_qty)?))
     }
 }
 
 impl Summary<'_> {
     fn to_balance(&self) -> Result<Balance> {
         Ok(Balance::new(
-            field("dnca_tot_amt", &self.dnca_tot_amt)?,
             field("pchs_amt_smtl_amt", &self.pchs_amt_smtl_amt)?,
             field("evlu_amt_smtl_amt", &self.evlu_amt_smtl_amt)?,
             field("evlu_pfls_smtl_amt", &self.evlu_pfls_smtl_amt)?,
-            field("tot_evlu_amt", &self.tot_evlu_amt)?,
         )
+        .with_deposit(field("dnca_tot_amt", &self.dnca_tot_amt)?)
+        .with_total_assets(field("tot_evlu_amt", &self.tot_evlu_amt)?)
         .with_net_assets(field("nass_amt", &self.nass_amt)?))
     }
 }

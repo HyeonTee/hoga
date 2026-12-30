@@ -40,7 +40,9 @@ impl<M: Mode> Kiwoom<M> {
     ///
     /// # async fn example(kiwoom: Kiwoom) -> hoga_kiwoom::Result<()> {
     /// let portfolio = kiwoom.portfolio().await?;
-    /// println!("deposit {}", portfolio.balance.deposit);
+    /// if let Some(deposit) = portfolio.balance.deposit {
+    ///     println!("deposit {deposit}");
+    /// }
     /// for position in &portfolio.positions {
     ///     println!("{} x{}", position.symbol, position.quantity);
     /// }
@@ -67,14 +69,10 @@ impl<M: Mode> Kiwoom<M> {
         let raw = self.query(request).await?;
         let deposit: DepositWire<'_> = raw.decode()?;
         Ok(Portfolio::new(
-            Balance::new(
-                DEPOSIT.signed("entr", &deposit.entr)?,
-                totals.purchase_amount,
-                totals.valuation,
-                totals.profit_loss,
-                totals.total_assets,
-            )
-            .with_settled_deposit(DEPOSIT.signed("d2_entra", &deposit.d2_entra)?),
+            Balance::new(totals.purchase_amount, totals.valuation, totals.profit_loss)
+                .with_deposit(DEPOSIT.signed("entr", &deposit.entr)?)
+                .with_total_assets(totals.total_assets)
+                .with_settled_deposit(DEPOSIT.signed("d2_entra", &deposit.d2_entra)?),
             positions,
         ))
     }
@@ -213,14 +211,14 @@ impl Row<'_> {
                 .trim()
                 .to_owned(),
             HOLDINGS.plain("rmnd_qty", &self.rmnd_qty)?,
-            HOLDINGS.plain("trde_able_qty", &self.trde_able_qty)?,
             HOLDINGS.plain("pur_pric", &self.pur_pric)?,
             HOLDINGS.plain("pur_amt", &self.pur_amt)?,
             HOLDINGS.plain("cur_prc", &self.cur_prc)?,
             HOLDINGS.plain("evlt_amt", &self.evlt_amt)?,
             HOLDINGS.signed("evltv_prft", &self.evltv_prft)?,
             HOLDINGS.signed("prft_rt", &self.prft_rt)?,
-        ))
+        )
+        .with_orderable_quantity(HOLDINGS.plain("trde_able_qty", &self.trde_able_qty)?))
     }
 
     /// The code comes behind a one-letter prefix such as `A` (KIWOOM-PORTFOLIO-23).

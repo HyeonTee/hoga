@@ -28,7 +28,7 @@ mod tests;
 ///
 /// let account = kis.account(AccountId::new("12345678-01")?)?;
 /// let portfolio = account.portfolio().await?;
-/// println!("deposit {}", portfolio.balance.deposit);
+/// println!("positions worth {}", portfolio.balance.valuation);
 /// # Ok(())
 /// # }
 /// ```

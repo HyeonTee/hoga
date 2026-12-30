@@ -43,11 +43,11 @@ pub struct Portfolio {
 
 #[non_exhaustive]
 pub struct Balance {
-    pub deposit: Amount,
+    pub deposit: Option<Amount>,
     pub purchase_amount: Amount,
     pub valuation: Amount,
     pub profit_loss: Amount,
-    pub total_assets: Amount,             // the estimated assets (추정예탁자산)
+    pub total_assets: Option<Amount>,     // the estimated assets (추정예탁자산)
     pub settled_deposit: Option<Amount>,  // always Some from Kiwoom
     pub net_assets: Option<Amount>,       // always None from Kiwoom
 }
@@ -57,7 +57,7 @@ pub struct Position {
     pub symbol: Symbol,
     pub name: String,
     pub quantity: Quantity,
-    pub orderable_quantity: Quantity,
+    pub orderable_quantity: Option<Quantity>,
     pub average_price: Price,
     pub purchase_amount: Amount,
     pub price: Price,
@@ -66,6 +66,8 @@ pub struct Position {
     pub profit_loss_rate: Percent,
 }
 ```
+
+A field that is an `Option` in the common type only because another broker does not give it is always `Some` here, unless a requirement below says otherwise.
 
 ## Requirements
 

@@ -44,11 +44,14 @@ pub enum OrderType {
 ///
 /// assert_eq!(order.side(), Side::Buy);
 /// assert_eq!(order.order_type(), OrderType::Limit(Price::from(70_000_u32)));
-/// // Unless another venue is chosen, the order goes to KRX.
-/// assert_eq!(order.routing(), Routing::Venue(Venue::Krx));
+/// // Unless a routing is chosen, the order goes by the broker's default routing.
+/// assert_eq!(order.routing(), None);
+///
+/// let on_nxt = order.clone().on(Venue::Nxt);
+/// assert_eq!(on_nxt.routing(), Some(Routing::Venue(Venue::Nxt)));
 ///
 /// let anywhere = Order::sell(samsung, Quantity::from(10_u32)).market()?.smart();
-/// assert_eq!(anywhere.routing(), Routing::Smart);
+/// assert_eq!(anywhere.routing(), Some(Routing::Smart));
 /// # Ok(())
 /// # }
 /// ```
@@ -58,7 +61,7 @@ pub struct Order {
     side: Side,
     quantity: Quantity,
     order_type: OrderType,
-    routing: Routing,
+    routing: Option<Routing>,
 }
 
 impl Order {
@@ -80,10 +83,12 @@ impl Order {
         }
     }
 
-    /// Sends the order to a specific venue. The default is KRX (ADR-0004).
+    /// Sends the order to a specific venue. An order that names no routing goes by the
+    /// broker's default routing (ADR-0022): KRX at KIS and Kiwoom, consolidated routing at
+    /// Toss Securities.
     #[must_use]
     pub const fn on(mut self, venue: Venue) -> Self {
-        self.routing = Routing::Venue(venue);
+        self.routing = Some(Routing::Venue(venue));
         self
     }
 
@@ -91,7 +96,7 @@ impl Order {
     /// it fills on.
     #[must_use]
     pub const fn smart(mut self) -> Self {
-        self.routing = Routing::Smart;
+        self.routing = Some(Routing::Smart);
         self
     }
 
@@ -119,9 +124,10 @@ impl Order {
         self.order_type
     }
 
-    /// Where the order is sent.
+    /// Where the order is sent. `None` means the broker's default routing
+    /// ([`TradingSupport::default_routing`](crate::TradingSupport::default_routing)).
     #[must_use]
-    pub const fn routing(&self) -> Routing {
+    pub const fn routing(&self) -> Option<Routing> {
         self.routing
     }
 }
@@ -186,7 +192,7 @@ impl OrderBuilder {
             side: self.side,
             quantity: self.quantity,
             order_type,
-            routing: Routing::default(),
+            routing: None,
         })
     }
 }
@@ -333,8 +339,8 @@ pub struct OrderRecord {
     pub ordered_at: Timestamp,
     /// The symbol.
     pub symbol: Symbol,
-    /// The symbol's name.
-    pub name: String,
+    /// The symbol's name. `None` when the broker's order history does not carry it.
+    pub name: Option<String>,
     /// Whether this is a buy or a sell.
     pub side: Side,
     /// The order quantity.
@@ -370,7 +376,6 @@ impl OrderRecord {
         original: Option<String>,
         ordered_at: Timestamp,
         symbol: Symbol,
-        name: String,
         side: Side,
         quantity: Quantity,
         price: Option<Price>,
@@ -384,7 +389,7 @@ impl OrderRecord {
             original,
             ordered_at,
             symbol,
-            name,
+            name: None,
             side,
             quantity,
             price,
@@ -395,6 +400,13 @@ impl OrderRecord {
             canceled_quantity: None,
             rejected_quantity: None,
         }
+    }
+
+    /// Sets the symbol's name.
+    #[must_use]
+    pub fn with_name(mut self, name: String) -> Self {
+        self.name = Some(name);
+        self
     }
 
     /// Sets the filled amount.
@@ -448,9 +460,9 @@ pub struct OrderUpdate {
     pub side: Side,
     /// The quantity of the order.
     pub order_quantity: Quantity,
-    /// The time the broker gives, to the second. What moment it is (the event, or the order
-    /// itself) depends on the broker.
-    pub time: Timestamp,
+    /// The time the broker gives. What moment it is (the event, or the order itself) depends
+    /// on the broker. `None` when the broker's update carries no time.
+    pub time: Option<Timestamp>,
     /// What happened.
     pub event: OrderEvent,
     /// The account the order belongs to. Only its last four digits are printed. `None` when
@@ -464,15 +476,14 @@ pub struct OrderUpdate {
     /// an amend or a cancel took what remained. `None` when the broker's update does not
     /// carry it.
     pub open_quantity: Option<Quantity>,
+    /// The quantity filled so far, over the whole order. `None` when the broker's update does
+    /// not carry it.
+    pub filled_quantity: Option<Quantity>,
 }
 
 impl OrderUpdate {
     /// Creates an update from what every broker supplies. The arguments are in the order of
     /// the fields.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one argument per required field; a broker crate calls this in one place"
-    )]
     #[must_use]
     pub const fn new(
         order_number: String,
@@ -481,7 +492,6 @@ impl OrderUpdate {
         symbol: Symbol,
         side: Side,
         order_quantity: Quantity,
-        time: Timestamp,
         event: OrderEvent,
     ) -> Self {
         Self {
@@ -491,12 +501,20 @@ impl OrderUpdate {
             symbol,
             side,
             order_quantity,
-            time,
+            time: None,
             event,
             account: None,
             branch: None,
             open_quantity: None,
+            filled_quantity: None,
         }
+    }
+
+    /// Sets the time the broker gives.
+    #[must_use]
+    pub const fn with_time(mut self, time: Timestamp) -> Self {
+        self.time = Some(time);
+        self
     }
 
     /// Sets the account the order belongs to.
@@ -517,6 +535,13 @@ impl OrderUpdate {
     #[must_use]
     pub const fn with_open_quantity(mut self, open_quantity: Quantity) -> Self {
         self.open_quantity = Some(open_quantity);
+        self
+    }
+
+    /// Sets the quantity filled so far.
+    #[must_use]
+    pub const fn with_filled_quantity(mut self, filled_quantity: Quantity) -> Self {
+        self.filled_quantity = Some(filled_quantity);
         self
     }
 }

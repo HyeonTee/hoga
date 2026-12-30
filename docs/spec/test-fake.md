@@ -59,7 +59,7 @@ pub enum Call {
 
 - **TEST-FAKE-1**: `FakeBroker` implements `MarketData`, `Account`, `Trading`, `RealtimeMarketData` and `RealtimeOrders`, so it is a `Broker` and can be held as a `Box<dyn DynBroker>` ([core-traits](core-traits.md)). No call reaches outside the process or waits.
 - **TEST-FAKE-2**: `FakeBroker` is `Clone`, `Default`, `Send` and `Sync`. A clone is another handle to the same account. Its `Debug` output is `FakeBroker { .. }`. A new one has no cash, no prices, no holdings and no orders, and fills orders by itself.
-- **TEST-FAKE-27**: `market_data_support` and `trading_support` answer `all()` ([core-support](core-support.md)): the fake broker takes every quote source, candle period, routing and order type.
+- **TEST-FAKE-27**: `market_data_support` and `trading_support` answer `all()` ([core-support](core-support.md)): the fake broker takes every quote source, candle period, routing and order type. Its default source and default routing are KRX: an order that names no routing gets a reference that says KRX.
 - **TEST-FAKE-26**: The time stamped on orders, trades and updates is the one given to `set_time`, and the system clock until it is called.
 
 ### Market data
@@ -90,7 +90,7 @@ pub enum Call {
 
 ### Realtime
 
-- **TEST-FAKE-20**: Each `order_updates` subscription receives an update for every step that follows it, in the order the steps happen: `Accepted` when an order, amend or cancel gets its row, with the quantity and price of that row; `Confirmed` right after the `Accepted` of an amend or a cancel, with the same values; `Filled` for each fill, with the quantity and price of that fill. An update carries the row's number, `original`, kind, symbol, side and quantity, the time, and `open_quantity` as the row's remaining quantity after the step. `account` and `branch` are `None`.
+- **TEST-FAKE-20**: Each `order_updates` subscription receives an update for every step that follows it, in the order the steps happen: `Accepted` when an order, amend or cancel gets its row, with the quantity and price of that row; `Confirmed` right after the `Accepted` of an amend or a cancel, with the same values; `Filled` for each fill, with the quantity and price of that fill. An update carries the row's number, `original`, kind, symbol, side and quantity, the time, `open_quantity` as the row's remaining quantity after the step, and `filled_quantity` as what the row has filled after the step. `account` and `branch` are `None`.
 - **TEST-FAKE-21**: `trade` sends a `Trade` to every `trades` subscription that asked for the symbol: the symbol, the price and quantity given, the time, the change and change rate of TEST-FAKE-3, and the symbol's volume and turnover including this trade. `source` is the one the subscription asked for, `venue` is that venue or `None` for the consolidated feed, and `side` is `None`. `set_price` sends nothing.
 - **TEST-FAKE-22**: `set_order_book` sends the order book to every `order_books` subscription that asked for its symbol, with `source` set to the one the subscription asked for.
 - **TEST-FAKE-23**: `trades_on` and `order_books_on` with no symbols are an `InvalidRequest` error. Every subscription holds 1,024 values and drops the oldest when full (`Gap::Dropped`, CORE-RT-31). It ends only when the broker and all its clones are dropped. A subscription that was dropped receives nothing more and does not affect the others.

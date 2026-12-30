@@ -26,11 +26,11 @@ fn trade() -> Trade {
         "2026-12-22T00:30:05Z".parse().unwrap(),
         Price::from(70_000_u32),
         Quantity::from(3_u32),
-        PriceChange::from(-500_i32),
-        "-0.71".parse().unwrap(),
-        Quantity::from(1_000_u32),
-        Amount::from(70_000_000_i64),
     )
+    .with_change(PriceChange::from(-500_i32))
+    .with_change_rate("-0.71".parse().unwrap())
+    .with_volume(Quantity::from(1_000_u32))
+    .with_turnover(Amount::from(70_000_000_i64))
 }
 
 #[test]
@@ -39,16 +39,16 @@ fn kis_serde_1_values_serialize_with_their_field_names() {
         samsung(),
         QuoteSource::Venue(Venue::Krx),
         Price::from(70_000_u32),
-        PriceChange::from(-500_i32),
-        "-0.71".parse().unwrap(),
-        Price::from(70_400_u32),
-        Price::from(70_900_u32),
-        Price::from(69_800_u32),
-        Price::from(70_500_u32),
-        Price::from(91_600_u32),
-        Price::from(49_400_u32),
-        Quantity::from(1_000_u32),
     )
+    .with_change(PriceChange::from(-500_i32))
+    .with_change_rate("-0.71".parse().unwrap())
+    .with_open(Price::from(70_400_u32))
+    .with_high(Price::from(70_900_u32))
+    .with_low(Price::from(69_800_u32))
+    .with_base_price(Price::from(70_500_u32))
+    .with_upper_limit(Price::from(91_600_u32))
+    .with_lower_limit(Price::from(49_400_u32))
+    .with_volume(Quantity::from(1_000_u32))
     .with_turnover(Amount::from(70_000_000_i64));
     assert_eq!(
         value(&quote),
@@ -75,9 +75,8 @@ fn kis_serde_1_values_serialize_with_their_field_names() {
         QuoteSource::Venue(Venue::Nxt),
         vec![level],
         Vec::new(),
-        Quantity::from(12_u32),
-        Quantity::ZERO,
-    );
+    )
+    .with_totals(Quantity::from(12_u32), Quantity::ZERO);
     assert_eq!(
         value(&book),
         json!({
@@ -91,12 +90,12 @@ fn kis_serde_1_values_serialize_with_their_field_names() {
     );
 
     let balance = Balance::new(
-        Amount::from(1_000_i32),
         Amount::from(2_000_i32),
         Amount::from(1_900_i32),
         Amount::from(-100_i32),
-        Amount::from(2_900_i32),
     )
+    .with_deposit(Amount::from(1_000_i32))
+    .with_total_assets(Amount::from(2_900_i32))
     .with_net_assets(Amount::from(2_900_i32));
     assert_eq!(value(&balance)["profit_loss"], json!("-100"));
 
@@ -104,28 +103,25 @@ fn kis_serde_1_values_serialize_with_their_field_names() {
         samsung(),
         "삼성전자".to_owned(),
         Quantity::from(2_u32),
-        Quantity::from(2_u32),
         Price::from(1_000_u32),
         Amount::from(2_000_i32),
         Price::from(950_u32),
         Amount::from(1_900_i32),
         Amount::from(-100_i32),
         Percent::from(-5_i32),
-    );
+    )
+    .with_orderable_quantity(Quantity::from(2_u32));
     let position = value(&position);
     assert_eq!(position["symbol"], json!("KR:005930"));
     assert_eq!(position["name"], json!("삼성전자"));
     assert_eq!(position["profit_loss_rate"], json!("-5"));
 
-    let power = BuyingPower::new(
-        samsung(),
-        Amount::from(10_000_i32),
-        Amount::from(9_000_i32),
-        Quantity::from(9_u32),
-        Price::from(1_000_u32),
-        Amount::from(20_000_i32),
-        Quantity::from(20_u32),
-    );
+    let power = BuyingPower::new(samsung(), Amount::from(9_000_i32))
+        .with_cash(Amount::from(10_000_i32))
+        .with_quantity(Quantity::from(9_u32))
+        .with_unit_price(Price::from(1_000_u32))
+        .with_margin_amount(Amount::from(20_000_i32))
+        .with_margin_quantity(Quantity::from(20_u32));
     assert_eq!(
         value(&power),
         json!({
@@ -149,8 +145,8 @@ fn kis_serde_2_dates_and_times_serialize_as_iso_8601_text() {
         Price::from(1_u32),
         Price::from(2_u32),
         Quantity::from(10_u32),
-        Amount::from(20_i32),
-    );
+    )
+    .with_turnover(Amount::from(20_i32));
     assert_eq!(
         value(&candle),
         json!({

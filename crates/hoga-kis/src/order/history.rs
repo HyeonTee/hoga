@@ -50,7 +50,7 @@ impl<M: Mode> KisAccount<M> {
     /// let nothing = Quantity::from(0_u32);
     /// for record in account.orders().await? {
     ///     if record.remaining_quantity > nothing {
-    ///         println!("{}: {} unfilled", record.name, record.remaining_quantity);
+    ///         println!("{}: {} unfilled", record.symbol, record.remaining_quantity);
     ///     }
     /// }
     /// # Ok(())
@@ -337,7 +337,6 @@ impl Row<'_> {
                 text("ord_tmd", &self.ord_tmd)?,
             )?,
             symbol,
-            text("prdt_name", &self.prdt_name)?.trim().to_owned(),
             side,
             field("ord_qty", &self.ord_qty)?,
             nonzero(field("ord_unpr", &self.ord_unpr)?).filter(|_| !market),
@@ -345,6 +344,7 @@ impl Row<'_> {
             nonzero(field("avg_prvs", &self.avg_prvs)?),
             field("rmn_qty", &self.rmn_qty)?,
         )
+        .with_name(text("prdt_name", &self.prdt_name)?.trim().to_owned())
         .with_filled_amount(field("tot_ccld_amt", &self.tot_ccld_amt)?)
         .with_canceled_quantity(field("cncl_cfrm_qty", &self.cncl_cfrm_qty)?)
         .with_rejected_quantity(field("rjct_qty", &self.rjct_qty)?))

@@ -400,11 +400,11 @@ pub(crate) fn trade(
         kst::at(today, values.get(20)?)?,
         price(values.get(10))?,
         plain::<Quantity>(quantity)?,
-        signed(values.get(11))?,
-        signed(values.get(12))?,
-        plain(values.get(13))?,
-        millions(values.get(14))?,
     )
+    .with_change(signed(values.get(11))?)
+    .with_change_rate(signed(values.get(12))?)
+    .with_volume(plain(values.get(13))?)
+    .with_turnover(millions(values.get(14))?)
     .with_venue(venue);
     Some(match side {
         Some(side) => trade.with_side(side),
@@ -418,14 +418,15 @@ pub(crate) fn order_book(
     symbol: Symbol,
     source: QuoteSource,
 ) -> Option<OrderBook> {
-    Some(OrderBook::new(
-        symbol,
-        source,
-        levels(values, 41, 61)?,
-        levels(values, 51, 71)?,
-        plain(values.get(121))?,
-        plain(values.get(125))?,
-    ))
+    Some(
+        OrderBook::new(
+            symbol,
+            source,
+            levels(values, 41, 61)?,
+            levels(values, 51, 71)?,
+        )
+        .with_totals(plain(values.get(121))?, plain(values.get(125))?),
+    )
 }
 
 /// The levels of one side, whose prices start at the ID `prices` and quantities at
@@ -493,9 +494,9 @@ pub(crate) fn order_update(values: &Values<'_>, today: Date) -> Option<OrderUpda
             Symbol::kr(values.get(9001)?).ok()?,
             side,
             order_quantity,
-            kst::at(today, values.get(908)?)?,
             event,
         )
+        .with_time(kst::at(today, values.get(908)?)?)
         .with_open_quantity(plain(values.get(902))?),
     )
 }

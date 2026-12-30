@@ -137,6 +137,53 @@ fn core_support_4_an_order_needs_its_routing_and_its_order_type() {
 }
 
 #[test]
+fn core_support_7_the_defaults_are_krx_unless_set() {
+    let krx = QuoteSource::Venue(Venue::Krx);
+    assert_eq!(MarketDataSupport::none().default_source(), krx);
+    assert_eq!(MarketDataSupport::all().default_source(), krx);
+    assert_eq!(
+        TradingSupport::none().default_routing(),
+        Routing::Venue(Venue::Krx)
+    );
+    assert_eq!(
+        TradingSupport::all().default_routing(),
+        Routing::Venue(Venue::Krx)
+    );
+
+    let market_data = MarketDataSupport::none().with_default_source(QuoteSource::Consolidated);
+    assert_eq!(market_data.default_source(), QuoteSource::Consolidated);
+    // Naming a default does not add it to what is supported.
+    assert!(!market_data.source(QuoteSource::Consolidated));
+
+    let trading = TradingSupport::none().with_default_routing(Routing::Smart);
+    assert_eq!(trading.default_routing(), Routing::Smart);
+    assert!(!trading.routing(Routing::Smart));
+}
+
+#[test]
+fn core_support_8_an_order_without_a_routing_is_judged_by_the_default_routing() {
+    let order = Order::buy(Symbol::kr("005930").unwrap(), Quantity::from(1_u32))
+        .market()
+        .unwrap();
+    let smart_only = TradingSupport::none()
+        .with_routing(Routing::Smart)
+        .with_market_orders();
+
+    // The default routing is KRX, which this value does not take.
+    assert!(!smart_only.order(&order));
+    assert!(
+        smart_only
+            .with_default_routing(Routing::Smart)
+            .order(&order)
+    );
+    assert!(
+        !smart_only
+            .with_default_routing(Routing::Smart)
+            .order(&order.on(Venue::Krx))
+    );
+}
+
+#[test]
 fn core_support_5_the_values_are_plain_data() {
     fn plain<T: Copy + Send + Sync + std::fmt::Debug + Eq + std::hash::Hash + 'static>() {}
     plain::<MarketDataSupport>();

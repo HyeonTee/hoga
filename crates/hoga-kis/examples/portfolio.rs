@@ -37,8 +37,13 @@ async fn main() -> hoga_kis::Result<()> {
     let portfolio = account.portfolio().await?;
     let balance = &portfolio.balance;
     println!("Account {}", account.id());
-    println!("  deposit {}", balance.deposit);
-    println!("  total assets {}", balance.total_assets);
+    // A field a broker does not give is `None`.
+    if let Some(deposit) = balance.deposit {
+        println!("  deposit {deposit}");
+    }
+    if let Some(total_assets) = balance.total_assets {
+        println!("  total assets {total_assets}");
+    }
     if let Some(net_assets) = balance.net_assets {
         println!("  net assets {net_assets}");
     }
@@ -51,16 +56,18 @@ async fn main() -> hoga_kis::Result<()> {
     );
     for position in &portfolio.positions {
         println!(
-            "  {} {}: {} shares ({} orderable), average {} -> last {}, profit and loss {} ({}%)",
+            "  {} {}: {} shares, average {} -> last {}, profit and loss {} ({}%)",
             position.symbol,
             position.name,
             position.quantity,
-            position.orderable_quantity,
             position.average_price,
             position.price,
             position.profit_loss,
             position.profit_loss_rate
         );
+        if let Some(orderable) = position.orderable_quantity {
+            println!("    {orderable} shares can be ordered now");
+        }
     }
     Ok(())
 }

@@ -452,7 +452,7 @@ async fn kiwoom_candle_20_the_measured_rows_become_candles() {
     assert_eq!(week.date, date(2026, 12, 14));
     assert_eq!(week.close, Price::from(177_800_u32));
     assert_eq!(week.volume, Quantity::from(89_353_848_u32));
-    assert_eq!(week.turnover, Amount::from(15_662_287_310_632_i64));
+    assert_eq!(week.turnover, Some(Amount::from(15_662_287_310_632_i64)));
 }
 
 #[tokio::test]
@@ -482,9 +482,9 @@ async fn kiwoom_candle_39_daily_turnover_arrives_in_millions_and_the_rest_in_won
     }
 
     // The same text, `2444388`.
-    assert_eq!(turnovers[0], Amount::from(2_444_388_000_000_i64));
+    assert_eq!(turnovers[0], Some(Amount::from(2_444_388_000_000_i64)));
     for turnover in &turnovers[1..] {
-        assert_eq!(*turnover, Amount::from(2_444_388_i64));
+        assert_eq!(*turnover, Some(Amount::from(2_444_388_i64)));
     }
 }
 

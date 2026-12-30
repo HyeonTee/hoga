@@ -31,7 +31,7 @@ async fn main() -> hoga_kiwoom::Result<()> {
             record.kind,
             record.side,
             record.symbol,
-            record.name,
+            record.name.as_deref().unwrap_or(""),
             record.quantity,
             record.price,
             record.filled_quantity,

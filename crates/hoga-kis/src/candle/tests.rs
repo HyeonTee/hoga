@@ -532,7 +532,7 @@ async fn kis_candle_20_the_measured_response_becomes_candles() {
     assert_eq!(candle.low, Price::from(177_300_u32));
     assert_eq!(candle.close, Price::from(181_100_u32));
     assert_eq!(candle.volume, Quantity::from(7_727_751_u32));
-    assert_eq!(candle.turnover, Amount::from(1_384_683_005_750_i64));
+    assert_eq!(candle.turnover, Some(Amount::from(1_384_683_005_750_i64)));
 }
 
 #[tokio::test]

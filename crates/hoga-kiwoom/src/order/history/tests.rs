@@ -336,7 +336,7 @@ async fn kiwoom_order_53_the_measured_rows_become_records() {
     assert_eq!(buy.original, None);
     assert_eq!(time_of(buy.ordered_at), Time::constant(9, 37, 37, 0));
     assert_eq!(buy.symbol, Symbol::kr("005930").unwrap());
-    assert_eq!(buy.name, "삼성전자");
+    assert_eq!(buy.name.as_deref(), Some("삼성전자"));
     assert_eq!(buy.side, Side::Buy);
     assert_eq!(buy.quantity, Quantity::from(1_u32));
     assert_eq!(buy.price, None);
@@ -383,7 +383,7 @@ async fn kiwoom_order_53_no_orders_is_an_empty_list() {
 #[tokio::test]
 async fn kiwoom_order_53_a_name_is_trimmed_and_an_original_of_zeros_is_none() {
     let record = one(with(market_buy(), "stk_nm", json!(" 삼성전자  "))).await;
-    assert_eq!(record.name, "삼성전자");
+    assert_eq!(record.name.as_deref(), Some("삼성전자"));
 
     for empty in ["0000000", "", "  ", "0"] {
         let record = one(with(amendment(), "ori_ord", json!(empty))).await;

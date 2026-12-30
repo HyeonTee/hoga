@@ -32,14 +32,16 @@ async fn main() -> hoga_kiwoom::Result<()> {
     let account = kiwoom.account().await?;
     let power = kiwoom.buying_power(symbol, order_type).await?;
     println!("Account {account}, {symbol}, {order_type:?}");
-    println!("  cash for orders {}", power.cash);
-    println!(
-        "  can buy {} shares ({}) at {} a share",
-        power.quantity, power.amount, power.unit_price
-    );
-    println!(
-        "  with margin buying: {} shares ({})",
-        power.margin_quantity, power.margin_amount
-    );
+    println!("  can buy for {}", power.amount);
+    // A field a broker does not give is `None`. This broker gives all of them.
+    if let Some(cash) = power.cash {
+        println!("  cash for orders {cash}");
+    }
+    if let (Some(quantity), Some(unit_price)) = (power.quantity, power.unit_price) {
+        println!("  can buy {quantity} shares at {unit_price} a share");
+    }
+    if let (Some(quantity), Some(amount)) = (power.margin_quantity, power.margin_amount) {
+        println!("  with margin buying: {quantity} shares ({amount})");
+    }
     Ok(())
 }

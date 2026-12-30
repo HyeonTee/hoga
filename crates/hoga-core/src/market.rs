@@ -27,8 +27,7 @@ pub enum Side {
 
 /// The last price of one symbol and the summary that comes with it.
 ///
-/// The values are what the broker sent. No broker so far gives a timestamp for the quote, so
-/// neither does this type.
+/// The values are what the broker sent. It carries no time.
 ///
 /// hoga does not check that `price - base_price` equals `change`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -40,67 +39,116 @@ pub struct Quote {
     pub source: QuoteSource,
     /// Last price: the price of the most recent trade.
     pub price: Price,
-    /// Change from the previous close. Negative when the price fell.
-    pub change: PriceChange,
-    /// Change rate. `3.91` means 3.91%.
-    pub change_rate: Percent,
-    /// Open.
-    pub open: Price,
-    /// High.
-    pub high: Price,
-    /// Low.
-    pub low: Price,
+    /// Change from the previous close. Negative when the price fell. `None` when the broker's
+    /// quote does not carry it.
+    pub change: Option<PriceChange>,
+    /// Change rate. `3.91` means 3.91%. `None` when the broker's quote does not carry it.
+    pub change_rate: Option<Percent>,
+    /// Open. `None` when the broker's quote does not carry it.
+    pub open: Option<Price>,
+    /// High. `None` when the broker's quote does not carry it.
+    pub high: Option<Price>,
+    /// Low. `None` when the broker's quote does not carry it.
+    pub low: Option<Price>,
     /// Base price. The change from the previous close and the upper and lower price limits are
-    /// computed from it. It is usually the previous close.
-    pub base_price: Price,
-    /// Upper price limit.
-    pub upper_limit: Price,
-    /// Lower price limit.
-    pub lower_limit: Price,
-    /// Cumulative volume. In a consolidated quote, the sum over the venues.
-    pub volume: Quantity,
+    /// computed from it. It is usually the previous close. `None` when the broker's quote does
+    /// not carry it.
+    pub base_price: Option<Price>,
+    /// Upper price limit. `None` when the broker's quote does not carry it.
+    pub upper_limit: Option<Price>,
+    /// Lower price limit. `None` when the broker's quote does not carry it.
+    pub lower_limit: Option<Price>,
+    /// Cumulative volume. In a consolidated quote, the sum over the venues. `None` when the
+    /// broker's quote does not carry it.
+    pub volume: Option<Quantity>,
     /// Cumulative turnover. In a consolidated quote, the sum over the venues. `None` when the
     /// broker's quote does not carry it.
     pub turnover: Option<Amount>,
 }
 
 impl Quote {
-    /// Creates a quote from what every broker supplies. The arguments are in the order of the
-    /// fields.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one argument per required field; a broker crate calls this in one place"
-    )]
+    /// Creates a quote from what every broker supplies: the symbol, the source and the last
+    /// price. The rest is added with the `with_*` methods.
     #[must_use]
-    pub const fn new(
-        symbol: Symbol,
-        source: QuoteSource,
-        price: Price,
-        change: PriceChange,
-        change_rate: Percent,
-        open: Price,
-        high: Price,
-        low: Price,
-        base_price: Price,
-        upper_limit: Price,
-        lower_limit: Price,
-        volume: Quantity,
-    ) -> Self {
+    pub const fn new(symbol: Symbol, source: QuoteSource, price: Price) -> Self {
         Self {
             symbol,
             source,
             price,
-            change,
-            change_rate,
-            open,
-            high,
-            low,
-            base_price,
-            upper_limit,
-            lower_limit,
-            volume,
+            change: None,
+            change_rate: None,
+            open: None,
+            high: None,
+            low: None,
+            base_price: None,
+            upper_limit: None,
+            lower_limit: None,
+            volume: None,
             turnover: None,
         }
+    }
+
+    /// Sets the change from the previous close.
+    #[must_use]
+    pub const fn with_change(mut self, change: PriceChange) -> Self {
+        self.change = Some(change);
+        self
+    }
+
+    /// Sets the change rate.
+    #[must_use]
+    pub const fn with_change_rate(mut self, change_rate: Percent) -> Self {
+        self.change_rate = Some(change_rate);
+        self
+    }
+
+    /// Sets the open.
+    #[must_use]
+    pub const fn with_open(mut self, open: Price) -> Self {
+        self.open = Some(open);
+        self
+    }
+
+    /// Sets the high.
+    #[must_use]
+    pub const fn with_high(mut self, high: Price) -> Self {
+        self.high = Some(high);
+        self
+    }
+
+    /// Sets the low.
+    #[must_use]
+    pub const fn with_low(mut self, low: Price) -> Self {
+        self.low = Some(low);
+        self
+    }
+
+    /// Sets the base price.
+    #[must_use]
+    pub const fn with_base_price(mut self, base_price: Price) -> Self {
+        self.base_price = Some(base_price);
+        self
+    }
+
+    /// Sets the upper price limit.
+    #[must_use]
+    pub const fn with_upper_limit(mut self, upper_limit: Price) -> Self {
+        self.upper_limit = Some(upper_limit);
+        self
+    }
+
+    /// Sets the lower price limit.
+    #[must_use]
+    pub const fn with_lower_limit(mut self, lower_limit: Price) -> Self {
+        self.lower_limit = Some(lower_limit);
+        self
+    }
+
+    /// Sets the cumulative volume.
+    #[must_use]
+    pub const fn with_volume(mut self, volume: Quantity) -> Self {
+        self.volume = Some(volume);
+        self
     }
 
     /// Sets the cumulative turnover.
@@ -125,37 +173,44 @@ pub struct OrderBook {
     pub symbol: Symbol,
     /// The quote source that was asked for: one venue, or consolidated.
     pub source: QuoteSource,
-    /// Asks, lowest price (the best ask) first. A broker gives up to 10 levels.
+    /// Asks, lowest price (the best ask) first. Most brokers give up to 10 levels.
     pub asks: Vec<Level>,
-    /// Bids, highest price (the best bid) first. A broker gives up to 10 levels.
+    /// Bids, highest price (the best bid) first. Most brokers give up to 10 levels.
     pub bids: Vec<Level>,
     /// Total ask quantity. It is the value the broker gave; hoga does not check that it equals
-    /// the sum of `asks`.
-    pub total_ask_quantity: Quantity,
-    /// Total bid quantity. It is the value the broker gave; hoga does not check that it equals
-    /// the sum of `bids`.
-    pub total_bid_quantity: Quantity,
+    /// the sum of `asks`, and does not make it up from them. `None` when the broker's order
+    /// book does not carry it.
+    pub total_ask_quantity: Option<Quantity>,
+    /// Total bid quantity, with the same rules.
+    pub total_bid_quantity: Option<Quantity>,
 }
 
 impl OrderBook {
-    /// Creates an order book. The arguments are in the order of the fields.
+    /// Creates an order book from what every broker supplies. The arguments are in the order
+    /// of the fields.
     #[must_use]
     pub const fn new(
         symbol: Symbol,
         source: QuoteSource,
         asks: Vec<Level>,
         bids: Vec<Level>,
-        total_ask_quantity: Quantity,
-        total_bid_quantity: Quantity,
     ) -> Self {
         Self {
             symbol,
             source,
             asks,
             bids,
-            total_ask_quantity,
-            total_bid_quantity,
+            total_ask_quantity: None,
+            total_bid_quantity: None,
         }
+    }
+
+    /// Sets the total ask and bid quantities the broker gave.
+    #[must_use]
+    pub const fn with_totals(mut self, ask: Quantity, bid: Quantity) -> Self {
+        self.total_ask_quantity = Some(ask);
+        self.total_bid_quantity = Some(bid);
+        self
     }
 }
 
@@ -217,12 +272,13 @@ pub struct Candle {
     /// Volume.
     pub volume: Quantity,
     /// Turnover. A broker may round it; the broker crate's documentation says so where it
-    /// does.
-    pub turnover: Amount,
+    /// does. `None` when the broker's candle does not carry it.
+    pub turnover: Option<Amount>,
 }
 
 impl Candle {
-    /// Creates a candle. The arguments are in the order of the fields.
+    /// Creates a candle from what every broker supplies. The arguments are in the order of
+    /// the fields.
     #[must_use]
     pub const fn new(
         date: Date,
@@ -231,7 +287,6 @@ impl Candle {
         low: Price,
         close: Price,
         volume: Quantity,
-        turnover: Amount,
     ) -> Self {
         Self {
             date,
@@ -240,8 +295,15 @@ impl Candle {
             low,
             close,
             volume,
-            turnover,
+            turnover: None,
         }
+    }
+
+    /// Sets the turnover.
+    #[must_use]
+    pub const fn with_turnover(mut self, turnover: Amount) -> Self {
+        self.turnover = Some(turnover);
+        self
     }
 }
 
@@ -301,7 +363,7 @@ pub struct Trade {
     /// The venue on which this trade happened. For a consolidated subscription it differs
     /// from trade to trade. `None` when the broker does not say.
     pub venue: Option<Venue>,
-    /// When the trade happened, to the second.
+    /// When the trade happened.
     pub time: Timestamp,
     /// The price of the trade.
     pub price: Price,
@@ -311,25 +373,23 @@ pub struct Trade {
     /// [`Side::Sell`] when a seller met a waiting buy order. `None` when the broker does not
     /// say.
     pub side: Option<Side>,
-    /// Change from the previous close. Negative when the price fell.
-    pub change: PriceChange,
-    /// Change rate. `3.91` means 3.91%.
-    pub change_rate: Percent,
+    /// Change from the previous close. Negative when the price fell. `None` when the broker's
+    /// trade does not carry it.
+    pub change: Option<PriceChange>,
+    /// Change rate. `3.91` means 3.91%. `None` when the broker's trade does not carry it.
+    pub change_rate: Option<Percent>,
     /// Cumulative volume of the day, including this trade. For a consolidated subscription it
-    /// is the sum over the venues.
-    pub volume: Quantity,
+    /// is the sum over the venues. `None` when the broker's trade does not carry it; it
+    /// cannot be made up by adding trades, because a realtime feed may drop some.
+    pub volume: Option<Quantity>,
     /// Cumulative turnover of the day. A broker may round it; the broker crate's
-    /// documentation says so where it does.
-    pub turnover: Amount,
+    /// documentation says so where it does. `None` when the broker's trade does not carry it.
+    pub turnover: Option<Amount>,
 }
 
 impl Trade {
     /// Creates a trade from what every broker supplies. The arguments are in the order of the
     /// fields.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one argument per required field; a broker crate calls this in one place"
-    )]
     #[must_use]
     pub const fn new(
         symbol: Symbol,
@@ -337,10 +397,6 @@ impl Trade {
         time: Timestamp,
         price: Price,
         quantity: Quantity,
-        change: PriceChange,
-        change_rate: Percent,
-        volume: Quantity,
-        turnover: Amount,
     ) -> Self {
         Self {
             symbol,
@@ -350,11 +406,39 @@ impl Trade {
             price,
             quantity,
             side: None,
-            change,
-            change_rate,
-            volume,
-            turnover,
+            change: None,
+            change_rate: None,
+            volume: None,
+            turnover: None,
         }
+    }
+
+    /// Sets the change from the previous close.
+    #[must_use]
+    pub const fn with_change(mut self, change: PriceChange) -> Self {
+        self.change = Some(change);
+        self
+    }
+
+    /// Sets the change rate.
+    #[must_use]
+    pub const fn with_change_rate(mut self, change_rate: Percent) -> Self {
+        self.change_rate = Some(change_rate);
+        self
+    }
+
+    /// Sets the cumulative volume of the day.
+    #[must_use]
+    pub const fn with_volume(mut self, volume: Quantity) -> Self {
+        self.volume = Some(volume);
+        self
+    }
+
+    /// Sets the cumulative turnover of the day.
+    #[must_use]
+    pub const fn with_turnover(mut self, turnover: Amount) -> Self {
+        self.turnover = Some(turnover);
+        self
     }
 
     /// Sets the venue on which the trade happened.

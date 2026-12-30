@@ -31,7 +31,7 @@ async fn buys_one_share() -> hoga::Result<()> {
     buy_one(&broker, samsung).await?;
 
     let portfolio = broker.portfolio().await?;
-    assert_eq!(portfolio.balance.deposit, Amount::from(930_000_u32));
+    assert_eq!(portfolio.balance.deposit, Some(Amount::from(930_000_u32)));
     assert_eq!(portfolio.positions.len(), 1);
     Ok(())
 }

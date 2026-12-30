@@ -228,6 +228,8 @@ impl Wire<'_> {
             source,
             side("askp", &levels.ask_prices, &levels.ask_quantities)?,
             side("bidp", &levels.bid_prices, &levels.bid_quantities)?,
+        )
+        .with_totals(
             field(&levels.total_ask_quantity).ok_or_else(|| unreadable("total_askp_rsqn"))?,
             field(&levels.total_bid_quantity).ok_or_else(|| unreadable("total_bidp_rsqn"))?,
         ))

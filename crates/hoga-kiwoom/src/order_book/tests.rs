@@ -223,8 +223,8 @@ async fn kiwoom_book_10_the_measured_response_becomes_an_order_book() {
     assert_eq!(book.asks[9].quantity, Quantity::from(100_u32));
     assert_eq!(book.bids[0].price, Price::from(178_900_u32));
     assert_eq!(book.bids[9].price, Price::from(178_000_u32));
-    assert_eq!(book.total_ask_quantity, Quantity::from(234_446_u32));
-    assert_eq!(book.total_bid_quantity, Quantity::from(354_613_u32));
+    assert_eq!(book.total_ask_quantity, Some(Quantity::from(234_446_u32)));
+    assert_eq!(book.total_bid_quantity, Some(Quantity::from(354_613_u32)));
 }
 
 #[tokio::test]

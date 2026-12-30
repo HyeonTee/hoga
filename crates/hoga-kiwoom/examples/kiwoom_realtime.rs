@@ -63,12 +63,11 @@ async fn main() -> hoga_kiwoom::Result<()> {
                         None => "    ",
                     };
                     println!(
-                        "trade {} {} {:>9} x {:<6} ({}%) on {:?}",
+                        "trade {} {} {:>9} x {:<6} on {:?}",
                         trade.time,
                         side,
                         trade.price.to_string(),
                         trade.quantity.to_string(),
-                        trade.change_rate,
                         trade.venue
                     );
                 }
