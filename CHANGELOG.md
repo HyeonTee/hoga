@@ -15,7 +15,7 @@ The common types now say what a broker does not give (ADR-0022). Toss Securities
 - `hoga-test`: the fake broker fills `OrderUpdate::filled_quantity`
 - `hoga-transport`: a `Mutation` carries its full address and its own headers, as a `Query` does, so a broker can put an order ID in the path and name the account in a header
 - `hoga-core`: `LiveMode`, implemented by the modes of the live environment (`LiveReadOnly`, `LiveTrading`). A broker without a paper server bounds its client's mode with it
-- `hoga-toss`, a new crate for Toss Securities (ADR-0022), not usable yet: it holds the credentials, the access token, the client and its builder (`Toss`, `TossBuilder`, `Credentials`) and the HTTP layer. Toss Securities has no paper server, so the builder has no mode until `.live()` is called
+- `hoga-toss`, a new crate for Toss Securities (ADR-0022), not usable yet: it holds the credentials, the access token, the client and its builder (`Toss`, `TossBuilder`, `Credentials`) the HTTP layer, and accounts (`Toss::accounts`, `Toss::account`, `TossAccount`, `AccountSeq`). Toss Securities has no paper server, so the builder has no mode until `.live()` is called
 
 To migrate: where the compiler reports an `Option`, a program that uses KIS or Kiwoom alone can take the value with `?` or `if let Some(..)`; a program written against the common interface should decide what to do when a broker does not give it.
 

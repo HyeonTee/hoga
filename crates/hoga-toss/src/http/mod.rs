@@ -27,20 +27,14 @@ pub(crate) use hoga_transport::http::{
 };
 pub(crate) use hoga_transport::limit::{Limiter, RequestClass};
 pub(crate) use hoga_transport::tokens::TokenSource;
-#[cfg_attr(
-    not(test),
-    expect(
-        unused_imports,
-        reason = "the features that build paths come after the HTTP layer"
-    )
-)]
-pub(crate) use request::Path;
-pub(crate) use request::{Mutation, Query, Request};
+pub(crate) use request::{Mutation, Path, Query, Request};
 use reqwest::Method;
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 pub(crate) use response::{BROKER, by_status, is_token_rejected, judge};
 use serde::Deserialize;
 use tracing::{Span, field};
+
+use crate::account::AccountSeq;
 
 const USER_AGENT: &str = concat!("hoga-toss/", env!("CARGO_PKG_VERSION"));
 const CONTENT_TYPE: &str = "application/json";
@@ -151,10 +145,10 @@ impl Transport {
 }
 
 /// The header naming the account, for a request on one (TOSS-HTTP-66).
-fn account_header(account: Option<i64>) -> HeaderMap {
+fn account_header(account: Option<AccountSeq>) -> HeaderMap {
     let mut headers = HeaderMap::new();
     if let Some(seq) = account {
-        let mut value = HeaderValue::from(seq);
+        let mut value = HeaderValue::from(seq.get());
         // Kept out of the debug output of a request.
         value.set_sensitive(true);
         headers.insert(ACCOUNT_HEADER, value);

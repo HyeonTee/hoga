@@ -13,9 +13,10 @@ This crate is being built. What exists now is the foundation the features stand 
 - Credentials, read from the environment or given in code, never shown in logs or errors
 - The access token: issued, stored, refreshed and shared between clients of one client ID
 - The client and its builder, with the mode in the type: a read-only client cannot place an order because the code does not compile
+- Accounts: the list of accounts a client can use, and a handle for one of them
 - The HTTP layer: a rate limiter for each group of APIs, retries for queries, and orders that are never sent twice
 
-Accounts, market data, the portfolio, orders and realtime data for Korean stocks come next. None of it has been checked against the server yet.
+Market data, the portfolio, orders and realtime data for Korean stocks come next. None of it has been checked against the server yet.
 
 ## Building a client
 
@@ -34,7 +35,11 @@ async fn main() -> hoga_toss::Result<()> {
         .token_cache_dir(".hoga")?
         .build()
         .await?;
-    println!("{toss:?}");
+    // A client can reach several accounts. List them once and keep the sequence.
+    for entry in toss.accounts().await? {
+        println!("{} {:?}", entry.number, entry.kind);
+        let account = toss.account(entry.seq);
+    }
     Ok(())
 }
 ```

@@ -15,6 +15,7 @@ use hoga_core::{Error, ErrorKind, Result};
 use serde::Serialize;
 
 use super::Group;
+use crate::account::AccountSeq;
 
 /// The longest value placed in a path, in bytes (TOSS-HTTP-67).
 const MAX_PATH_VALUE_BYTES: usize = 256;
@@ -134,14 +135,14 @@ pub(crate) struct Request<K: Kind> {
     pub(super) path: Path,
     pub(super) group: Group,
     /// The account the request is on (TOSS-HTTP-66).
-    pub(super) account: Option<i64>,
+    pub(super) account: Option<AccountSeq>,
     pub(super) payload: K::Payload,
 }
 
 impl<K: Kind> Request<K> {
     /// Names the account the request is on (TOSS-HTTP-66).
     #[must_use]
-    pub(crate) fn on_account(mut self, seq: i64) -> Self {
+    pub(crate) fn on_account(mut self, seq: AccountSeq) -> Self {
         self.account = Some(seq);
         self
     }

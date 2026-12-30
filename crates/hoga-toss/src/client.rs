@@ -169,13 +169,6 @@ impl Toss<LiveTrading> {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the features that send requests come after the client"
-    )
-)]
 impl<M: LiveMode> Toss<M> {
     /// Sends a query. The modules that implement features use it.
     pub(crate) async fn query(&self, request: Request<Query>) -> Result<Raw> {
@@ -183,13 +176,6 @@ impl<M: LiveMode> Toss<M> {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the features that send requests come after the client"
-    )
-)]
 impl<M: OrdersAllowed + LiveMode> Toss<M> {
     /// Sends an order, amend or cancel request. It exists only in the mode that allows
     /// orders, so code that calls it on a read-only client does not compile (TOSS-CLIENT-6).

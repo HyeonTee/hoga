@@ -135,6 +135,10 @@ fn transport(server: &FakeServer) -> Transport {
     Setup::new(&server.url()).build()
 }
 
+fn account() -> AccountSeq {
+    AccountSeq::new(ACCOUNT_SEQ).unwrap()
+}
+
 fn prices() -> Request<Query> {
     Request::get(
         Path::fixed(PRICES_PATH),
@@ -144,7 +148,7 @@ fn prices() -> Request<Query> {
 }
 
 fn holdings() -> Request<Query> {
-    Request::get(Path::fixed(HOLDINGS_PATH), Group::Asset, Vec::new()).on_account(ACCOUNT_SEQ)
+    Request::get(Path::fixed(HOLDINGS_PATH), Group::Asset, Vec::new()).on_account(account())
 }
 
 fn order() -> Request<Mutation> {
@@ -154,7 +158,7 @@ fn order() -> Request<Mutation> {
         &serde_json::json!({"symbol": "005930", "quantity": "1", "price": "70000"}),
     )
     .unwrap()
-    .on_account(ACCOUNT_SEQ)
+    .on_account(account())
 }
 
 fn cancel() -> Request<Mutation> {
@@ -164,7 +168,7 @@ fn cancel() -> Request<Mutation> {
         &serde_json::json!({}),
     )
     .unwrap()
-    .on_account(ACCOUNT_SEQ)
+    .on_account(account())
 }
 
 fn sent_tokens(server: &FakeServer) -> Vec<String> {

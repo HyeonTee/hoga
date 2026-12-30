@@ -9,7 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-ACCOUNT-1~12 |
+| Implemented | TOSS-ACCOUNT-1~12 |
 
 ## Scope
 
@@ -54,7 +54,7 @@ pub enum AccountKind {
     Other(String),
 }
 
-impl<M: Mode> Toss<M> {
+impl<M: LiveMode> Toss<M> {
     /// The accounts this client can use.
     pub async fn accounts(&self) -> Result<Vec<AccountEntry>>;
     /// The handle of an account. Sends no request.
@@ -63,9 +63,9 @@ impl<M: Mode> Toss<M> {
 
 /// An account of a client. Cloning is cheap; it shares everything with the client.
 #[derive(Clone)]
-pub struct TossAccount<M: Mode> { /* private */ }
+pub struct TossAccount<M: LiveMode> { /* private */ }
 
-impl<M: Mode> TossAccount<M> {
+impl<M: LiveMode> TossAccount<M> {
     pub fn seq(&self) -> AccountSeq;
 }
 
@@ -82,8 +82,8 @@ impl TossAccount<LiveTrading> {
 - **TOSS-ACCOUNT-2**: The request is `GET /api/v1/accounts`, sent as a query in the group `ACCOUNT`, without the account header.
 - **TOSS-ACCOUNT-3**: Each element of `result` becomes an `AccountEntry`, in the order of the response: `accountSeq` is the sequence, `accountNo` the number and `accountType` the kind. An empty array is an empty list, not an error.
 - **TOSS-ACCOUNT-4**: `accountType` `BROKERAGE` is `AccountKind::Brokerage`. Any other string is `AccountKind::Other` holding it; the broker says its enumerations may grow.
-- **TOSS-ACCOUNT-5**: If `result` is not an array, or an element has no `accountSeq` that `AccountSeq::new` accepts or no `accountNo` that `AccountId::new` accepts, the result is a `Decode` error that names the field and does not contain its value.
-- **TOSS-ACCOUNT-6**: The account number appears in no error, log line or `Debug` output (ADR-0011). The sequence does not appear in logs or errors either; the `Debug` output of `AccountSeq`, `AccountEntry` and `TossAccount` shows it redacted.
+- **TOSS-ACCOUNT-5**: If `result` is not an array, or an element has no `accountSeq` that `AccountSeq::new` accepts or no `accountNo` that `AccountId::new` accepts, or no `accountType` that is a string, the result is a `Decode` error that names the field and does not contain its value.
+- **TOSS-ACCOUNT-6**: The account number appears in no error or log line, and `Debug` output shows its last four digits only, as `AccountId` does everywhere (ADR-0011). The sequence does not appear in logs or errors either; the `Debug` output of `AccountSeq`, `AccountEntry` and `TossAccount` shows it redacted.
 
 ### The handle
 
