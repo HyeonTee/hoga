@@ -6,7 +6,7 @@
 
 ## Requirement status
 
-The document as a whole is `Draft`: nothing here has been measured against the server, and open questions remain.
+The document as a whole is `Draft`: the queries were checked against the live server on 2026-12-30 ([broker facts](../brokers/toss.md)), the order requests were not, and open questions remain.
 
 | Status | Requirements |
 |---|---|
@@ -147,7 +147,7 @@ TOSS-AUTH-48 is checked with a `compile_fail` example in the public documentatio
 
 ## Open questions
 
-- Whether `expires_in` is always 86400 and whether a token can be issued again right away (only the limit of 5 a second is documented). To be measured with a live key.
+- Whether a token can be issued again right away (only the limit of 5 a second is documented). `expires_in` was 86400 when measured on 2026-12-30.
 - Whether `login-user-not-found` should count as a token rejection.
 - Whether the realtime connection is closed when its token is replaced by a new one.
 - The 400 description mentions a malformed `Authorization: Basic` header, so the token endpoint may accept the credentials in a header as well. hoga sends them in the body, the documented way.

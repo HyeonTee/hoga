@@ -4,7 +4,7 @@ English | [한국어](README.ko.md)
 
 An async Rust SDK that puts the Open APIs of Korean brokers behind one interface.
 
-> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Kiwoom Securities is implemented the same way and checked against its paper server, and its queries and realtime market data against its live server. Both brokers implement the common traits, the crate `hoga` offers them together, and `hoga-test` has a fake broker for tests. This is v0.2 on crates.io. Toss Securities is implemented in this repository for v0.3 and is not released yet: it has been checked against a fake server only, not against the broker's server. Before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
+> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Kiwoom Securities is implemented the same way and checked against its paper server, and its queries and realtime market data against its live server. Both brokers implement the common traits, the crate `hoga` offers them together, and `hoga-test` has a fake broker for tests. This is v0.2 on crates.io. Toss Securities is implemented in this repository for v0.3 and is not released yet: its queries and realtime market data have been checked against the live server, its orders against a fake server only. Before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
 
 > **This is an unofficial project.** hoga is not affiliated with or endorsed by any broker.
 
@@ -105,7 +105,7 @@ What has been checked against real servers:
 |---|---|---|
 | Korea Investment & Securities | Queries, orders, realtime | Queries, orders, realtime |
 | Kiwoom Securities | Queries, orders, realtime | Queries, realtime trades and order books. **Orders and order updates are not checked**: hoga's own checks never send a live order |
-| Toss Securities | It has none | **Nothing is checked yet** |
+| Toss Securities (not released yet) | It has none | Queries, realtime trades and order books. **Orders and order events are not checked yet** |
 
 hoga focuses on Korean stocks first. Overseas stocks and derivatives come after Korean stock support is stable.
 

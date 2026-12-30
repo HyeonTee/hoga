@@ -20,8 +20,9 @@
 //! ([`TossOrders`]). The client and its account handles implement the common traits
 //! ([`MarketData`], [`Account`], [`Trading`]), and the realtime values the realtime ones.
 //!
-//! The order requests and the realtime connection have been checked against a fake server
-//! only; Toss Securities has no paper trading.
+//! The queries and realtime market data have been checked against the live server. The order
+//! requests and the order events have been checked against a fake server only; Toss
+//! Securities has no paper trading.
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
 //! re-exported here. Depending on this crate alone is enough.

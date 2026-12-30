@@ -3,7 +3,7 @@
 - Developer documentation: <https://developers.tossinvest.com>
 - OpenAPI spec: <https://openapi.tossinvest.com/openapi-docs/latest/openapi.json>
 
-Toss Securities is targeted for v0.3. The facts below come from the official documents and have not been measured against the server yet; the parts of the OpenAPI spec that were not read in full are cited from the overview. See the [README](README.md) for what the confidence levels mean.
+Toss Securities is targeted for v0.3. The facts in the first table come from the official documents; what was measured against the server is under "Live server"; the parts of the OpenAPI spec that were not read in full are cited from the overview. See the [README](README.md) for what the confidence levels mean.
 
 | Fact | Value | Confidence | Verified on | Source |
 |---|---|---|---|---|
@@ -37,6 +37,27 @@ Toss Securities is targeted for v0.3. The facts below come from the official doc
 | Realtime delivery | Trades and order books may be dropped; an order book frame is a full snapshot. Order events are not dropped within a session, and after a reconnect the client is to read the orders again over REST | Official | 2026-12-30 | [AsyncAPI spec](https://openapi.tossinvest.com/openapi-docs/latest/asyncapi.json), [Official FAQ](https://openapi.tossinvest.com/openapi-docs/faq.md) |
 | Whether paper trading is offered | No paper trading, sandbox or test server is mentioned in the overview, the two specs or the FAQ, and there is no call that validates an order without placing it. The example client ID starts with `tsck_live_` | Official (by absence) | 2026-12-30 | [Official overview](https://openapi.tossinvest.com/openapi-docs/overview.md), [OpenAPI spec](https://openapi.tossinvest.com/openapi-docs/latest/openapi.json), [AsyncAPI spec](https://openapi.tossinvest.com/openapi-docs/latest/asyncapi.json), [Official FAQ](https://openapi.tossinvest.com/openapi-docs/faq.md) |
 | Terms for redistributing the spec file and generating code from it | No statement found. The only usage rule found is about the data: it is for the investor's own trading, and passing it on to third parties is forbidden even without commercial purpose | Official (FAQ); terms page not found | 2026-12-30 | [Official FAQ](https://openapi.tossinvest.com/openapi-docs/faq.md) |
+
+## Live server
+
+Measured on 2026-12-30 from 17:54 to 17:58 KST, after the close of KRX and during the after-market of NXT, with a live key through `Toss<LiveReadOnly>`: one token issued, queries and realtime subscriptions only. No order, amend or cancel was sent. The account number, the positions and the amounts are not recorded.
+
+| Fact | Value | Confidence | Verified on |
+|---|---|---|---|
+| Token | A token was issued with a live key from a registered address. The store held an expiry 86,398 seconds after it was written, so `expires_in` was 86400 | Measured (live) | 2026-12-30 |
+| Accounts | `GET /api/v1/accounts` returned one account, of kind `BROKERAGE` | Measured (live) | 2026-12-30 |
+| Price | `005930` answered with a last price. For `999999`, which does not exist, the query answered with success and without the symbol, not with `stock-not-found`; so did a query of three symbols with that one among them | Measured (live) | 2026-12-30 |
+| Price limits | `005930` answered with a lower and an upper limit | Measured (live) | 2026-12-30 |
+| Order book | 10 levels a side for `005930`, during the after-market of NXT. No totals | Measured (live) | 2026-12-30 |
+| Daily candles | `005930` over December 2026: 21 rows, the first of 2026-12-01 and the last of 2026-12-30. Over January to March 2000: 62 rows, so the history reaches back at least that far | Measured (live) | 2026-12-30 |
+| Minute candles | `005930` on 2026-12-30, asked at 17:56 KST: 596 rows from 08:00 to 17:55 KST, so the pre-market and after-market of NXT are included | Measured (live) | 2026-12-30 |
+| Symbol list | 4,342 symbols: KOSPI 2,501 (907 stocks, 1,206 ETFs, 362 ETNs, 22 REITs, 2 infrastructure funds, 1 foreign stock, 1 depositary receipt) and KOSDAQ 1,841 (1,821 stocks, 11 foreign stocks, 9 depositary receipts). All were read | Measured (live) | 2026-12-30 |
+| `KR_ETC` | `GET /api/v1/stocks/all?market=KR_ETC` answered with an empty list | Measured (live) | 2026-12-30 |
+| Account queries | Holdings, sellable quantity, buying power (for a limit and for a market order) and today's orders all answered and were read | Measured (live) | 2026-12-30 |
+| Limit headers | A price query answered with `X-RateLimit-Limit: 15`, `X-RateLimit-Remaining: 14`, `X-RateLimit-Reset: 1`; the full list with `X-RateLimit-Limit: 1`. They match the documented numbers | Measured (live) | 2026-12-30 |
+| Realtime | The connection opened at `wss://openapi-ws.tossinvest.com/ws/v1` with the token in the `Authorization` header. Declarations of `trade:kr`, `orderbook:kr` and `personal:order` were acknowledged. A declaration with `999999` was answered with that item rejected, code `stock-not-found`, and the rest kept | Measured (live) | 2026-12-30 |
+| Realtime data | In 20 seconds from 17:55 KST for `005930`: 36 trades and 166 order books of 10 levels a side. Every frame was read; none was skipped as unknown | Measured (live) | 2026-12-30 |
+| Orders and order events | | Unverified | |
 
 ## Impact on hoga
 

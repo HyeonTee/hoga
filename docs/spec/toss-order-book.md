@@ -63,4 +63,4 @@ A fake server tests the shape of the request and the decoding of the response.
 
 ## Open questions
 
-- How many levels a response holds, and what it holds outside trading hours.
+- What a response holds when no venue is open. (Measured on 2026-12-30: 10 levels a side during the after-market of NXT.)

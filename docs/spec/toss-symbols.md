@@ -72,5 +72,5 @@ A fake server tests the requests, the batching and the decoding of the responses
 
 ## Open questions
 
-- What `KR_ETC` holds.
+- (Answered on 2026-12-30: `KR_ETC` answered with an empty list.)
 - Whether to offer the suspension flags through a method of `Toss`, or to make the parts of `SymbolState` optional.

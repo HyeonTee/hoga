@@ -21,7 +21,7 @@ This crate is being built. What exists now is the foundation the features stand 
 - The common traits of `hoga-core`: an account handle is a `Broker`, so code written against the traits runs on Toss Securities as on the other brokers, and `market_data_support` and `trading_support` say what it takes
 - The HTTP layer: a rate limiter for each group of APIs, retries for queries, and orders that are never sent twice
 
-The order requests and the realtime connection have been checked against a fake server only: Toss Securities has no paper trading, and the check against the live server comes before the release. None of it has been checked against the server yet.
+The queries and realtime trades and order books have been checked against the live server. The order requests and the order events have been checked against a fake server only: Toss Securities has no paper trading, and their check against the live server comes before the release.
 
 ## Building a client
 

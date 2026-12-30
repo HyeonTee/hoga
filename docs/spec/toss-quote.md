@@ -99,6 +99,6 @@ A fake server tests the shape of the requests and the decoding of the responses.
 
 ## Open questions
 
-- How a symbol that does not exist is answered by the price query: `stock-not-found`, or a success without it.
+- (Answered on 2026-12-30: the price query answers a symbol that does not exist with a success that leaves it out, which hoga reports as `NotFound`.)
 - Whether `Quote` should gain a time field, `None` at KIS and Kiwoom.
 - Whether `quotes` and `price_limits` are the right names.
