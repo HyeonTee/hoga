@@ -12,14 +12,21 @@
 //! [`Toss::minute_candles`]) and the list of listed symbols ([`Toss::symbols`]). An account
 //! gives its Korean positions ([`TossAccount::portfolio`]), what it can sell
 //! ([`TossAccount::sellable_quantity`]) and what it can buy with
-//! ([`TossAccount::buying_power`]). Orders and realtime data are not in this version yet.
+//! ([`TossAccount::buying_power`]). An account of a client with order permission places,
+//! amends and cancels orders ([`TossAccount::place`], [`TossAccount::amend`],
+//! [`TossAccount::cancel`]), and any account reads today's orders ([`TossAccount::orders`],
+//! [`TossAccount::find_orders`]). Realtime data is not in this version yet.
+//!
+//! The order requests have been checked against a fake server only; Toss Securities has no
+//! paper trading.
 //!
 //! Foundation types such as errors, secrets and token stores live in `hoga-core` and are
 //! re-exported here. Depending on this crate alone is enough.
 //!
 //! The behaviour is defined by the specs in the repository's `docs/spec/`: `toss-client.md`,
 //! `toss-auth.md`, `toss-http.md`, `toss-account.md`, `toss-quote.md`, `toss-order-book.md`,
-//! `toss-candle.md`, `toss-symbols.md`, `toss-portfolio.md` and `toss-buying-power.md`. A test named `toss_client_N` refers to requirement
+//! `toss-candle.md`, `toss-symbols.md`, `toss-portfolio.md`, `toss-buying-power.md` and
+//! `toss-order.md`. A test named `toss_client_N` refers to requirement
 //! `TOSS-CLIENT-N` of the spec, and the other specs follow the same scheme.
 
 #![cfg_attr(
@@ -45,6 +52,7 @@ mod credentials;
 mod http;
 mod issue;
 mod kst;
+mod order;
 mod order_book;
 mod portfolio;
 mod quote;
@@ -59,10 +67,11 @@ pub use credentials::Credentials;
 pub use hoga_core::{
     AccountId, Amount, Balance, BoxFuture, BrokerError, BuyingPower, Candle, CandlePeriod, Error,
     ErrorKind, FileTokenStore, Level, ListedSymbol, Listing, LiveMode, LiveReadOnly, LiveTrading,
-    Market, MemoryTokenStore, MinuteCandle, Mode, OrderBook, OrderType, OrdersAllowed, Percent,
-    Portfolio, Position, Price, Priority, Quantity, Quote, QuoteSource, RateLimit, RateLimiter,
-    Result, RetryPolicy, Secret, SecurityKind, StoredToken, Symbol, SymbolState, TokenKey,
-    TokenStore, TradingWarning, Venue, WhenLimited, jiff, mode, rust_decimal,
+    Market, MemoryTokenStore, MinuteCandle, Mode, Order, OrderBook, OrderBuilder, OrderKind,
+    OrderRecord, OrderRef, OrderType, OrdersAllowed, Percent, Portfolio, Position, Price, Priority,
+    Quantity, Quote, QuoteSource, RateLimit, RateLimiter, Result, RetryPolicy, Routing, Secret,
+    SecurityKind, Side, StoredToken, Symbol, SymbolState, TokenKey, TokenStore, TradingWarning,
+    Venue, WhenLimited, jiff, mode, rust_decimal,
 };
 pub use quote::PriceLimits;
 

@@ -311,6 +311,11 @@ struct ReviseBody<'a> {
     excg_id_dvsn_cd: &'static str,
 }
 
+/// Whether the text is an order number as KIS issues it: 1 to 20 digits.
+pub(crate) fn is_number(text: &str) -> bool {
+    (1..=20).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 fn revise_request(
     site: Site,
     (cano, acnt_prdt_cd): (&str, &str),
@@ -326,6 +331,13 @@ fn revise_request(
              this reference has no branch number (set it with `OrderRef::with_branch`)",
         )
     })?;
+    // `OrderRef` also holds the order IDs of other brokers; KIS issues digits (KIS-ORDER-21).
+    if !is_number(order.number()) {
+        return Err(Error::new(
+            ErrorKind::InvalidRequest,
+            "the order number of a KIS order must be 1 to 20 digits",
+        ));
+    }
     let (rvse_cncl_dvsn_cd, ord_unpr) = match revision {
         Revision::Amend(price) => ("01", plain(price.as_decimal())),
         Revision::Cancel => ("02", ZERO.to_owned()),
@@ -367,15 +379,15 @@ impl Accepted {
                 .and_then(|output| output.get(name))
                 .and_then(serde_json::Value::as_str)
         };
-        // `OrderRef` accepts only numbers of 1 to 20 digits.
-        let order =
-            number("ODNO")
-                .zip(number("KRX_FWDG_ORD_ORGNO"))
-                .and_then(|(number, branch)| {
-                    OrderRef::new(symbol, number, routing)
-                        .and_then(|order| order.with_branch(branch))
-                        .ok()
-                });
+        // KIS issues numbers of 1 to 20 digits. `with_branch` checks the branch.
+        let order = number("ODNO")
+            .filter(|number| is_number(number))
+            .zip(number("KRX_FWDG_ORD_ORGNO"))
+            .and_then(|(number, branch)| {
+                OrderRef::new(symbol, number, routing)
+                    .and_then(|order| order.with_branch(branch))
+                    .ok()
+            });
         match order {
             Some(order) => Ok(order),
             // The order was accepted. Do not mark it as not placed (ADR-0007).

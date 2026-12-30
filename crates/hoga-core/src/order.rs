@@ -200,7 +200,8 @@ impl OrderBuilder {
 /// A reference to an accepted order.
 ///
 /// It holds what an amend or a cancel needs to name the order: the symbol, the order number
-/// and the routing, and the branch number where the broker has one. Placing and amending
+/// and the routing, and the branch number where the broker has one. The order number is
+/// whatever the broker issues: digits at some brokers, an opaque token at others. Placing and amending
 /// return it, and each row of the order history contains it. To use it after the program
 /// restarts, store the parts and rebuild it with [`OrderRef::new`].
 ///
@@ -232,13 +233,14 @@ impl OrderRef {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidRequest`] if the number is not 1 to 20 digits. The message does not
-    /// include the value received.
+    /// [`ErrorKind::InvalidRequest`] if the number is empty, is longer than 256 bytes, or has
+    /// a character that is not a visible ASCII character. The message does not include the
+    /// value received.
     pub fn new(symbol: Symbol, number: &str, routing: Routing) -> Result<Self> {
-        if !is_number(number) {
+        if !is_order_number(number) {
             return Err(Error::new(
                 ErrorKind::InvalidRequest,
-                "the order number must be 1 to 20 digits",
+                "the order number must be 1 to 256 visible ASCII characters",
             ));
         }
         Ok(Self {
@@ -290,6 +292,12 @@ impl OrderRef {
     pub fn branch(&self) -> Option<&str> {
         self.branch.as_deref()
     }
+}
+
+/// What brokers issue as an order number: digits at KIS and Kiwoom, an opaque token at Toss
+/// Securities. Each broker crate checks its own form before it sends a reference.
+fn is_order_number(text: &str) -> bool {
+    (1..=256).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 fn is_number(text: &str) -> bool {

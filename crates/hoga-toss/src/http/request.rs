@@ -1,13 +1,5 @@
 //! The representation of a request. Queries and mutations are distinct types (TRANSPORT-HTTP-40).
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the features that build requests come after the HTTP layer"
-    )
-)]
-
 use std::fmt::Write as _;
 
 use hoga_core::broker::ErrorExt;

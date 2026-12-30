@@ -248,9 +248,12 @@ impl Row<'_> {
             .ok_or_else(|| FIELDS.unreadable("stk_cd"))?;
         let routing = routing_of(required("dmst_stex_tp", &self.dmst_stex_tp)?)
             .ok_or_else(|| FIELDS.unreadable("dmst_stex_tp"))?;
-        // `OrderRef` accepts only a number of 1 to 20 digits.
-        let order = OrderRef::new(symbol, required("ord_no", &self.ord_no)?, routing)
-            .map_err(|_| FIELDS.unreadable("ord_no"))?;
+        // Kiwoom issues numbers of 1 to 20 digits.
+        let number = Some(required("ord_no", &self.ord_no)?)
+            .filter(|number| super::is_number(number))
+            .ok_or_else(|| FIELDS.unreadable("ord_no"))?;
+        let order =
+            OrderRef::new(symbol, number, routing).map_err(|_| FIELDS.unreadable("ord_no"))?;
         // With no original order, the field arrives filled with zeros only.
         let original = Some(required("ori_ord", &self.ori_ord)?.trim())
             .filter(|number| number.bytes().any(|byte| byte != b'0'));

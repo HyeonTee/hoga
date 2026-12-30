@@ -257,7 +257,6 @@ impl<M: LiveMode> TossAccount<M> {
 impl<M: OrdersAllowed + LiveMode> TossAccount<M> {
     /// Sends an order, amend or cancel request on this account. It exists only in the mode
     /// that allows orders (TOSS-ACCOUNT-11).
-    #[cfg_attr(not(test), expect(dead_code, reason = "orders come after the handle"))]
     pub(crate) async fn mutate(&self, request: Request<Mutation>) -> Result<Raw> {
         self.toss.mutate(request.on_account(self.seq)).await
     }

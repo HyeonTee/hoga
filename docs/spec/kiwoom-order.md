@@ -89,7 +89,7 @@ impl<M: Mode> Kiwoom<M> {
 ### Order references
 
 - **KIWOOM-ORDER-20**: `OrderRef` holds everything needed to amend and cancel: the symbol, the order number and the routing. So `amend` and `cancel` do not take a symbol or a venue separately, and a reference cannot be sent mixed with another order's values (ADR-0004).
-- **KIWOOM-ORDER-21**: `OrderRef::new` restores a value from stored parts. The order number must be 1 to 20 ASCII digits. Otherwise the result is an `InvalidRequest` error, and its message does not contain the values received.
+- **KIWOOM-ORDER-21**: `OrderRef::new` restores a value from stored parts (CORE-ORDER-7). `OrderRef` also holds the order IDs of other brokers, so `amend` and `cancel` check that the order number is 1 to 20 ASCII digits, as Kiwoom issues them. Otherwise the result is an `InvalidRequest` error without a request, its message does not contain the values received, and `Error::order_definitely_not_placed()` is true.
 - **KIWOOM-ORDER-22**: The number is stored exactly as the broker wrote it: 7 characters, left-padded with zeros. Two `OrderRef`s are equal when all their values are equal; a reference from Kiwoom has no branch number.
 - **KIWOOM-ORDER-23**: `OrderRef` is `Clone`, `Debug`, `Eq`, `Hash` and `Serialize` (CORE-ORDER-9). It holds no account number, so its `Debug` output shows everything.
 

@@ -555,7 +555,6 @@ fn kis_order_21_a_reference_is_rebuilt_only_from_well_formed_parts() {
         (BRANCH, ""),
         ("0095O", ODNO),
         (BRANCH, "12345 "),
-        (BRANCH, "123456789012345678901"),
         (BRANCH, "١٢٣"),
     ];
     for (branch, number) in cases {
@@ -567,6 +566,34 @@ fn kis_order_21_a_reference_is_rebuilt_only_from_well_formed_parts() {
         let shown = format!("{error} {error:?}");
         assert!(number.is_empty() || !shown.contains(number), "{shown}");
     }
+}
+
+#[tokio::test]
+async fn kis_order_21_a_number_kis_did_not_issue_is_not_sent() {
+    let server = FakeServer::start().await;
+    let kis = client(&server, [accepted()]).await;
+    let account = kis.account(account()).unwrap();
+
+    for number in [
+        "12a45",
+        "123456789012345678901",
+        "an-order-id_of-another-broker",
+    ] {
+        let foreign = OrderRef::new(samsung(), number, Routing::default())
+            .unwrap()
+            .with_branch(BRANCH)
+            .unwrap();
+
+        let amend = account.amend(&foreign, won(124_800)).await.unwrap_err();
+        let cancel = account.cancel(&foreign).await.unwrap_err();
+
+        for error in [amend, cancel] {
+            assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{number}");
+            assert!(error.order_definitely_not_placed());
+            assert!(!error.to_string().contains(number), "{error}");
+        }
+    }
+    assert!(mutations(&server).is_empty());
 }
 
 #[test]

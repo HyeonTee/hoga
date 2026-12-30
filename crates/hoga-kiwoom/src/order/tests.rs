@@ -440,17 +440,30 @@ fn kiwoom_order_20_a_reference_holds_what_amend_and_cancel_need() {
     assert_eq!(order.routing(), Routing::Smart);
 }
 
-#[test]
-fn kiwoom_order_21_a_reference_is_rebuilt_only_from_a_well_formed_number() {
-    for number in ["", "12345 ", "12a45", "123456789012345678901", "١٢٣", "-1"] {
-        let error = OrderRef::new(samsung(), number, Routing::default()).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{number:?}");
-        if !number.is_empty() {
+#[tokio::test]
+async fn kiwoom_order_21_a_number_kiwoom_did_not_issue_is_not_sent() {
+    let server = FakeServer::start().await;
+    let kiwoom = client(&server, [accepted()]).await;
+
+    for number in [
+        "12a45",
+        "123456789012345678901",
+        "-1",
+        "an-order-id_of-another-broker",
+    ] {
+        let foreign = OrderRef::new(samsung(), number, Routing::default()).unwrap();
+
+        let amend = kiwoom.amend(&foreign, won(160_100)).await.unwrap_err();
+        let cancel = kiwoom.cancel(&foreign).await.unwrap_err();
+
+        for error in [amend, cancel] {
+            assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{number}");
+            assert!(error.order_definitely_not_placed());
             assert!(!error.to_string().contains(number), "{error}");
         }
     }
-    assert!(OrderRef::new(samsung(), "1", Routing::default()).is_ok());
-    assert!(OrderRef::new(samsung(), "12345678901234567890", Routing::default()).is_ok());
+    assert!(mutations(&server).is_empty());
+    assert!(OrderRef::new(samsung(), "", Routing::default()).is_err());
 }
 
 #[test]

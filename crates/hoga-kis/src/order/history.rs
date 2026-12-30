@@ -307,8 +307,11 @@ impl Row<'_> {
             .and_then(|code| Symbol::kr(code).map_err(|_| unreadable("pdno")))?;
         let routing = routing_of(text("excg_id_dvsn_cd", &self.excg_id_dvsn_cd)?)
             .ok_or_else(|| unreadable("excg_id_dvsn_cd"))?;
-        // `OrderRef` accepts only numbers of 1 to 20 digits.
-        let order = OrderRef::new(symbol, text("odno", &self.odno)?, routing)
+        // KIS issues numbers of 1 to 20 digits.
+        let number = Some(text("odno", &self.odno)?)
+            .filter(|number| super::is_number(number))
+            .ok_or_else(|| unreadable("odno"))?;
+        let order = OrderRef::new(symbol, number, routing)
             .map_err(|_| unreadable("odno"))?
             .with_branch(text("ord_gno_brno", &self.ord_gno_brno)?)
             .map_err(|_| unreadable("ord_gno_brno"))?;

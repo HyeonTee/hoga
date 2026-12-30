@@ -159,17 +159,36 @@ fn core_order_6_a_reference_holds_what_names_the_order() {
 
 #[test]
 fn core_order_7_a_reference_is_rebuilt_only_from_well_formed_numbers() {
-    for bad in ["", "1234O", "12345 ", "123456789012345678901", "١٢٣", "-1"] {
-        let number = OrderRef::new(samsung(), bad, Routing::default()).unwrap_err();
-        let branch = placed().with_branch(bad).unwrap_err();
+    let too_long = "a".repeat(257);
+    for bad in [
+        "",
+        "12345 ",
+        "12 45",
+        "١٢٣",
+        "주문",
+        "12\n45",
+        "12\u{7f}",
+        too_long.as_str(),
+    ] {
+        let error = OrderRef::new(samsung(), bad, Routing::default()).unwrap_err();
 
-        for error in [number, branch] {
-            assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{bad}");
-            let shown = format!("{error} {error:?}");
-            assert!(bad.is_empty() || !shown.contains(bad), "{shown}");
-        }
+        assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{bad:?}");
+        let shown = format!("{error} {error:?}");
+        assert!(bad.is_empty() || !shown.contains(bad), "{shown}");
     }
-    assert!(OrderRef::new(samsung(), "12345678901234567890", Routing::default()).is_ok());
+    for bad in ["", "1234O", "12345 ", "123456789012345678901", "١٢٣", "-1"] {
+        let error = placed().with_branch(bad).unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::InvalidRequest, "{bad}");
+        let shown = format!("{error} {error:?}");
+        assert!(bad.is_empty() || !shown.contains(bad), "{shown}");
+    }
+    // Digits, as KIS and Kiwoom issue them, and an opaque token, as Toss Securities does.
+    let token = "0d5QIHjmtksbsmM-hBRAgP-ExI8iodGm9fAR5txelPfnMM8XQ_swoJdwL5RpGWMo";
+    for good in ["1", "12345678901234567890", token, "a".repeat(256).as_str()] {
+        let order = OrderRef::new(samsung(), good, Routing::default()).unwrap();
+        assert_eq!(order.number(), good);
+    }
 }
 
 #[test]

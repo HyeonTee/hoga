@@ -136,7 +136,7 @@ pub enum OrderEvent {
 ### Order references
 
 - **CORE-ORDER-6**: `OrderRef` holds what names an accepted order: the symbol, the order number and the routing, and a branch number where the broker identifies an order by branch and number. The branch is absent after `new` and set by `with_branch`. A reference holds no account number.
-- **CORE-ORDER-7**: The order number and the branch number must each be 1 to 20 ASCII digits. Otherwise `new` or `with_branch` returns an `InvalidRequest` error whose message does not contain the value received.
+- **CORE-ORDER-7**: The order number must be 1 to 256 visible ASCII characters (`!` to `~`), which covers the digits KIS and Kiwoom issue and the opaque token of Toss Securities (ADR-0022). The branch number must be 1 to 20 ASCII digits. Otherwise `new` or `with_branch` returns an `InvalidRequest` error whose message does not contain the value received. A broker crate checks that a number has its own form before it sends a reference.
 - **CORE-ORDER-8**: The numbers are stored exactly as given, leading zeros included. `OrderRef` is `Clone`, `Eq` and `Hash`, and two are equal when all four values are equal.
 - **CORE-ORDER-9**: An `OrderRef` serializes as a map of `symbol`, `number`, `routing` and `branch`, with `null` for an absent branch (CORE-TYPE-8, 53).
 

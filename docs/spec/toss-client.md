@@ -129,7 +129,7 @@ The bound `LiveMode` ([core-mode](core-mode.md), CORE-MODE-5) is what keeps a pa
 
 Requirements verified by code review: TOSS-CLIENT-8, 33, which require that a method or code does not exist.
 
-What must not compile (TOSS-CLIENT-1~4, 7, 10~12) is checked with `compile_fail` examples in the public documentation, each paired with an example that compiles. TOSS-CLIENT-6 gets its `compile_fail` example with the first feature that places an order ([toss-order](toss-order.md)); until then no public method uses the mutation path. The rest is checked with a fake server on loopback.
+What must not compile (TOSS-CLIENT-1~4, 7, 10~12) is checked with `compile_fail` examples in the public documentation, each paired with an example that compiles. The `compile_fail` example of TOSS-CLIENT-6 is on `TossAccount::place` ([toss-order](toss-order.md)), the first feature that uses the mutation path. The rest is checked with a fake server on loopback.
 
 ## Open questions
 

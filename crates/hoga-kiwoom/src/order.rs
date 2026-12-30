@@ -250,6 +250,7 @@ struct AmendBody<'a> {
 
 fn amend_request(order: &OrderRef, price: Price) -> Result<Request<Mutation>> {
     let symbol = korean(order.symbol())?;
+    kiwoom_number(order)?;
     let body = AmendBody {
         dmst_stex_tp: venue_code(order.routing())?,
         orig_ord_no: order.number(),
@@ -262,6 +263,18 @@ fn amend_request(order: &OrderRef, price: Price) -> Result<Request<Mutation>> {
 }
 
 /// Checks that the symbol is on the Korean market, the only one Kiwoom's orders cover.
+/// `OrderRef` also holds the order IDs of other brokers; Kiwoom issues digits
+/// (KIWOOM-ORDER-21).
+fn kiwoom_number(order: &OrderRef) -> Result<()> {
+    if !is_number(order.number()) {
+        return Err(Error::new(
+            ErrorKind::InvalidRequest,
+            "the order number of a Kiwoom order must be 1 to 20 digits",
+        ));
+    }
+    Ok(())
+}
+
 fn korean(symbol: Symbol) -> Result<Symbol> {
     // A `#[non_exhaustive]` enum from another crate, so the `_` arm is required.
     match symbol.market() {
@@ -284,6 +297,7 @@ struct CancelBody<'a> {
 
 fn cancel_request(order: &OrderRef) -> Result<Request<Mutation>> {
     let symbol = korean(order.symbol())?;
+    kiwoom_number(order)?;
     let body = CancelBody {
         dmst_stex_tp: venue_code(order.routing())?,
         orig_ord_no: order.number(),
@@ -312,7 +326,8 @@ impl Accepted {
             .ord_no
             .as_ref()
             .and_then(serde_json::Value::as_str)
-            // `OrderRef` accepts only a number of 1 to 20 digits.
+            // Kiwoom issues numbers of 1 to 20 digits.
+            .filter(|number| is_number(number))
             .and_then(|number| OrderRef::new(symbol, number, routing).ok());
         match number {
             Some(order) => Ok(order),
