@@ -50,7 +50,7 @@ pub use error::{BrokerError, Error, ErrorKind, Result};
 pub use jiff;
 pub use listing::{ListedSymbol, Listing, SecurityKind, SymbolState, TradingWarning};
 pub use market::{Candle, CandlePeriod, Level, MinuteCandle, OrderBook, Quote, Side, Trade};
-pub use mode::{LiveReadOnly, LiveTrading, Mode, OrdersAllowed, Paper};
+pub use mode::{LiveMode, LiveReadOnly, LiveTrading, Mode, OrdersAllowed, Paper};
 pub use order::{
     Order, OrderBuilder, OrderEvent, OrderKind, OrderRecord, OrderRef, OrderType, OrderUpdate,
 };

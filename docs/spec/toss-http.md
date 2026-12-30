@@ -8,7 +8,7 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-HTTP-1, 3~5, 30~34, 38, 57, 60~62, 64~68, the builder's setting methods ([toss-client](toss-client.md)) |
+| Implemented | TOSS-HTTP-1, 3~5, 30~34, 38, 57, 60~62, 64~68, the builder's setting methods ([toss-client](toss-client.md)) |
 
 The numbering follows [kis-http](kis-http.md): a requirement with the same number covers the same subject at every broker. TOSS-HTTP-36 and 39 are not used, because Toss Securities returns the key of the next page in the body, where each feature reads it. TOSS-HTTP-65~68 have no counterpart.
 
@@ -40,10 +40,13 @@ Requests are divided into queries and mutations by type and handed to the shared
 - The next page is named in the body, so the page type of the protocol is `()`.
 
 ```rust
-pub(crate) struct Request<K: Kind> { /* path template, API name, group, K::Payload */ }
+pub(crate) struct Request<K: Kind> { /* path, group, account, K::Payload */ }
+
+/// The template that is logged, and the path that is sent when a value was placed in it.
+pub(crate) struct Path { /* ... */ }
 
 /// The group an API is limited in (TOSS-HTTP-64).
-pub(crate) enum Group { Account, Asset, Stock, StockAll, MarketData, MarketDataChart, Order, OrderHistory, OrderInfo /* ... */ }
+pub(crate) enum Group { Auth, Account, Asset, Stock, StockAll, MarketData, MarketDataChart, Order, OrderHistory, OrderInfo }
 
 /// One `RateLimiter` for each group (TOSS-HTTP-64).
 pub(crate) struct GroupLimiters { /* ... */ }
@@ -61,13 +64,13 @@ impl hoga_transport::http::Protocol for Toss { /* ... */ }
 - **TOSS-HTTP-4**: `user-agent` is `hoga-toss/<version>`. It contains no information that can identify the user.
 - **TOSS-HTTP-5**: A query is a `GET` whose parameters are sent in the query string, percent-encoded; this includes the `+` of a time zone offset. A mutation is a `POST` with a JSON body.
 - **TOSS-HTTP-66**: A request on an account carries the header `X-Tossinvest-Account` with the account's number (`accountSeq`) in decimal. A request that is not on an account does not carry it. The number comes from the account handle ([toss-account](toss-account.md)), so a request on an account cannot be built without one.
-- **TOSS-HTTP-67**: A value placed in a path (an order ID) is percent-encoded as one path segment. A value that is empty or longer than 256 bytes is an `InvalidRequest` error and nothing is sent.
+- **TOSS-HTTP-67**: A value placed in a path (an order ID) is percent-encoded as one path segment. A value that is empty, longer than 256 bytes, or a dot segment (`.` or `..`, which a URL reads as another path) is an `InvalidRequest` error and nothing is sent. The error does not show the value.
 
 ### Judging responses
 
 - **TOSS-HTTP-30**: A response is a success only when the HTTP status is 200 and the body is a JSON object with a `result` member and no `error` member.
 - **TOSS-HTTP-31**: When the body is a JSON object whose `error` member is an object with a string `code`, it is a broker error. `code` is kept as the broker's code and `message` as its message, both whole. `data` is not kept (TOSS-HTTP-62).
-- **TOSS-HTTP-32**: A broker error with HTTP status 500 or above is not treated as a judgement of the request: a query gets a `Transport` error, which is retried, and a mutation gets `OrderOutcomeUnknown`. The documented 500 codes (`internal-error`, `maintenance`) do not say whether an order reached the order system. The error still keeps the broker's code and message.
+- **TOSS-HTTP-32**: A broker error with HTTP status 500 or above is not treated as a judgement of the request: a query gets a `Transport` error, which is retried, and a mutation gets `OrderOutcomeUnknown`. The documented 500 codes (`internal-error`, `maintenance`) do not say whether an order reached the order system. The `Transport` error keeps the broker's code and message; the `OrderOutcomeUnknown` error keeps them in its source.
 - **TOSS-HTTP-33**: The kind of any other broker error follows the table in the "Errors" section below. A code that is not in the table is classified by HTTP status: 400 is `InvalidRequest`, 401 and 403 are `Auth`, 404 is `NotFound`, 429 is `RateLimited`, and anything else is `Other`, which the shared transport turns into `OrderRejected` for a mutation (TRANSPORT-HTTP-45). The broker says its codes may grow, so an unknown code is expected.
 - **TOSS-HTTP-34**: When neither TOSS-HTTP-30 nor TOSS-HTTP-31 applies (the body is not a JSON object, or it has neither a `result` nor a readable `error`), the response is classified by HTTP status: 200 is `Decode`, 401 and 403 are `Auth`, 429 is `RateLimited`, the 500s are `Transport`, and anything else is `Other`. For a mutation the outcome is unknown. The error keeps the HTTP status code (`Error::http_status`).
 - **TOSS-HTTP-38**: A broker error also records the broker name `toss` (`BrokerError::broker`).
@@ -75,7 +78,7 @@ impl hoga_transport::http::Protocol for Toss { /* ... */ }
 ### Rate limit
 
 - **TOSS-HTTP-64**: Each group of APIs has its own rate limiter, because Toss Securities counts calls per client and group. Clients of the same client ID and base URL share the limiters (ADR-0009). A limiter the caller supplies on the builder is used for every API as one limiter.
-- **TOSS-HTTP-57**: The default request interval of a group is one second divided by its documented limit, rounded up to the millisecond: `ACCOUNT` and `STOCK_ALL` 1 s, `ASSET`, `STOCK` and `ORDER_HISTORY` 200 ms, `MARKET_DATA` 67 ms, `MARKET_DATA_CHART` 50 ms, `ORDER` 100 ms, and `ORDER_INFO` 334 ms. `ORDER_INFO` uses its limit of the first ten minutes of the session (3 a second) all day. The limiter spaces calls evenly and does not use the burst the server allows.
+- **TOSS-HTTP-57**: The default request interval of a group is one second divided by its documented limit, rounded up to the millisecond: `ACCOUNT` and `STOCK_ALL` 1 s, `AUTH`, `ASSET`, `STOCK` and `ORDER_HISTORY` 200 ms, `MARKET_DATA` 67 ms, `MARKET_DATA_CHART` 50 ms, `ORDER` 100 ms, and `ORDER_INFO` 334 ms. `ORDER_INFO` uses its limit of the first ten minutes of the session (3 a second) all day. The limiter spaces calls evenly and does not use the burst the server allows.
 - **TOSS-HTTP-68**: The limit headers of a response (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `Retry-After`) are not used in v0.3. A 429 on a query is retried after the delay of the retry policy (TRANSPORT-HTTP-50).
 
 ### Shared transport
@@ -84,7 +87,7 @@ impl hoga_transport::http::Protocol for Toss { /* ... */ }
 
 ### Logging
 
-- **TOSS-HTTP-60**: A `tracing` span is created for every request. It holds the path template, the API name, whether the request is a query or a mutation, the attempt number, the HTTP status, the broker's code, the request ID the broker returned (`X-Request-Id`), the outcome and the elapsed time. The request ID identifies one call for the broker's support and holds nothing about the account.
+- **TOSS-HTTP-60**: A `tracing` span is created for every request. It holds the method, the path template, the group the API is limited in, whether the request is a query or a mutation, the attempt number, the HTTP status, the broker's code, the request ID the broker returned (`X-Request-Id`), the outcome and the elapsed time. An API is identified by its method and path template; Toss Securities gives its APIs no shorter name. The request ID identifies one call for the broker's support and holds nothing about the account. An ID longer than 128 bytes, or with a character that is not visible ASCII, is left out.
 - **TOSS-HTTP-61**: The headers and bodies of requests and responses are not logged at any log level, with the one exception of the request ID of TOSS-HTTP-60. The account number and order IDs are not logged.
 - **TOSS-HTTP-62**: Errors do not hold headers or bodies, and the `data` member of a broker error is not kept: it can repeat values of the request. When an HTTP library error is attached as the source, the URL is stripped from it.
 

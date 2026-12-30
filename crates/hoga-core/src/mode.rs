@@ -110,6 +110,37 @@ pub trait OrdersAllowed: Mode<Orders = Permitted> {}
 
 impl<M: Mode<Orders = Permitted>> OrdersAllowed for M {}
 
+/// A mode of the live environment.
+///
+/// Implemented by the modes whose environment is [`LiveEnvironment`], namely [`LiveReadOnly`]
+/// and [`LiveTrading`]. A broker without a paper trading server takes its mode through this
+/// trait, so a paper client of that broker cannot be named.
+///
+/// ```
+/// use hoga_core::{LiveMode, LiveReadOnly, LiveTrading};
+///
+/// fn live<M: LiveMode>() {}
+///
+/// live::<LiveReadOnly>();
+/// live::<LiveTrading>();
+/// ```
+///
+/// ```compile_fail
+/// use hoga_core::{LiveMode, Paper};
+///
+/// fn live<M: LiveMode>() {}
+///
+/// live::<Paper>();
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a mode of the live environment",
+    label = "this broker has no paper trading server",
+    note = "use `LiveReadOnly` or `LiveTrading`"
+)]
+pub trait LiveMode: Mode<Environment = LiveEnvironment> {}
+
+impl<M: Mode<Environment = LiveEnvironment>> LiveMode for M {}
+
 /// Paper trading. Trades use virtual money.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Paper {}
@@ -190,6 +221,16 @@ mod tests {
         let live = [Paper::LIVE, LiveReadOnly::LIVE, LiveTrading::LIVE];
 
         assert_eq!(live, [false, true, true]);
+    }
+
+    #[test]
+    fn core_mode_5_the_live_modes_are_live_modes() {
+        fn live<M: LiveMode>() -> bool {
+            M::LIVE
+        }
+
+        assert!(live::<LiveReadOnly>());
+        assert!(live::<LiveTrading>());
     }
 
     #[test]

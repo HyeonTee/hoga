@@ -1,0 +1,30 @@
+//! The fake server the tests of this crate run against (ADR-0014). The server itself is
+//! shared (`hoga_transport::http::test_server`); this adds the reply that this broker counts
+//! as a success.
+
+use std::ops::Deref;
+
+use hoga_transport::http::test_server as shared;
+pub(crate) use hoga_transport::http::test_server::Reply;
+
+/// A success with a small body.
+pub(crate) fn ok() -> Reply {
+    Reply::json(200, r#"{"result":{"n":1}}"#)
+}
+
+/// A fake server that answers with [`ok`] when nothing is scripted.
+pub(crate) struct FakeServer(shared::FakeServer);
+
+impl FakeServer {
+    pub(crate) async fn start() -> Self {
+        Self(shared::FakeServer::start(ok()).await)
+    }
+}
+
+impl Deref for FakeServer {
+    type Target = shared::FakeServer;
+
+    fn deref(&self) -> &shared::FakeServer {
+        &self.0
+    }
+}

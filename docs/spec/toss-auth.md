@@ -10,7 +10,7 @@ The document as a whole is `Draft`: nothing here has been measured against the s
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-AUTH-1~5, 10~14, 25, 40, 48, 50, 54, 58, 64 |
+| Implemented | TOSS-AUTH-1~5, 10~14, 25, 40, 48, 50, 54, 58, 64 |
 
 How a token is looked for, refreshed and discarded is the same at every broker and is specified once in [transport-auth](transport-auth.md). This spec keeps what is particular to Toss Securities: the credentials, the issuance request and its response, and which responses count as a token rejection.
 
@@ -45,7 +45,7 @@ impl Credentials {
     pub fn live(client_id: impl Into<String>, client_secret: impl Into<String>) -> Result<Self>;
 }
 
-impl<M, S> TossBuilder<M, NoCredentials, S> {
+impl<M: LiveMode, S> TossBuilder<M, NoCredentials, S> {
     pub fn credentials(self, credentials: Credentials) -> TossBuilder<M, HasCredentials, S>;
     /// Reads `HOGA_TOSS_LIVE_CLIENT_ID` and `HOGA_TOSS_LIVE_CLIENT_SECRET`.
     pub fn credentials_from_env(self) -> Result<TossBuilder<M, HasCredentials, S>>;
@@ -81,8 +81,8 @@ The full builder is in [toss-client](toss-client.md). The names follow the broke
 - **TOSS-AUTH-10**: The issuance request is `POST /oauth2/token` with the header `content-type: application/x-www-form-urlencoded` and a body of `grant_type=client_credentials`, `client_id` and `client_secret`, each value percent-encoded. It carries no `authorization` header.
 - **TOSS-AUTH-11**: The response's `access_token` is used as the token. `token_type` is not read.
 - **TOSS-AUTH-12**: The expiry time is the time the issuance request was sent plus `expires_in` seconds. Counting from the send time, not from the arrival of the response, keeps the expiry on the early side.
-- **TOSS-AUTH-13**: A response with HTTP 200 is a `Decode` error, and its token is not used, when `access_token` is missing, is empty or contains a character that cannot be used in an HTTP header (CORE-TOKEN-10), or when `expires_in` is missing, is not a positive integer or does not fit a timestamp.
-- **TOSS-AUTH-64**: A response to the issuance request with another status than 200 is read in the OAuth form (`error`, `error_description`), not in the form of the other APIs. `error` is kept as the broker's code and `error_description` as its message. The description names the parameter at fault and never holds its value, so it is kept as it is.
+- **TOSS-AUTH-13**: A response with HTTP 200 is a `Decode` error, and its token is not used, when `access_token` is missing, is empty or contains a character that cannot be used in an HTTP header (CORE-TOKEN-10), or when `expires_in` is missing, is not a positive integer, does not fit a timestamp, or gives an expiry that had passed when the response arrived.
+- **TOSS-AUTH-64**: A response to the issuance request with another status than 200 is read in the OAuth form (`error`, `error_description`), not in the form of the other APIs. `error` is kept as the broker's code and `error_description` as its message, and the kind follows the HTTP status (the "Errors" table below). A response that is not in the OAuth form is classified like the response of any other API ([toss-http](toss-http.md)). The description names the parameter at fault and never holds its value, so it is kept as it is.
 - **TOSS-AUTH-14**: hoga does not resend an issuance request automatically. This includes timeouts. Every issuance request goes out on a new connection, so the HTTP library does not resend it either (for the same reason as TRANSPORT-HTTP-43).
 
 ### Using a token

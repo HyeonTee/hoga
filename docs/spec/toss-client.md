@@ -8,9 +8,9 @@
 
 | Status | Requirements |
 |---|---|
-| Not implemented | TOSS-CLIENT-1~8, 10~17, 20~24, 30~33 |
+| Implemented | TOSS-CLIENT-1~8, 10~14, 16, 17, 20~24, 30~33 |
 
-The numbering follows [kis-client](kis-client.md): a requirement with the same number covers the same subject at every broker. TOSS-CLIENT-9 and 18 are not used: Toss Securities has one environment, so there are no credentials or base URLs of another environment to refuse.
+The numbering follows [kis-client](kis-client.md): a requirement with the same number covers the same subject at every broker. TOSS-CLIENT-9 and 18 are not used: Toss Securities has one environment, so there are no credentials or base URLs of another environment to refuse. TOSS-CLIENT-15 is not used either: the builder takes no request interval, because each group of APIs has its own (TOSS-HTTP-57).
 
 ## Scope
 
@@ -34,7 +34,7 @@ The mode types live in `hoga-core` ([core-mode](core-mode.md)) and `hoga-toss` r
 
 ```rust
 #[derive(Clone)]
-pub struct Toss<M: Mode = LiveReadOnly> { /* ... */ }
+pub struct Toss<M: LiveMode = LiveReadOnly> { /* ... */ }
 
 impl Toss<LiveReadOnly> {
     pub fn builder() -> TossBuilder<NoMode, NoCredentials, NoTokenStore>;
@@ -66,12 +66,14 @@ impl<M, C, S> TossBuilder<M, C, S> {
     pub fn token_refresh_margin(self, margin: Duration) -> Self;
 }
 
-impl<M: Mode> TossBuilder<M, HasCredentials, HasTokenStore> {
+impl<M: LiveMode> TossBuilder<M, HasCredentials, HasTokenStore> {
     pub async fn build(self) -> Result<Toss<M>>;
 }
 ```
 
-The methods for credentials and token storage are in [toss-auth](toss-auth.md). Whether the builder also takes a request interval (`rate_limit`) is decided in the HTTP spec, because Toss Securities limits each group of APIs separately and reports the limit in a response header.
+The methods for credentials and token storage are in [toss-auth](toss-auth.md). The builder takes no request interval (`rate_limit`): Toss Securities limits each group of APIs separately, so one interval would fit none of them. `rate_limiter` replaces the limiters of every group with one.
+
+The bound `LiveMode` ([core-mode](core-mode.md), CORE-MODE-5) is what keeps a paper client from being named (TOSS-CLIENT-4). Code that is generic over the mode of a Toss client writes the same bound.
 
 ## Requirements
 
@@ -79,8 +81,8 @@ The methods for credentials and token storage are in [toss-auth](toss-auth.md). 
 
 - **TOSS-CLIENT-1**: `Toss::builder()` has no mode. Calling `.live()` makes it `LiveReadOnly`, and calling `.allow_live_orders()` on that makes it `LiveTrading` (ADR-0006, ADR-0022). A builder without a mode has no `build()`, so a program cannot reach the live server without the word `live` in its code.
 - **TOSS-CLIENT-2**: `.allow_live_orders()` exists only on a `LiveReadOnly` builder.
-- **TOSS-CLIENT-3**: `.live()` and `.allow_live_orders()` exist only on a builder to which credentials have not been supplied yet.
-- **TOSS-CLIENT-4**: `Toss<M>` exists for `LiveReadOnly` and `LiveTrading` only. Code that names `Toss<Paper>` does not compile.
+- **TOSS-CLIENT-3**: `.live()` and `.allow_live_orders()` exist only on a builder to which credentials have not been supplied yet, and credentials can be supplied only to a builder that has a mode.
+- **TOSS-CLIENT-4**: `Toss<M>` exists for `LiveReadOnly` and `LiveTrading` only: `M` must be a mode of the live environment. Code that names `Toss<Paper>` does not compile.
 - **TOSS-CLIENT-5**: Both modes use the same base URL (`https://openapi.tossinvest.com`), the same environment variables (TOSS-AUTH-2) and the same token (TOSS-AUTH-40).
 - **TOSS-CLIENT-6**: The internal path that sends order, amend and cancel requests exists only on `Toss<M: OrdersAllowed>` (CORE-MODE-3). Code that calls a feature using that path on `Toss<LiveReadOnly>` does not compile. The query path exists in both modes.
 - **TOSS-CLIENT-7**: `Toss<LiveTrading>::read_only()` returns a `Toss<LiveReadOnly>` that shares the connections, the token and the rate limiter. It sends no request. `LiveReadOnly` does not have this method.
@@ -93,7 +95,6 @@ The methods for credentials and token storage are in [toss-auth](toss-auth.md). 
 - **TOSS-CLIENT-12**: The mode, the credentials and the token storage option can each be set only once.
 - **TOSS-CLIENT-13**: `token_cache_dir` performs the same checks as `FileTokenStore::new` and returns the same errors (CORE-TOKEN-2~8).
 - **TOSS-CLIENT-14**: Setting methods store the value without checking it. An invalid value becomes a `Configuration` error in `build()`. This applies to the base URL (TRANSPORT-HTTP-2), a timeout of 0 (TRANSPORT-HTTP-20) and a refresh margin of 6 hours or more.
-- **TOSS-CLIENT-15**: Reserved for the request interval; see the HTTP spec.
 - **TOSS-CLIENT-16**: When a limiter is given directly with `rate_limiter`, that one limiter is used for every API and the registry's limiters are not (ADR-0009).
 - **TOSS-CLIENT-17**: The `Debug` output of the builder and the client shows no part of the client ID, the client secret or the token (TOSS-AUTH-5). The base URL given to the builder is shown only when it passes the checks of TRANSPORT-HTTP-2; otherwise it is shown as `<invalid address>`.
 
@@ -128,7 +129,7 @@ The methods for credentials and token storage are in [toss-auth](toss-auth.md). 
 
 Requirements verified by code review: TOSS-CLIENT-8, 33, which require that a method or code does not exist.
 
-What must not compile (TOSS-CLIENT-1~4, 6, 7, 10~12) is checked with `compile_fail` examples in the public documentation, each paired with an example that compiles. The rest is checked with a fake server on loopback.
+What must not compile (TOSS-CLIENT-1~4, 7, 10~12) is checked with `compile_fail` examples in the public documentation, each paired with an example that compiles. TOSS-CLIENT-6 gets its `compile_fail` example with the first feature that places an order ([toss-order](toss-order.md)); until then no public method uses the mutation path. The rest is checked with a fake server on loopback.
 
 ## Open questions
 

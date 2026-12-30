@@ -467,6 +467,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hoga-toss"
+version = "0.3.0"
+dependencies = [
+ "hoga-core",
+ "hoga-transport",
+ "jiff",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "hoga-transport"
 version = "0.3.0"
 dependencies = [

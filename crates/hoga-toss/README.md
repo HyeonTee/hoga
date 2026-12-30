@@ -1,0 +1,53 @@
+# hoga-toss
+
+An async Rust client for the Open API of Toss Securities (토스증권). Part of [hoga](https://github.com/HyeonTee/hoga), which puts the Open APIs of Korean brokers behind one interface.
+
+> **Unofficial.** Not affiliated with or endorsed by Toss Securities. You alone are responsible for any loss that results from using it.
+
+> **Every client is live.** Toss Securities has no paper trading server. The builder has no mode until you write `.live()`, and placing orders needs `.allow_live_orders()` as well.
+
+## What it covers
+
+This crate is being built. What exists now is the foundation the features stand on:
+
+- Credentials, read from the environment or given in code, never shown in logs or errors
+- The access token: issued, stored, refreshed and shared between clients of one client ID
+- The client and its builder, with the mode in the type: a read-only client cannot place an order because the code does not compile
+- The HTTP layer: a rate limiter for each group of APIs, retries for queries, and orders that are never sent twice
+
+Accounts, market data, the portfolio, orders and realtime data for Korean stocks come next. None of it has been checked against the server yet.
+
+## Building a client
+
+Set `HOGA_TOSS_LIVE_CLIENT_ID` and `HOGA_TOSS_LIVE_CLIENT_SECRET` to the client ID and client secret Toss Securities issued. hoga does not read `.env` files. Toss Securities answers only requests from the IP addresses registered for the client in its WTS.
+
+```rust,no_run
+use hoga_toss::Toss;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> hoga_toss::Result<()> {
+    // This is a `Toss<LiveReadOnly>`: it can look, and cannot place orders.
+    let toss = Toss::builder()
+        .live()
+        .credentials_from_env()?
+        // Where the access token is kept must be chosen. `token_in_memory()` is the other way.
+        .token_cache_dir(".hoga")?
+        .build()
+        .await?;
+    println!("{toss:?}");
+    Ok(())
+}
+```
+
+## One token for each client ID
+
+Toss Securities keeps one access token valid for each client ID. Issuing a new one invalidates the one before it at once. Programs that use the same client ID must be given the same `token_cache_dir`, so that they share one token; a program with a store of its own cuts the others off each time it issues.
+
+## Requirements
+
+- tokio is the only supported async runtime.
+- Rust 1.89 or later.
+
+## License
+
+MIT OR Apache-2.0.
