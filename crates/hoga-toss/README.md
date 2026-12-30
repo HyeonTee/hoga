@@ -18,9 +18,10 @@ This crate is being built. What exists now is the foundation the features stand 
 - An account's Korean positions with their totals, the quantity of a symbol it can sell, and the won it can buy with
 - Orders for Korean stocks: placing limit and market orders for the day, amending the price, cancelling, today's orders, and the search for an order whose outcome is unknown. An order request is sent once and never again
 - Realtime data over one WebSocket connection: trades and order books of Korean stocks on the consolidated feed, and the order events of an account, with fills worked out from the difference between two events. The connection sends its own keepalive, reconnects and subscribes again, and tells every subscription when it did
+- The common traits of `hoga-core`: an account handle is a `Broker`, so code written against the traits runs on Toss Securities as on the other brokers, and `market_data_support` and `trading_support` say what it takes
 - The HTTP layer: a rate limiter for each group of APIs, retries for queries, and orders that are never sent twice
 
-The traits of `hoga-core` come next. The order requests and the realtime connection have been checked against a fake server only: Toss Securities has no paper trading, and the check against the live server comes before the release. None of it has been checked against the server yet.
+The order requests and the realtime connection have been checked against a fake server only: Toss Securities has no paper trading, and the check against the live server comes before the release. None of it has been checked against the server yet.
 
 ## Building a client
 
@@ -74,6 +75,55 @@ for candle in toss.candles(samsung, CandlePeriod::Day, december).await? {
 }
 # Ok(())
 # }
+```
+
+## Orders
+
+Orders need a client built with `.allow_live_orders()`. Each request is sent once: when the outcome of an order is unknown, hoga does not send it again, and `find_orders` looks for it.
+
+```rust,no_run
+use hoga_toss::{LiveTrading, Order, Price, Quantity, Symbol, TossAccount};
+
+# async fn example(account: TossAccount<LiveTrading>) -> hoga_toss::Result<()> {
+let order = Order::buy(Symbol::kr("005930")?, Quantity::from(1_u32)).limit(Price::from(70_000_u32))?;
+let placed = account.place(&order).await?;
+let amended = account.amend(&placed, Price::from(70_100_u32)).await?;
+account.cancel(&amended).await?;
+# Ok(())
+# }
+```
+
+## Realtime data
+
+One WebSocket connection carries up to 100 items: a symbol's trades, a symbol's order book or an account's order events. The server sends nothing when a subscription starts, so ask the queries above for the state at the start. An order event of Toss Securities is the order as it stands; hoga reports a fill as the difference between two events.
+
+```rust,no_run
+use hoga_toss::{AccountSeq, Symbol, Toss, Update};
+
+# async fn example(toss: Toss) -> hoga_toss::Result<()> {
+let realtime = toss.realtime().connect().await?;
+let mut trades = realtime.trades(&[Symbol::kr("005930")?]).await?;
+let mut updates = realtime.orders(AccountSeq::new(1)?).order_updates().await?;
+
+while let Some(update) = trades.next().await {
+    match update? {
+        Update::Data(trade) => println!("{} x {}", trade.price, trade.quantity),
+        // Something was missed: the connection was reopened, or the consumer was slow.
+        Update::Gap(gap) => println!("{gap:?}"),
+        _ => {}
+    }
+}
+# Ok(())
+# }
+```
+
+## Examples
+
+Both connect to the live server. [`toss_realtime`](examples/toss_realtime.rs) listens with a read-only client. [`toss_order`](examples/toss_order.rs) places, amends and cancels a real order of one share, and runs only with `--live` as its last argument.
+
+```text
+cargo run -p hoga-toss --example toss_realtime -- 005930 20
+cargo run -p hoga-toss --example toss_order -- 005930 160000 160100 --live
 ```
 
 ## One token for each client ID

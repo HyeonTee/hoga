@@ -12,7 +12,7 @@
 | Implemented | TOSS-RT-1~8, 10~22, 30~39, 40~46, 50~53, 60~70 |
 | Not offered | US symbols, conditional order events |
 
-Nothing here has been checked against the server: every test runs against a fake WebSocket server. The implementations of `RealtimeMarketData` and `RealtimeOrders` are requirements of [toss-traits](toss-traits.md) and are not implemented yet.
+Nothing here has been checked against the server: every test runs against a fake WebSocket server. The implementations of `RealtimeMarketData` and `RealtimeOrders` are requirements of [toss-traits](toss-traits.md).
 
 The numbering is this spec's own.
 

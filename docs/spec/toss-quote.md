@@ -9,8 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | TOSS-QUOTE-1~15 |
-| Not implemented | TOSS-QUOTE-16 |
+| Implemented | TOSS-QUOTE-1~16 |
 
 The numbering is this spec's own.
 

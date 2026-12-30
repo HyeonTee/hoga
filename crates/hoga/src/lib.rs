@@ -8,6 +8,7 @@
 //! |---|---|---|
 //! | `kis` | `hoga::kis` | Korea Investment & Securities (한국투자증권) |
 //! | `kiwoom` | `hoga::kiwoom` | Kiwoom Securities (키움증권) |
+//! | `toss` | `hoga::toss` | Toss Securities (토스증권) |
 //!
 //! Code written against the traits runs on any broker:
 //!
@@ -39,6 +40,17 @@
 //!     .await?;
 //! let account = kis.account(hoga::AccountId::new("12345678-01")?)?;
 //! buy_one(&account, Symbol::kr("005930")?).await?;
+//!
+//! // Toss Securities has no paper trading: its client is read-only until orders are allowed.
+//! let toss = hoga::toss::Toss::builder()
+//!     .live()
+//!     .allow_live_orders()
+//!     .credentials_from_env()?
+//!     .token_cache_dir(".hoga")?
+//!     .build()
+//!     .await?;
+//! let account = toss.account(hoga::toss::AccountSeq::new(1)?);
+//! buy_one(&account, Symbol::kr("005930")?).await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -54,7 +66,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 /// Compiles the code samples of the project's READMEs, so that they cannot drift from the API.
-/// The tests are built with both brokers on.
+/// The tests are built with every broker on.
 #[cfg(doctest)]
 #[doc = include_str!("../../../README.md")]
 #[doc = include_str!("../../../README.ko.md")]
@@ -81,3 +93,7 @@ pub use hoga_kis as kis;
 #[cfg(feature = "kiwoom")]
 #[cfg_attr(docsrs, doc(cfg(feature = "kiwoom")))]
 pub use hoga_kiwoom as kiwoom;
+/// Toss Securities (토스증권): the crate `hoga-toss`.
+#[cfg(feature = "toss")]
+#[cfg_attr(docsrs, doc(cfg(feature = "toss")))]
+pub use hoga_toss as toss;

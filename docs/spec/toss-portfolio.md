@@ -9,8 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | TOSS-PORTFOLIO-1~14 |
-| Not implemented | TOSS-PORTFOLIO-15 |
+| Implemented | TOSS-PORTFOLIO-1~15 |
 
 The numbering is this spec's own.
 

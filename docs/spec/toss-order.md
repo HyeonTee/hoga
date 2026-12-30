@@ -11,8 +11,7 @@ Nothing here has been sent to the server. Toss Securities has no paper trading, 
 
 | Status | Requirements |
 |---|---|
-| Implemented | TOSS-ORDER-1~9, 20~28, 30~37, 40~44, 50~59, 60~63 |
-| Not implemented | TOSS-ORDER-64 |
+| Implemented | TOSS-ORDER-1~9, 20~28, 30~37, 40~44, 50~59, 60~64 |
 | Not offered | Amending the quantity or to a market order, cancelling part of an order, time in force other than the day, orders by amount, fractional quantities, conditional orders, the confirmation of high-value orders, `clientOrderId` |
 
 The numbering is this spec's own.

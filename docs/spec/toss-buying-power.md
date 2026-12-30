@@ -9,8 +9,7 @@
 
 | Status | Requirements |
 |---|---|
-| Implemented | TOSS-BUYING-1~8 |
-| Not implemented | TOSS-BUYING-9 |
+| Implemented | TOSS-BUYING-1~9 |
 
 The numbering is this spec's own.
 

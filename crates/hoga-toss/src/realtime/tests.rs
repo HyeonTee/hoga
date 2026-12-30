@@ -1984,3 +1984,56 @@ async fn toss_rt_70_orders_hoga_did_not_place_are_reported() {
     assert_eq!(data(&mut updates).await.order_number, "placed-in-the-app");
     let _ = Decimal::ZERO;
 }
+
+// ---- The common traits ----
+
+#[tokio::test]
+async fn toss_trait_4_the_connection_serves_the_realtime_traits() {
+    use hoga_core::{RealtimeMarketData, RealtimeOrders};
+
+    let mut fixture = connected().await;
+    let realtime = fixture.realtime.clone();
+    let orders = realtime.orders(seq());
+
+    // The same checks as the methods, with nothing sent.
+    let none = RealtimeMarketData::trades(&realtime, &[])
+        .await
+        .unwrap_err();
+    assert_eq!(none.kind(), ErrorKind::InvalidRequest);
+    let other = RealtimeMarketData::order_books_on(&realtime, &[samsung()], Venue::Nxt)
+        .await
+        .unwrap_err();
+    assert_eq!(other.kind(), ErrorKind::Unsupported);
+    assert_eq!(
+        RealtimeMarketData::default_source(&realtime),
+        QuoteSource::Consolidated
+    );
+    assert!(fixture.conn.quiet().await);
+
+    // The same subscriptions: without a source, the consolidated feed.
+    let symbols = [samsung()];
+    let (trades, _) = tokio::join!(
+        RealtimeMarketData::trades(&realtime, &symbols),
+        fixture.conn.accept(&["trade:kr:005930"])
+    );
+    let _trades = trades.unwrap();
+    let (books, _) = tokio::join!(
+        RealtimeMarketData::order_books(&realtime, &symbols),
+        fixture
+            .conn
+            .accept(&["orderbook:kr:005930", "trade:kr:005930"])
+    );
+    let _books = books.unwrap();
+    let (updates, _) = tokio::join!(
+        RealtimeOrders::order_updates(&orders),
+        fixture.conn.accept(&[
+            "orderbook:kr:005930",
+            "personal:order:7654321",
+            "trade:kr:005930"
+        ])
+    );
+    let mut updates = updates.unwrap();
+    let pending = order_data("PENDING", "PENDING", 10, 0, None);
+    fixture.conn.json(&order_frame(&pending)).await;
+    assert_eq!(data(&mut updates).await.order_number, ORDER_ID);
+}

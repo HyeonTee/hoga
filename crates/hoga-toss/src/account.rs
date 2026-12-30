@@ -230,6 +230,15 @@ impl<M: LiveMode> Toss<M> {
 ///     Ok(toss.account(AccountSeq::new(1)?))
 /// }
 /// ```
+///
+/// A handle of a client with order permission is a [`Broker`](hoga_core::Broker). A
+/// read-only handle does not implement [`Trading`](hoga_core::Trading) (TOSS-TRAIT-5):
+///
+/// ```compile_fail
+/// fn trading<T: hoga_toss::Trading>() {}
+///
+/// trading::<hoga_toss::TossAccount<hoga_toss::LiveReadOnly>>();
+/// ```
 pub struct TossAccount<M: LiveMode> {
     toss: Toss<M>,
     seq: AccountSeq,
@@ -246,6 +255,11 @@ impl<M: LiveMode> TossAccount<M> {
     #[must_use]
     pub fn seq(&self) -> AccountSeq {
         self.seq
+    }
+
+    /// The client this account came from.
+    pub(crate) fn client(&self) -> &Toss<M> {
+        &self.toss
     }
 
     /// Sends a query on this account (TOSS-ACCOUNT-10).

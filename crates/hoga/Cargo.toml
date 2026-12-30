@@ -19,15 +19,17 @@ workspace = true
 default = []
 kis = ["dep:hoga-kis"]
 kiwoom = ["dep:hoga-kiwoom"]
+toss = ["dep:hoga-toss"]
 
 [dependencies]
 hoga-core = { path = "../hoga-core", version = "0.3.0" }
 hoga-kis = { path = "../hoga-kis", version = "0.3.0", optional = true }
 hoga-kiwoom = { path = "../hoga-kiwoom", version = "0.3.0", optional = true }
+hoga-toss = { path = "../hoga-toss", version = "0.3.0", optional = true }
 
 [dev-dependencies]
-# The tests and the examples in the documentation use both brokers.
-hoga = { path = ".", features = ["kis", "kiwoom"] }
+# The tests and the examples in the documentation use every broker.
+hoga = { path = ".", features = ["kis", "kiwoom", "toss"] }
 tokio = { version = "1", features = ["rt", "macros"] }
 
 [package.metadata.docs.rs]
