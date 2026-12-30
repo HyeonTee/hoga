@@ -191,6 +191,14 @@ fn time_of(at: Timestamp) -> Time {
     tz::offset(9).to_datetime(at).time()
 }
 
+/// Noon today in Korean time, the send time the tests of `find_orders` use.
+///
+/// A row carries a time without a date and is read as today's, so a time taken from the clock
+/// would put "two minutes ago" on the wrong day in the first minutes after midnight.
+fn noon() -> Timestamp {
+    kst::on(kst::today(Timestamp::now()), "12:00:00").unwrap()
+}
+
 /// A limit buy row placed at the given instant.
 fn limit_buy_at(at: Timestamp) -> Value {
     let time = time_of(at);
@@ -568,7 +576,7 @@ async fn found(rows: &[Value], order: &Order, since: Timestamp) -> Vec<String> {
 
 #[tokio::test]
 async fn kiwoom_order_61_only_new_orders_with_the_same_terms_are_candidates() {
-    let now = Timestamp::now();
+    let now = noon();
     let same = limit_buy_at(now);
     let rows = [
         with(same.clone(), "ord_no", json!("0000001")),
@@ -614,7 +622,7 @@ async fn kiwoom_order_61_only_new_orders_with_the_same_terms_are_candidates() {
 
 #[tokio::test]
 async fn kiwoom_order_66_a_market_row_has_no_price_whatever_the_price_field_holds() {
-    let now = Timestamp::now();
+    let now = noon();
     let priced = with(limit_buy_at(now), "trde_tp", json!("시장가"));
     assert_eq!(one(priced.clone()).await.price, None);
 
@@ -635,7 +643,7 @@ async fn kiwoom_order_66_a_market_row_has_no_price_whatever_the_price_field_hold
 
 #[tokio::test]
 async fn kiwoom_order_62_orders_from_well_before_the_send_time_are_left_out() {
-    let now = Timestamp::now();
+    let now = noon();
     let seconds = |seconds: i64| Timestamp::from_second(now.as_second() + seconds).unwrap();
     let rows = [
         with(limit_buy_at(seconds(-120)), "ord_no", json!("0000001")),
@@ -648,7 +656,7 @@ async fn kiwoom_order_62_orders_from_well_before_the_send_time_are_left_out() {
 
 #[tokio::test]
 async fn kiwoom_order_63_the_routing_is_not_compared() {
-    let now = Timestamp::now();
+    let now = noon();
     let rows = [with(limit_buy_at(now), "dmst_stex_tp", json!("KRX"))];
 
     assert_eq!(found(&rows, &order().smart(), now).await.len(), 1);
@@ -656,7 +664,7 @@ async fn kiwoom_order_63_the_routing_is_not_compared() {
 
 #[tokio::test]
 async fn kiwoom_order_64_there_may_be_no_candidate_and_errors_are_those_of_orders() {
-    let now = Timestamp::now();
+    let now = noon();
     assert!(found(&[], &order(), now).await.is_empty());
 
     let server = FakeServer::start().await;
