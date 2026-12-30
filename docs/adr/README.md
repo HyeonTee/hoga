@@ -43,3 +43,4 @@ This directory records decisions that are hard to reverse, or that will later pr
 | [0019](0019-watch-official-repositories.md) | Watch the brokers' official repositories for changes to what hoga relies on | Accepted |
 | [0020](0020-check-paper-servers-every-day.md) | Check the paper trading servers every weekday from one machine | Accepted |
 | [0021](0021-raw-calls.md) | Offer raw calls for the APIs hoga has no method for, with serde at the boundary | Accepted |
+| [0022](0022-toss-securities-scope.md) | Support Toss Securities for Korean stocks, and let the common types say what a broker does not give | Accepted |
