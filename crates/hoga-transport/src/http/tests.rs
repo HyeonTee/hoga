@@ -133,6 +133,16 @@ struct Ask {
     params: Vec<(&'static str, String)>,
 }
 
+/// A mutation as the tests write it. The address is added when it is sent.
+struct Place {
+    path: &'static str,
+    api: &'static str,
+    /// The path to send to when it differs from the one named in logs.
+    target: Option<&'static str>,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
 /// The transport under test, with the conveniences a broker crate adds on top of it.
 #[derive(Clone)]
 struct Transport(engine::Transport<Acme>);
@@ -156,13 +166,26 @@ impl Transport {
 
     async fn mutate<T: DeserializeOwned>(
         &self,
-        mutation: Mutation,
+        place: Place,
     ) -> Result<Response<T, Option<String>>> {
-        self.0.mutate(mutation).await
+        self.0.mutate(self.mutation(place)).await
     }
 
-    async fn mutate_undecoded(&self, mutation: Mutation) -> Result<Raw<Option<String>>> {
-        self.0.mutate_undecoded(mutation).await
+    async fn mutate_undecoded(&self, place: Place) -> Result<Raw<Option<String>>> {
+        self.0.mutate_undecoded(self.mutation(place)).await
+    }
+
+    fn mutation(&self, place: Place) -> Mutation {
+        Mutation {
+            path: place.path,
+            api: place.api,
+            url: self
+                .0
+                .base_url()
+                .join(place.target.unwrap_or(place.path), &[]),
+            headers: place.headers,
+            body: place.body,
+        }
     }
 }
 
@@ -185,10 +208,12 @@ fn quote() -> Ask {
     }
 }
 
-fn order() -> Mutation {
-    Mutation {
+fn order() -> Place {
+    Place {
         path: ORDER_PATH,
         api: "order",
+        target: None,
+        headers: HeaderMap::new(),
         body: serde_json::to_vec(&serde_json::json!({
             "memo": ACCOUNT,
             "symbol_code": "005930",
@@ -894,6 +919,33 @@ async fn transport_http_43_a_mutation_is_not_retried_on_errors_that_queries_retr
     assert_eq!(limited.kind(), ErrorKind::RateLimited);
     assert_eq!(gateway.kind(), ErrorKind::OrderOutcomeUnknown);
     assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn transport_http_75_a_mutation_goes_to_its_own_address_with_its_own_headers() {
+    let server = start().await;
+    let transport = Setup::new(&server.url()).build();
+    let mut place = order();
+    place.path = "/orders/{id}/cancel";
+    place.target = Some("/orders/A1b2/cancel");
+    place
+        .headers
+        .insert("x-account", HeaderValue::from_static("7"));
+    // A request cannot keep the connection open (TRANSPORT-HTTP-11).
+    place
+        .headers
+        .insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
+
+    transport.mutate::<Out>(place).await.unwrap();
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "POST");
+    assert_eq!(requests[0].target, "/orders/A1b2/cancel");
+    assert_eq!(requests[0].header("x-account"), Some("7"));
+    assert_eq!(requests[0].header("connection"), Some("close"));
+    // The protocol's own headers are still there.
+    assert!(requests[0].header("authorization").is_some());
 }
 
 #[tokio::test]

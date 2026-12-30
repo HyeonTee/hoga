@@ -13,6 +13,7 @@ The common types now say what a broker does not give (ADR-0022). Toss Securities
 - **Breaking**: `Order::routing()` returns an `Option<Routing>`. An order that names no routing holds none and goes by the broker's default routing, which is KRX at KIS and Kiwoom, as before. `TradingSupport::default_routing` says which it is, and `TradingSupport::order` judges such an order by it
 - The short forms of the common interface (`quote`, `order_book`, `candles`, `minute_candles`, `trades`, `order_books`) use the broker's default source instead of always KRX. It is KRX at KIS and Kiwoom, so nothing changes for them. `MarketDataSupport::default_source` and `RealtimeMarketData::default_source` say which it is
 - `hoga-test`: the fake broker fills `OrderUpdate::filled_quantity`
+- `hoga-transport`: a `Mutation` carries its full address and its own headers, as a `Query` does, so a broker can put an order ID in the path and name the account in a header
 
 To migrate: where the compiler reports an `Option`, a program that uses KIS or Kiwoom alone can take the value with `?` or `if let Some(..)`; a program written against the common interface should decide what to do when a broker does not give it.
 

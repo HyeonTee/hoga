@@ -197,6 +197,8 @@ impl Transport {
         let mutation = engine::Mutation {
             path: request.path,
             api: request.api_id,
+            url: self.engine.base_url().join(request.path, &[]),
+            headers: HeaderMap::new(),
             body: request.payload,
         };
         self.engine.mutate(mutation).await.map(Response::from)
@@ -208,6 +210,8 @@ impl Transport {
         let mutation = engine::Mutation {
             path: request.path,
             api: request.api_id,
+            url: self.engine.base_url().join(request.path, &[]),
+            headers: HeaderMap::new(),
             body: request.payload,
         };
         self.engine.mutate_undecoded(mutation).await.map(Raw)

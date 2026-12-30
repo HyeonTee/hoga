@@ -147,10 +147,15 @@ pub struct Query {
 /// retries does not compile (TRANSPORT-HTTP-40).
 #[derive(Debug)]
 pub struct Mutation {
-    /// The path.
+    /// The path, for logs and error messages. Where the address holds a value that differs
+    /// from request to request (an order ID in the path), this is the path without it.
     pub path: &'static str,
     /// The broker's name for the API, for the rate limiter and logs.
     pub api: &'static str,
+    /// The full address (TRANSPORT-HTTP-75).
+    pub url: Url,
+    /// Headers on top of [`Protocol::headers`].
+    pub headers: HeaderMap,
     /// The JSON body.
     pub body: Vec<u8>,
 }
@@ -670,11 +675,11 @@ impl<P: Protocol> Inner<P> {
 
     /// Builds the mutation to send. The body is moved, not cloned.
     fn build_mutation(&self, mutation: Mutation, authorization: HeaderValue) -> reqwest::Request {
-        let mut request =
-            reqwest::Request::new(Method::POST, self.base_url.join(mutation.path, &[]));
+        let mut request = reqwest::Request::new(Method::POST, mutation.url);
         let mut headers = self.protocol.headers(mutation.api, authorization);
+        headers.extend(mutation.headers);
         // A mutation's connection is closed once the response has arrived
-        // (TRANSPORT-HTTP-11).
+        // (TRANSPORT-HTTP-11). It is set last, so the request's own headers cannot undo it.
         headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
         *request.headers_mut() = headers;
         *request.body_mut() = Some(mutation.body.into());
