@@ -4,7 +4,9 @@ English | [한국어](README.ko.md)
 
 An async Rust SDK that puts the Open APIs of Korean brokers behind one interface.
 
-> **Status: early development.** Korea Investment & Securities is implemented and checked against its paper and live servers: authentication, quotes, order books, candles, balance and positions, buying power, the market calendar, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. Kiwoom Securities is implemented the same way and checked against its paper server, and its queries and realtime market data against its live server. Both brokers implement the common traits, the crate `hoga` offers them together, and `hoga-test` has a fake broker for tests. This is v0.2 on crates.io. Toss Securities is implemented in this repository for v0.3 and is not released yet: its queries and realtime market data have been checked against the live server, its orders against a fake server only. Before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
+> **Status: early development.** hoga covers Korean stocks at three brokers: Korea Investment & Securities (KIS), Kiwoom Securities and Toss Securities. At each it has authentication, quotes, order books, candles, the balance and positions, buying power, the list of listed symbols, orders (place, amend, cancel, today's orders), and realtime trades, order books and order updates. All three implement the common traits, the crate `hoga` offers them together, and `hoga-test` has a fake broker for tests. How much of it has been checked against real servers differs by broker: see [the table below](#planned-support). Before 1.0 the public API may change. Apart from "Using it today", this document describes where the project intends to end up.
+
+> **Version 0.3 is not released yet.** This document describes the code in this repository. crates.io has 0.2, which has no Toss Securities; its documentation is at the tag [`v0.2.1`](https://github.com/HyeonTee/hoga/tree/v0.2.1).
 
 > **This is an unofficial project.** hoga is not affiliated with or endorsed by any broker.
 
@@ -54,7 +56,7 @@ These are the things that must be true when hoga reaches 1.0.
 
 ### 4. Safeguards that fit code handling real money
 
-- **Paper trading is the default.** Live order permission is expressed in the type, and code that places an order through a client without that permission does not compile.
+- **Paper trading is the default.** Toss Securities has no paper trading, so its client cannot be built until the code says `.live()`. Live order permission is expressed in the type, and code that places an order through a client without that permission does not compile.
 - A rate limiter tuned to each broker's rate limits is built in. Within one process, requests that use the same key share one limiter. hoga does not coordinate several processes that share a key; in that case the user must lower the limit configured for each process.
 - Access tokens are refreshed and cached automatically. The user must choose whether the token stays in memory only or is stored in a file, and the code does not compile without that choice. Kept in memory only, the token is issued again every time the process restarts and may hit the issuance limit. Stored in a file, a secret is left on disk. So neither is the default. On Unix-like systems the token file is created with permissions that let only its owner read it (on Windows it gets the permissions of its directory), and the app key and app secret are never stored.
 - **Order requests are never retried automatically.** This prevents an order whose response was lost from going out twice. Only queries are retried, according to configuration. When an order fails, the error says whether the order was definitely not accepted, and the user decides whether to place it again.
@@ -65,7 +67,7 @@ These are the things that must be true when hoga reaches 1.0.
 
 - Broker-specific features that are not in the common interface can be called directly through the per-broker module.
 - hoga still handles authentication, rate limiting and error classification for those calls.
-- A broker API hoga has no method for can be called too: `raw_query` and `raw_mutation` on each client take the path and parameters from the broker's documentation and return the response for the caller to read (ADR-0021). A mutation is sent once, like any order.
+- A broker API hoga has no method for can be called too: `raw_query` and `raw_mutation` on the KIS and Kiwoom clients take the path and parameters from the broker's documentation and return the response for the caller to read (ADR-0021). A mutation is sent once, like any order.
 
 ### 6. Testable without an account
 
@@ -105,7 +107,7 @@ What has been checked against real servers:
 |---|---|---|
 | Korea Investment & Securities | Queries, orders, realtime | Queries, orders, realtime |
 | Kiwoom Securities | Queries, orders, realtime | Queries, realtime trades and order books. **Orders and order updates are not checked**: hoga's own checks never send a live order |
-| Toss Securities (not released yet) | It has none | Queries, realtime trades and order books. **Orders and order events are not checked yet** |
+| Toss Securities | It has none | Queries, realtime trades and order books. **Orders and order events are not checked yet** |
 
 hoga focuses on Korean stocks first. Overseas stocks and derivatives come after Korean stock support is stable.
 
@@ -121,11 +123,11 @@ Depend on `hoga` and turn on the brokers you use. Each broker is a module, and t
 
 ```toml
 [dependencies]
-hoga = { version = "0.2", features = ["kis", "kiwoom"] }
+hoga = { version = "0.3", features = ["kis", "kiwoom", "toss"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-This code compiles against the current crates. The README of each broker crate ([KIS](crates/hoga-kis/README.md), [Kiwoom](crates/hoga-kiwoom/README.md)) has more, and each has a runnable example for every feature ([KIS](crates/hoga-kis/examples), [Kiwoom](crates/hoga-kiwoom/examples)).
+This code compiles against the current crates. The README of each broker crate ([KIS](crates/hoga-kis/README.md), [Kiwoom](crates/hoga-kiwoom/README.md), [Toss](crates/hoga-toss/README.md)) has more, and each has runnable examples ([KIS](crates/hoga-kis/examples), [Kiwoom](crates/hoga-kiwoom/examples), [Toss](crates/hoga-toss/examples)).
 
 ```rust,no_run
 use hoga::kis::Kis;
@@ -179,13 +181,41 @@ let viewer = kis.read_only();
 # }
 ```
 
+Toss Securities has no paper trading, so its builder asks for `.live()` first. The client is read-only unless `.allow_live_orders()` follows.
+
+```rust,no_run
+use hoga::Symbol;
+use hoga::toss::Toss;
+
+# async fn example() -> hoga::Result<()> {
+// Reads HOGA_TOSS_LIVE_CLIENT_ID and HOGA_TOSS_LIVE_CLIENT_SECRET. The type is Toss<LiveReadOnly>
+let toss = Toss::builder()
+    .live()
+    .credentials_from_env()?
+    .token_cache_dir(".hoga")? // Programs with the same client ID must share this directory
+    .build()
+    .await?;
+
+// The last price on the consolidated feed of KRX and NXT. A value the broker does not give is None
+let quote = toss.quote(Symbol::kr("005930")?).await?;
+println!("{} change {:?}", quote.price, quote.change);
+
+// One client can reach several accounts, each through a handle
+for entry in toss.accounts().await? {
+    let portfolio = toss.account(entry.seq).portfolio().await?;
+    println!("{:?}: {} positions", entry.kind, portfolio.positions.len());
+}
+# Ok(())
+# }
+```
+
 AI coding agents can read [`llms.txt`](llms.txt) for the rules that matter when writing code with hoga.
 
 A getting-started guide in Korean is at [`docs/ko/guide.md`](docs/ko/guide.md).
 
 ## One interface
 
-The same strategy code runs against any broker through the common traits: pass it a `hoga::kis::KisAccount`, a `hoga::kiwoom::Kiwoom`, a `hoga::toss::TossAccount` (from v0.3), or a `Box<dyn hoga::DynBroker>` chosen at run time.
+The same strategy code runs against any broker through the common traits: pass it a `hoga::kis::KisAccount`, a `hoga::kiwoom::Kiwoom`, a `hoga::toss::TossAccount`, or a `Box<dyn hoga::DynBroker>` chosen at run time.
 
 ```rust,ignore
 use hoga::{MarketData, RealtimeMarketData, Symbol};
@@ -273,7 +303,8 @@ Foundation types that are already settled independently of any broker live in `h
 **v0.3: Toss Securities**
 
 1. REST, realtime and the common traits, against the official specification and a fake server (done)
-2. Check against the live server, release on crates.io
+2. Check the queries and realtime market data against the live server (done)
+3. Check orders and order events against the live server, release on crates.io
 
 **v0.4: LS Securities**
 

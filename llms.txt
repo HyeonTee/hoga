@@ -1,8 +1,10 @@
 # hoga
 
-> An async Rust SDK for the Open APIs of Korean brokers. It covers Korea Investment & Securities (KIS, 한국투자증권) and Kiwoom Securities (키움증권) behind the same traits and types: quotes, order books, candles, balance, buying power, the symbol list, orders, and realtime trades, order books and order updates.
+> An async Rust SDK for the Open APIs of Korean brokers. It covers Korea Investment & Securities (KIS, 한국투자증권), Kiwoom Securities (키움증권) and Toss Securities (토스증권) behind the same traits and types: quotes, order books, candles, balance, buying power, the symbol list, orders, and realtime trades, order books and order updates.
 
-Use `hoga` when a Rust program needs a Korean broker's Open API: `hoga = { version = "0.2", features = ["kis", "kiwoom"] }`. The brokers are the modules `hoga::kis` and `hoga::kiwoom`; the common types and traits (`Symbol`, `Order`, `Broker`, `MarketData`, ...) are at the root. A program that uses one broker may depend on `hoga-kis` or `hoga-kiwoom` alone; each re-exports the same types. The runtime is tokio.
+Use `hoga` when a Rust program needs a Korean broker's Open API: `hoga = { version = "0.3", features = ["kis", "kiwoom", "toss"] }`, with the features of the brokers it uses. The brokers are the modules `hoga::kis`, `hoga::kiwoom` and `hoga::toss`; the common types and traits (`Symbol`, `Order`, `Broker`, `MarketData`, ...) are at the root. A program that uses one broker may depend on `hoga-kis`, `hoga-kiwoom` or `hoga-toss` alone; each re-exports the same types. The runtime is tokio.
+
+This file describes 0.3, which is not released yet. crates.io has 0.2, without Toss Securities: for it, read [the file of 0.2.1](https://github.com/HyeonTee/hoga/blob/v0.2.1/llms.txt) instead.
 
 Things to get right when writing code with it:
 
@@ -11,24 +13,28 @@ Things to get right when writing code with it:
 - A token store must be chosen: `token_cache_dir(dir)` or `token_in_memory()`. Prefer the directory, because KIS limits how often a token can be issued.
 - An account is `AccountId::new("12345678-01")`: 8 digits and the 2-digit product code.
 - Prices, quantities and amounts are the decimal types `Price`, `Quantity` and `Amount`. Do not convert them to floating point.
-- This file describes v0.2. In v0.1 the account methods were on `Kis` and took the account (`kis.place(&account, &order)`), and order updates were `realtime.order_updates(hts_id)`.
+- A value that some broker does not give is an `Option`: in 0.3 that includes `Quote::change`, `change_rate`, `open`, `high`, `low` and `volume`, `Balance::deposit` and `BuyingPower::cash`, which were plain values in 0.2. KIS and Kiwoom always give these. Handle `None`; do not replace it with zero.
 - Kiwoom: `hoga::kiwoom::Kiwoom::builder().credentials_from_env()?.token_cache_dir(".hoga")?.build().await?` reads `HOGA_KIWOOM_PAPER_APP_KEY` and `HOGA_KIWOOM_PAPER_APP_SECRET`. A Kiwoom key belongs to one account, so there is no account handle: `kiwoom.portfolio()`, `kiwoom.place(&order)`. Its realtime connection is `kiwoom.realtime().connect().await?` and gives `trades`, `order_books` and `order_updates()`.
-- For a broker API hoga has no method for, do not build a second HTTP client: use `kis.raw_query(RawQuery::get(path, tr_id).param(name, value))` or `kiwoom.raw_query(RawQuery::new(path, api_id, &body)?)`, then `response.decode::<T>()?` or `response.text()?`. Anything that changes the account goes through `raw_mutation`, which is sent once and is not retried. Paths, `tr_id`s and API IDs must be string literals. (Since 0.2.1.)
-- Write code that should run on either broker against the traits: `async fn run(broker: &impl hoga::Broker)`. A `KisAccount` and a `Kiwoom` are both a `Broker`; so is a `Box<dyn hoga::DynBroker>` chosen at run time. A field that only one broker supplies is an `Option`.
-- What acts on an account is on a handle: `let account = kis.account(AccountId::new("12345678-01")?)?;`, then `account.portfolio()`, `account.place(&order)` and so on.
+- Toss Securities has no paper trading, so every client reaches a real account. `hoga::toss::Toss::builder().live().credentials_from_env()?.token_cache_dir(".hoga")?.build().await?` reads `HOGA_TOSS_LIVE_CLIENT_ID` and `HOGA_TOSS_LIVE_CLIENT_SECRET` and gives a client that can only look (`Toss<LiveReadOnly>`). `.allow_live_orders()` goes right after `.live()`; add it only when the user asked for live orders. Do not run order code against Toss Securities to try it out: test it with `FakeBroker`.
+- Toss accounts: `toss.accounts().await?` lists them, and `toss.account(entry.seq)` gives the handle with `portfolio()`, `place(&order)` and so on. The sequence (`AccountSeq`) can be stored. Its realtime connection is `toss.realtime().connect().await?` and gives `trades`, `order_books` and `orders(account.seq()).order_updates()`.
+- Toss Securities keeps one valid token per client ID, and issuing one invalidates the last. Programs with the same client ID must use the same `token_cache_dir`; `token_in_memory()` cuts the others off.
+- Toss Securities has only the consolidated feed and smart routing, daily and 1-minute candles, and Korean stocks here. A quote holds the price alone; `toss.price_limits(symbol)` and `toss.quotes(&symbols)` are its own methods.
+- For a broker API hoga has no method for, do not build a second HTTP client: use `kis.raw_query(RawQuery::get(path, tr_id).param(name, value))` or `kiwoom.raw_query(RawQuery::new(path, api_id, &body)?)`, then `response.decode::<T>()?` or `response.text()?`. Anything that changes the account goes through `raw_mutation`, which is sent once and is not retried. Paths, `tr_id`s and API IDs must be string literals. `Toss` has no raw calls.
+- Write code that should run on any broker against the traits: `async fn run(broker: &impl hoga::Broker)`. A `KisAccount`, a `Kiwoom` and a `TossAccount` with order permission are each a `Broker`; so is a `Box<dyn hoga::DynBroker>` chosen at run time.
+- What acts on a KIS account is on a handle: `let account = kis.account(AccountId::new("12345678-01")?)?;`, then `account.portfolio()`, `account.place(&order)` and so on.
 - `account.place(&order)` sends an order once. Never wrap `place`, `amend` or `cancel` in a retry loop. On an error, check `error.order_definitely_not_placed()`; if it is false the order may have been accepted, so look for it with `account.find_orders(&order, since)` before placing it again.
 - Queries are retried and rate limited by the client. Do not add sleeps or a second rate limiter around them.
 - Realtime: `kis.realtime().allow_plaintext().connect().await?`, then `trades(&[symbol])`, `order_books(&[symbol])` or `orders(hts_id)?.order_updates()`. Each returns a `Subscription`; read it with `.next().await` and handle both `Update::Data` and `Update::Gap`. Dropping the subscription unsubscribes. KIS allows one realtime connection per app key: connect once and clone the `Realtime`.
 - `kis.symbols().await?` returns every listed symbol with its Korean name, kind and listing. Use it to turn a name into a code; fetch it once and keep it, not once per lookup.
-- Before using a venue other than KRX, ask the client: `account.trading_support().routing(Venue::Nxt)` and `kis.market_data_support().source(Venue::Nxt)`. KIS paper trading takes no orders for NXT; hoga answers `Unsupported` without sending one.
+- An order or a query that names no venue uses the broker's default: KRX at KIS and Kiwoom, consolidated at Toss Securities. Before naming a venue, ask the client: `account.trading_support().routing(Venue::Nxt)` and `kis.market_data_support().source(Venue::Nxt)`. KIS paper trading takes no orders for NXT; hoga answers `Unsupported` without sending one.
 - To test code written against the traits (`hoga::Broker` and the others), use `hoga_test::FakeBroker` from the crate `hoga-test` under `[dev-dependencies]`: `set_cash`, `set_price`, run the code, then read `portfolio()` and `orders()`. `lose_next_reply(Call::Place)` gives the `OrderOutcomeUnknown` case. Do not test against a paper or live server from unit tests.
 - Public enums and structs are `#[non_exhaustive]`: add a `_ => {}` arm when matching on them.
 
 ## Docs
 
 - [hoga-kiwoom README](https://github.com/HyeonTee/hoga/blob/main/crates/hoga-kiwoom/README.md): quick start for Kiwoom
-
-- [hoga-kis README](https://github.com/HyeonTee/hoga/blob/main/crates/hoga-kis/README.md): quick start
+- [hoga-toss README](https://github.com/HyeonTee/hoga/blob/main/crates/hoga-toss/README.md): quick start for Toss Securities
+- [hoga-kis README](https://github.com/HyeonTee/hoga/blob/main/crates/hoga-kis/README.md): quick start for KIS
 - [Examples](https://github.com/HyeonTee/hoga/tree/main/crates/hoga-kis/examples): one runnable program per feature
 - [Specs](https://github.com/HyeonTee/hoga/tree/main/docs/spec): the behaviour of each feature, requirement by requirement
 - [Glossary](https://github.com/HyeonTee/hoga/blob/main/CONTEXT.md): Korean brokerage terms and their names in the code

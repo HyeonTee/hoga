@@ -8,22 +8,25 @@ An async Rust client for the Open API of Toss Securities (토스증권). Part of
 
 ## What it covers
 
-This crate is being built. What exists now is the foundation the features stand on:
+Korean stocks only; US stocks and conditional orders are not covered.
 
-- Credentials, read from the environment or given in code, never shown in logs or errors
-- The access token: issued, stored, refreshed and shared between clients of one client ID
-- The client and its builder, with the mode in the type: a read-only client cannot place an order because the code does not compile
 - Accounts: the list of accounts a client can use, and a handle for one of them
-- Market data for Korean stocks on the consolidated feed of KRX and NXT: the last price of one symbol or of up to 200 at once, price limits, the order book, daily and 1-minute candles, and the list of listed symbols
-- An account's Korean positions with their totals, the quantity of a symbol it can sell, and the won it can buy with
-- Orders for Korean stocks: placing limit and market orders for the day, amending the price, cancelling, today's orders, and the search for an order whose outcome is unknown. An order request is sent once and never again
+- Market data on the consolidated feed of KRX and NXT: the last price of one symbol or of up to 200 at once, price limits, the order book, daily and 1-minute candles, and the list of listed symbols
+- An account's positions with their totals, the quantity of a symbol it can sell, and the won it can buy with
+- Orders: placing limit and market orders for the day, amending the price, cancelling, today's orders, and the search for an order whose outcome is unknown. An order request is sent once and never again
 - Realtime data over one WebSocket connection: trades and order books of Korean stocks on the consolidated feed, and the order events of an account, with fills worked out from the difference between two events. The connection sends its own keepalive, reconnects and subscribes again, and tells every subscription when it did
 - The common traits of `hoga-core`: an account handle is a `Broker`, so code written against the traits runs on Toss Securities as on the other brokers, and `market_data_support` and `trading_support` say what it takes
-- The HTTP layer: a rate limiter for each group of APIs, retries for queries, and orders that are never sent twice
+- Below all of these: credentials that never appear in logs or errors, an access token that is stored, refreshed and shared, a rate limiter for each group of APIs, and retries for queries only. The mode is part of the client's type, so placing an order with a read-only client does not compile
 
 The queries and realtime trades and order books have been checked against the live server. The order requests and the order events have been checked against a fake server only: Toss Securities has no paper trading, and their check against the live server comes before the release.
 
 ## Building a client
+
+```toml
+[dependencies]
+hoga-toss = "0.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
 
 Set `HOGA_TOSS_LIVE_CLIENT_ID` and `HOGA_TOSS_LIVE_CLIENT_SECRET` to the client ID and client secret Toss Securities issued. hoga does not read `.env` files. Toss Securities answers only requests from the IP addresses registered for the client in its WTS.
 

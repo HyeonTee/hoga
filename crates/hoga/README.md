@@ -4,16 +4,16 @@ An async Rust SDK that puts the Open APIs of Korean brokers behind one interface
 
 ```toml
 [dependencies]
-hoga = { version = "0.2", features = ["kis", "kiwoom"] }
+hoga = { version = "0.3", features = ["kis", "kiwoom", "toss"] }
 ```
 
 | Feature | Module | Broker |
 |---|---|---|
 | `kis` | `hoga::kis` | Korea Investment & Securities (한국투자증권) |
 | `kiwoom` | `hoga::kiwoom` | Kiwoom Securities (키움증권) |
-| `toss` | `hoga::toss` | Toss Securities (토스증권), from 0.3 |
+| `toss` | `hoga::toss` | Toss Securities (토스증권) |
 
-No broker is on by default. Code written against the traits runs on any of them:
+No broker is on by default. KIS and Kiwoom start on their paper servers; Toss Securities has none, so its client is built only after `.live()`. Code written against the traits runs on any of them:
 
 ```rust,ignore
 use hoga::{Broker, Order, Quantity, Symbol};

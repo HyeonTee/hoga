@@ -29,8 +29,8 @@
 //!
 //! The behaviour is defined by the specs in the repository's `docs/spec/`: `toss-client.md`,
 //! `toss-auth.md`, `toss-http.md`, `toss-account.md`, `toss-quote.md`, `toss-order-book.md`,
-//! `toss-candle.md`, `toss-symbols.md`, `toss-portfolio.md`, `toss-buying-power.md` and
-//! `toss-order.md`. A test named `toss_client_N` refers to requirement
+//! `toss-candle.md`, `toss-symbols.md`, `toss-portfolio.md`, `toss-buying-power.md`,
+//! `toss-order.md`, `toss-realtime.md` and `toss-traits.md`. A test named `toss_client_N` refers to requirement
 //! `TOSS-CLIENT-N` of the spec, and the other specs follow the same scheme.
 
 #![cfg_attr(

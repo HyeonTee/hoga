@@ -20,7 +20,7 @@ Everything above is checked against the paper server, orders included. On the li
 
 ```toml
 [dependencies]
-hoga-kiwoom = "0.2"
+hoga-kiwoom = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

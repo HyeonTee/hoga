@@ -4,7 +4,9 @@
 
 한국 증권사 Open API를 하나의 인터페이스로 다루는 비동기 Rust SDK입니다.
 
-> **상태: 초기 개발 단계.** crates.io의 v0.2는 한국투자증권(KIS)과 키움증권을 다룹니다. 두 증권사가 같은 공통 트레이트를 구현하고, 진입 크레이트 `hoga`로 함께 쓰며, `hoga-test`의 가짜 증권사로 계좌 없이 테스트할 수 있습니다. 0.x 버전에서는 공개 API가 바뀔 수 있습니다.
+> **상태: 초기 개발 단계.** 한국투자증권(KIS), 키움증권, 토스증권의 국내 주식을 다룹니다. 세 증권사가 같은 공통 트레이트를 구현하고, 진입 크레이트 `hoga`로 함께 쓰며, `hoga-test`의 가짜 증권사로 계좌 없이 테스트할 수 있습니다. 0.x 버전에서는 공개 API가 바뀔 수 있습니다.
+
+> **0.3은 아직 배포 전입니다.** 이 문서는 저장소의 현재 코드를 설명합니다. crates.io에 있는 버전은 토스증권이 없는 0.2이고, 그 문서는 [`v0.2.1` 태그](https://github.com/HyeonTee/hoga/tree/v0.2.1)에 있습니다.
 
 > **비공식 프로젝트입니다.** hoga는 어떤 증권사와도 제휴하거나 승인받지 않았습니다.
 
@@ -16,20 +18,20 @@
 
 ## 지금 되는 것
 
-한국투자증권(`hoga::kis`)과 키움증권(`hoga::kiwoom`)의 국내 주식을 다룹니다. 한국투자증권은 모의투자와 실전 서버에서 확인했습니다. 키움증권은 모의투자 서버에서 확인했고, 실전 서버에서는 조회와 실시간 체결·호가 수신을 확인했습니다. 토스증권(`hoga::toss`)은 v0.3용으로 저장소에 구현되어 있고 아직 배포 전입니다. 조회와 실시간 체결·호가 수신은 실전 서버에서 확인했고, 주문은 아직 가짜 서버로만 확인했습니다.
+한국투자증권(`hoga::kis`), 키움증권(`hoga::kiwoom`), 토스증권(`hoga::toss`)의 국내 주식을 다룹니다. 실제 서버에서 어디까지 확인했는지는 증권사마다 다르므로 [아래 표](#계획)를 참고하세요.
 
-- 현재가, 호가, 일·주·월·년봉, 분봉 (KRX, NXT, 통합)
+- 현재가, 호가, 일·주·월·년봉, 분봉 (KRX, NXT, 통합). 토스증권은 통합 시세만 제공하고, 주·월·년봉은 없습니다
 - 잔고와 보유 종목, 매수 가능 금액, 개장일 조회(한국투자증권)
 - 상장 종목 목록 (종목 이름으로 코드 찾기)
 - 주문, 정정, 취소, 당일 주문 조회, 결과를 알 수 없는 주문 찾기
 - WebSocket 실시간 체결가, 호가, 주문 체결 통보 (자동 재연결)
-- hoga가 감싸지 않은 증권사 API 직접 호출 (`raw_query`, `raw_mutation`): 인증, 호출 제한, 재시도, 오류 분류는 hoga가 맡고 요청과 응답 형식은 증권사 문서를 따릅니다
+- hoga가 감싸지 않은 증권사 API 직접 호출 (`raw_query`, `raw_mutation`, 한국투자증권과 키움증권): 인증, 호출 제한, 재시도, 오류 분류는 hoga가 맡고 요청과 응답 형식은 증권사 문서를 따릅니다
 
 ## 사용법
 
 ```toml
 [dependencies]
-hoga = { version = "0.2", features = ["kis", "kiwoom"] }
+hoga = { version = "0.3", features = ["kis", "kiwoom", "toss"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -90,7 +92,37 @@ let kis = Kis::builder()
 # }
 ```
 
-키움증권은 `hoga::kiwoom::Kiwoom::builder()`로 같은 방식으로 만들고, 앱 키가 계좌 하나에 묶여 있어 `kiwoom.place(&order)`처럼 계좌 핸들 없이 호출합니다. 기능별 실행 예제는 [`crates/hoga-kis/examples`](crates/hoga-kis/examples)와 [`crates/hoga-kiwoom/examples`](crates/hoga-kiwoom/examples)에 있습니다.
+키움증권은 `hoga::kiwoom::Kiwoom::builder()`로 같은 방식으로 만들고, 앱 키가 계좌 하나에 묶여 있어 `kiwoom.place(&order)`처럼 계좌 핸들 없이 호출합니다.
+
+토스증권에는 모의투자가 없습니다. 그래서 `.live()`를 먼저 호출해야 클라이언트를 만들 수 있고, `.allow_live_orders()`를 더하지 않으면 조회만 할 수 있습니다.
+
+```rust,no_run
+use hoga::Symbol;
+use hoga::toss::Toss;
+
+# async fn example() -> hoga::Result<()> {
+// HOGA_TOSS_LIVE_CLIENT_ID, HOGA_TOSS_LIVE_CLIENT_SECRET을 읽습니다. 타입은 Toss<LiveReadOnly>
+let toss = Toss::builder()
+    .live()
+    .credentials_from_env()?
+    .token_cache_dir(".hoga")? // 같은 클라이언트 ID를 쓰는 프로그램은 이 디렉터리를 함께 써야 합니다
+    .build()
+    .await?;
+
+// KRX와 NXT를 합친 시세의 현재가. 증권사가 주지 않는 값은 None입니다
+let quote = toss.quote(Symbol::kr("005930")?).await?;
+println!("현재가 {}, 전일 대비 {:?}", quote.price, quote.change);
+
+// 클라이언트 하나로 여러 계좌를 다룹니다. 계좌마다 핸들을 만듭니다
+for entry in toss.accounts().await? {
+    let portfolio = toss.account(entry.seq).portfolio().await?;
+    println!("{:?}: 보유 종목 {}개", entry.kind, portfolio.positions.len());
+}
+# Ok(())
+# }
+```
+
+실행 예제는 증권사별로 [한국투자증권](crates/hoga-kis/examples), [키움증권](crates/hoga-kiwoom/examples), [토스증권](crates/hoga-toss/examples) 디렉터리에 있습니다.
 
 ## 안전장치
 
@@ -120,13 +152,14 @@ let kis = Kis::builder()
 |---|---|---|
 | 한국투자증권 | 조회, 주문, 실시간 | 조회, 주문, 실시간 |
 | 키움증권 | 조회, 주문, 실시간 | 조회, 실시간 체결·호가. **주문과 주문 체결 통보는 확인하지 않았습니다**: hoga의 점검은 실전 주문을 보내지 않습니다 |
+| 토스증권 | 없음 | 조회, 실시간 체결·호가. **주문과 주문 체결 통보는 아직 확인하지 않았습니다** |
 
-두 구현에서 겹치는 부분은 공통 인터페이스(`hoga-core`의 트레이트와 응답 타입)로 뽑아냈습니다. 공통 트레이트로 쓴 코드는 계좌 없이 메모리에서 동작하는 가짜 증권사(`hoga-test`의 `FakeBroker`)로 테스트할 수 있습니다. 국내 주식이 안정된 다음 해외 주식과 파생상품을 다룹니다.
+한국투자증권과 키움증권의 구현에서 겹치는 부분은 공통 인터페이스(`hoga-core`의 트레이트와 응답 타입)로 뽑아냈습니다. 공통 트레이트로 쓴 코드는 계좌 없이 메모리에서 동작하는 가짜 증권사(`hoga-test`의 `FakeBroker`)로 테스트할 수 있습니다. 국내 주식이 안정된 다음 해외 주식과 파생상품을 다룹니다.
 
 ## 면책
 
 - hoga를 사용해 생긴 투자 손실과 그 밖의 모든 손해는 사용자 본인의 책임입니다.
-- 실전 환경에서 쓰기 전에 모의투자에서 충분히 검증하세요.
+- 실전 환경에서 쓰기 전에 모의투자에서 충분히 검증하세요. 모의투자가 없는 토스증권은 `hoga-test`의 가짜 증권사로 먼저 검증하세요.
 - 각 증권사의 Open API 이용 약관은 직접 확인하고 지켜야 합니다.
 - 앱 키와 앱 시크릿을 저장소에 커밋하지 마세요.
 

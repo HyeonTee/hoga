@@ -4,7 +4,7 @@ A fake broker that runs in memory, for testing code written against the common t
 
 ```toml
 [dev-dependencies]
-hoga-test = "0.2"
+hoga-test = "0.3"
 ```
 
 `FakeBroker` implements `MarketData`, `Account`, `Trading`, `RealtimeMarketData` and `RealtimeOrders`. A test gives it cash and prices, runs the code under test, and reads what the account then holds:
