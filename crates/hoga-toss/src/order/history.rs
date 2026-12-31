@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::{PLACE_PATH, ROUTING, plain};
 use crate::account::TossAccount;
-use crate::http::{Group, Path, Raw, Request};
+use crate::http::{ApiGroup, Path, Raw, Request};
 use crate::kst;
 use crate::wire::Fields;
 
@@ -69,7 +69,11 @@ impl<M: LiveMode> TossAccount<M> {
             ]
         };
 
-        let request = Request::get(Path::fixed(PLACE_PATH), Group::OrderHistory, filter("OPEN"));
+        let request = Request::get(
+            Path::fixed(PLACE_PATH),
+            ApiGroup::OrderHistory,
+            filter("OPEN"),
+        );
         let raw = self.query(request).await?;
         let mut open = Vec::new();
         raw.result::<WirePage>()?.collect(&mut open)?;
@@ -83,7 +87,7 @@ impl<M: LiveMode> TossAccount<M> {
             if let Some(cursor) = cursor.take() {
                 parameters.push(("cursor", cursor));
             }
-            let request = Request::get(Path::fixed(PLACE_PATH), Group::OrderHistory, parameters);
+            let request = Request::get(Path::fixed(PLACE_PATH), ApiGroup::OrderHistory, parameters);
             let raw = self.query(request).await?;
             let page = raw.result::<WirePage>()?;
             page.collect(&mut closed)?;

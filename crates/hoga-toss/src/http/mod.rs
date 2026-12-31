@@ -13,11 +13,12 @@ mod response;
 #[cfg(test)]
 pub(crate) mod test_server;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::sync::Arc;
 
 pub(crate) use config::official;
+pub use group::ApiGroup;
 pub(crate) use group::{Group, GroupLimiters};
 use hoga_core::jiff::Timestamp;
 use hoga_core::{Error, Result};
@@ -27,7 +28,7 @@ pub(crate) use hoga_transport::http::{
 };
 pub(crate) use hoga_transport::limit::{Limiter, RequestClass};
 pub(crate) use hoga_transport::tokens::TokenSource;
-pub(crate) use request::{Mutation, Path, Query, Request};
+pub(crate) use request::{Mutation, Path, Payload, Query, Request};
 use reqwest::Method;
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 pub(crate) use response::{BROKER, by_status, is_token_rejected, judge};
@@ -58,13 +59,6 @@ struct Body<T> {
 #[derive(Debug)]
 pub(crate) struct Raw(engine::Raw<()>);
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the features that read responses come after the HTTP layer"
-    )
-)]
 impl Raw {
     /// Decodes the `result` member into the caller's type (TRANSPORT-HTTP-35). Strings may
     /// be borrowed from the body.
@@ -132,13 +126,20 @@ impl Transport {
             payload,
         } = request;
         let mut headers = account_header(account);
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE));
+        let (method, body) = match payload {
+            Payload::Post(body) => {
+                headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE));
+                (Method::POST, Some(body))
+            }
+            Payload::Delete => (Method::DELETE, None),
+        };
         let mutation = engine::Mutation {
             path: path.template(),
             api: group.name(),
+            method,
             url: self.engine.base_url().join(path.actual(), &[]),
             headers,
-            body: payload,
+            body,
         };
         self.engine.mutate_undecoded(mutation).await.map(Raw)
     }

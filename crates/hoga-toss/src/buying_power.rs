@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::account::TossAccount;
-use crate::http::{Group, Path, Request};
+use crate::http::{ApiGroup, Path, Request};
 use crate::wire::{Fields, korean_code};
 
 const PATH: &str = "/api/v1/buying-power";
@@ -66,7 +66,7 @@ impl<M: LiveMode> TossAccount<M> {
         }
         let request = Request::get(
             Path::fixed(PATH),
-            Group::OrderInfo,
+            ApiGroup::OrderInfo,
             vec![("currency", "KRW".to_owned())],
         );
         let raw = self.query(request).await?;

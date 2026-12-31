@@ -9,7 +9,7 @@ use hoga_core::RateLimit;
 
 use super::*;
 use crate::http::test_server::{FakeServer, Reply, ok};
-use crate::http::{Group, Path};
+use crate::http::{ApiGroup, Path};
 use crate::test_log::capture_log;
 
 pub(crate) const CLIENT_SECRET: &str = "client-secret-that-must-never-be-logged";
@@ -68,7 +68,7 @@ pub(crate) fn trader(
 fn prices() -> Request<Query> {
     Request::get(
         Path::fixed("/api/v1/prices"),
-        Group::MarketData,
+        ApiGroup::MarketData,
         vec![("symbols", "005930".to_owned())],
     )
 }
@@ -135,7 +135,7 @@ async fn toss_client_6_a_client_that_may_order_sends_a_mutation_once() {
     can_order(&toss);
     let request = Request::post(
         Path::fixed("/api/v1/orders"),
-        Group::Order,
+        ApiGroup::Order,
         &serde_json::json!({"symbol": "005930"}),
     )
     .unwrap();
@@ -281,7 +281,13 @@ async fn toss_http_64_clients_of_the_same_client_share_the_limiter_of_a_group() 
             .build()
     };
     let (one, two) = (build().await.unwrap(), build().await.unwrap());
-    let accounts = || Request::get(Path::fixed("/api/v1/accounts"), Group::Account, Vec::new());
+    let accounts = || {
+        Request::get(
+            Path::fixed("/api/v1/accounts"),
+            ApiGroup::Account,
+            Vec::new(),
+        )
+    };
 
     // `ACCOUNT` allows one call a second, and the two clients count together.
     one.query(accounts()).await.unwrap();

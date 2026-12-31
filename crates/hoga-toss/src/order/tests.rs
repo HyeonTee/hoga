@@ -1230,3 +1230,17 @@ async fn toss_order_63_the_search_fails_as_the_list_does() {
 
     assert_eq!(error.kind(), ErrorKind::NotFound);
 }
+
+#[tokio::test]
+async fn toss_http_69_hogas_own_calls_expect_a_result() {
+    let empty = || Reply::json(204, "");
+    let (_server, account) = trading([empty(), empty(), empty()]).await;
+
+    let place = account.place(&limit_buy()).await.unwrap_err();
+    let read = account.orders().await.unwrap_err();
+    account.cancel(&placed()).await.unwrap();
+
+    // The order was accepted and its ID is not known.
+    assert_eq!(place.kind(), ErrorKind::OrderOutcomeUnknown);
+    assert_eq!(read.kind(), ErrorKind::Decode);
+}

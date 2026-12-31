@@ -114,7 +114,7 @@ In prose, do not write "trade" or "book" loosely. Say "order book", "level", "tr
 | Broker's default | What a call uses when it names no quote source, and where an order goes when it names no routing: KRX at KIS and Kiwoom, the consolidated feed and consolidated routing at Toss Securities (ADR-0022) | |
 | Account sequence | The number Toss Securities assigns to an account of a client and expects in each request on that account. Not the account number (ADR-0022) | `AccountSeq` |
 | Declaration | The message that states every realtime subscription of a Toss Securities connection at once; a new one replaces the previous one | |
-| Group | A set of Toss Securities APIs whose calls are counted together against one rate limit (`MARKET_DATA`, `ORDER`, …). hoga keeps one rate limiter for each | `Group` (internal) |
+| Group | A set of Toss Securities APIs whose calls are counted together against one rate limit (`MARKET_DATA`, `ORDER`, …). hoga keeps one rate limiter for each | `ApiGroup` |
 | Fake broker | A broker that exists only in memory, with one account and the prices a test gives it, for testing code written against the common interface (ADR-0016) | `FakeBroker` |
 | Broker-specific feature | A feature that is not in the common interface and is reachable only through the broker's own module | |
 | Raw call | A call to a broker API hoga has no method for: the caller names the API and reads the response, hoga supplies the token, rate limiter, retries and error classification (ADR-0021) | `raw_query`, `raw_mutation` |

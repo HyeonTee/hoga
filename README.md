@@ -67,7 +67,7 @@ These are the things that must be true when hoga reaches 1.0.
 
 - Broker-specific features that are not in the common interface can be called directly through the per-broker module.
 - hoga still handles authentication, rate limiting and error classification for those calls.
-- A broker API hoga has no method for can be called too: `raw_query` and `raw_mutation` on the KIS and Kiwoom clients take the path and parameters from the broker's documentation and return the response for the caller to read (ADR-0021). A mutation is sent once, like any order.
+- A broker API hoga has no method for can be called too: `raw_query` and `raw_mutation` on each broker's client or account handle take the path and parameters from the broker's documentation and return the response for the caller to read (ADR-0021). A mutation is sent once, like any order.
 
 ### 6. Testable without an account
 

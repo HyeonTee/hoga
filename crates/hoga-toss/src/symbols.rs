@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::client::Toss;
-use crate::http::{Group, Path, Request};
+use crate::http::{ApiGroup, Path, Request};
 use crate::wire::decimal;
 
 const LIST_PATH: &str = "/api/v1/stocks/all";
@@ -76,7 +76,7 @@ impl<M: LiveMode> Toss<M> {
         for market in MARKETS {
             let request = Request::get(
                 Path::fixed(LIST_PATH),
-                Group::StockAll,
+                ApiGroup::StockAll,
                 vec![("market", market.to_owned())],
             );
             let raw = self.query(request).await?;
@@ -99,7 +99,7 @@ impl<M: LiveMode> Toss<M> {
             let codes: Vec<&str> = batch.iter().map(|(symbol, _)| symbol.code()).collect();
             let request = Request::get(
                 Path::fixed(DETAILS_PATH),
-                Group::Stock,
+                ApiGroup::Stock,
                 vec![("symbols", codes.join(","))],
             );
             let raw = self.query(request).await?;

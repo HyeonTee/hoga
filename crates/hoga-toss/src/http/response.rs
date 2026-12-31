@@ -45,6 +45,10 @@ fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error>
 
 /// Judges one response of the API. Queries and mutations use this table.
 pub(crate) fn judge(http_status: u16, body: &[u8]) -> Judgement {
+    if http_status == 204 && body.is_empty() {
+        // How the `DELETE` APIs answer (TOSS-HTTP-69).
+        return Judgement::Success;
+    }
     let Some(envelope) = parse_object(body) else {
         return Judgement::unjudged(http_status);
     };
@@ -210,6 +214,15 @@ mod tests {
             judge(200, both.as_bytes()),
             Judgement::Rejected(_)
         ));
+    }
+
+    #[test]
+    fn toss_http_69_status_204_without_a_body_is_a_success() {
+        assert!(matches!(judge(204, b""), Judgement::Success));
+        // Neither half is enough alone.
+        unjudged(200, "");
+        unjudged(202, "");
+        unjudged(204, "deleted");
     }
 
     #[test]

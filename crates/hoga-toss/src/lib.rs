@@ -20,6 +20,9 @@
 //! ([`TossOrders`]). The client and its account handles implement the common traits
 //! ([`MarketData`], [`Account`], [`Trading`]), and the realtime values the realtime ones.
 //!
+//! An API hoga has no method for (US stocks, conditional orders, rankings) can be called with
+//! [`Toss::raw_query`], [`TossAccount::raw_query`] and [`TossAccount::raw_mutation`].
+//!
 //! The queries and realtime market data have been checked against the live server. The order
 //! requests and the order events have been checked against a fake server only; Toss
 //! Securities has no paper trading.
@@ -30,8 +33,9 @@
 //! The behaviour is defined by the specs in the repository's `docs/spec/`: `toss-client.md`,
 //! `toss-auth.md`, `toss-http.md`, `toss-account.md`, `toss-quote.md`, `toss-order-book.md`,
 //! `toss-candle.md`, `toss-symbols.md`, `toss-portfolio.md`, `toss-buying-power.md`,
-//! `toss-order.md`, `toss-realtime.md` and `toss-traits.md`. A test named `toss_client_N` refers to requirement
-//! `TOSS-CLIENT-N` of the spec, and the other specs follow the same scheme.
+//! `toss-order.md`, `toss-realtime.md`, `toss-traits.md` and `toss-raw.md`. A test named
+//! `toss_client_N` refers to requirement `TOSS-CLIENT-N` of the spec, and the other specs
+//! follow the same scheme.
 
 #![cfg_attr(
     test,
@@ -60,6 +64,7 @@ mod order;
 mod order_book;
 mod portfolio;
 mod quote;
+mod raw;
 mod realtime;
 mod support;
 mod symbols;
@@ -83,7 +88,9 @@ pub use hoga_core::{
     TokenKey, TokenStore, Trade, Trading, TradingSupport, TradingWarning, Venue, WhenLimited, jiff,
     mode, rust_decimal,
 };
+pub use http::ApiGroup;
 pub use quote::PriceLimits;
+pub use raw::{RawMutation, RawQuery, RawResponse};
 pub use realtime::{Gap, Realtime, RealtimeBuilder, Subscription, TossOrders, Update, WhenFull};
 
 /// Types that represent the state of the builder.

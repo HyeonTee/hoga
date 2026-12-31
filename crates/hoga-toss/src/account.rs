@@ -13,7 +13,7 @@ use hoga_core::{
 use serde::Deserialize;
 
 use crate::client::Toss;
-use crate::http::{Group, Mutation, Path, Query, Raw, Request};
+use crate::http::{ApiGroup, Mutation, Path, Query, Raw, Request};
 
 const ACCOUNTS_PATH: &str = "/api/v1/accounts";
 
@@ -187,7 +187,7 @@ impl<M: LiveMode> Toss<M> {
     /// [`ErrorKind::Decode`] when the list cannot be read; the error names the field and
     /// does not contain its value. Otherwise the errors of any query.
     pub async fn accounts(&self) -> Result<Vec<AccountEntry>> {
-        let request = Request::get(Path::fixed(ACCOUNTS_PATH), Group::Account, Vec::new());
+        let request = Request::get(Path::fixed(ACCOUNTS_PATH), ApiGroup::Account, Vec::new());
         let raw = self.query(request).await?;
         raw.result::<Vec<WireAccount>>()?
             .into_iter()

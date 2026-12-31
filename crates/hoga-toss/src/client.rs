@@ -14,7 +14,9 @@ use hoga_core::{
 use hoga_transport::tokens::{Clock, DEFAULT_REFRESH_MARGIN, Sources, SystemClock, Tokens};
 
 use crate::credentials::{Credentials, Keys};
-use crate::http::{BaseUrl, GroupLimiters, HttpConfig, Mutation, Query, Raw, Request, Transport};
+use crate::http::{
+    BaseUrl, Group, GroupLimiters, HttpConfig, Mutation, Query, Raw, Request, Transport,
+};
 use crate::issue::{HttpIssuer, ISSUE_GROUP};
 
 /// The upper bound of the refresh margin (TOSS-CLIENT-14). A token lives for 24 hours, and
@@ -679,7 +681,7 @@ impl<M: LiveMode> TossBuilder<M, HasCredentials, HasTokenStore> {
             ),
             None => {
                 // Clients of the same client ID and address share the limiter of each group.
-                let of_group = |group: crate::http::Group| -> Result<RateLimiter> {
+                let of_group = |group: Group| -> Result<RateLimiter> {
                     let name = format!("{}#{}", base_url.as_str(), group.name());
                     Ok(RateLimiter::shared(
                         SharedKey::new(&token_key, &name),

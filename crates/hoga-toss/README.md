@@ -8,7 +8,7 @@ An async Rust client for the Open API of Toss Securities (토스증권). Part of
 
 ## What it covers
 
-Korean stocks only; US stocks and conditional orders are not covered.
+Korean stocks only. US stocks, conditional orders and everything else hoga has no method for are reached with raw calls.
 
 - Accounts: the list of accounts a client can use, and a handle for one of them
 - Market data on the consolidated feed of KRX and NXT: the last price of one symbol or of up to 200 at once, price limits, the order book, daily and 1-minute candles, and the list of listed symbols
@@ -122,9 +122,10 @@ while let Some(update) = trades.next().await {
 
 ## Examples
 
-Both connect to the live server. [`toss_realtime`](examples/toss_realtime.rs) listens with a read-only client. [`toss_order`](examples/toss_order.rs) places, amends and cancels a real order of one share, and runs only with `--live` as its last argument.
+All connect to the live server. [`toss_raw`](examples/toss_raw.rs) calls an API hoga has no method for, and [`toss_realtime`](examples/toss_realtime.rs) listens; both use a read-only client. [`toss_order`](examples/toss_order.rs) places, amends and cancels a real order of one share, and runs only with `--live` as its last argument.
 
 ```text
+cargo run -p hoga-toss --example toss_raw -- US
 cargo run -p hoga-toss --example toss_realtime -- 005930 20
 cargo run -p hoga-toss --example toss_order -- 005930 160000 160100 --live
 ```

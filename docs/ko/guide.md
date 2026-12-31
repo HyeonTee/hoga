@@ -60,7 +60,7 @@ hoga로 증권사 Open API를 처음 호출하는 방법을 안내합니다. 이
 - 유효한 토큰은 클라이언트 ID마다 하나입니다. 토큰을 새로 발급받으면 이전 토큰은 바로 무효가 됩니다. 같은 키를 여러 프로그램에서 사용하려면 `token_cache_dir`에 같은 디렉터리를 지정해 토큰을 공유하세요.
 - 계좌는 계좌번호가 아니라 계좌 목록에서 받은 순번(`AccountSeq`)으로 지정합니다.
 - 실시간 연결은 토스증권 계정 하나에 두 개까지 맺을 수 있습니다. 세 번째로 연결하면 가장 오래된 연결이 끊깁니다.
-- 국내 주식만 지원합니다. 해외 주식과 조건 주문은 지원하지 않습니다.
+- 국내 주식만 지원합니다. 해외 주식과 조건 주문은 [직접 호출](#7-hoga에-없는-api-호출하기)로만 사용할 수 있습니다.
 
 ### 환경 변수 설정하기
 
@@ -280,7 +280,7 @@ for entry in toss.accounts().await? {
 
 > 주의: 위 코드는 계좌번호를 화면에 출력합니다. 출력 결과를 공유하지 마세요.
 
-토스증권 주문은 항상 통합 주문(SOR)으로 나갑니다. 주문에 KRX나 NXT를 지정하면 hoga가 요청을 보내지 않고 `Unsupported` 오류를 반환합니다. 1억 원 이상의 주문은 별도 확인이 필요한데 hoga는 이 확인을 보내지 않으므로 토스증권이 주문을 거부합니다.
+토스증권 주문은 항상 통합 주문(SOR)으로 나갑니다. 주문에 KRX나 NXT를 지정하면 hoga가 요청을 보내지 않고 `Unsupported` 오류를 반환합니다. 1억 원 이상의 주문은 별도 확인이 필요한데 `place`는 이 확인을 보내지 않으므로 토스증권이 주문을 거부합니다. 이런 주문은 [7절](#7-hoga에-없는-api-호출하기)의 방법으로 직접 보내세요.
 
 실전 서버로 넘어가기 전에 다음을 확인하세요.
 
@@ -294,8 +294,6 @@ for entry in toss.accounts().await? {
 ## 7. hoga에 없는 API 호출하기
 
 hoga는 증권사 API 수백 개 중 공통으로 쓰는 것만 메서드로 제공합니다. 나머지 API는 `raw_query`와 `raw_mutation`으로 호출하세요. 토큰, 호출 제한, 재시도, 오류 분류는 hoga가 처리합니다. 경로와 요청·응답 형식은 증권사 문서를 따르세요.
-
-> 참고: 한국투자증권과 키움증권에서만 사용할 수 있습니다. 토스증권은 아직 지원하지 않습니다.
 
 다음은 한국투자증권의 종목별 거래원 조회를 호출하는 코드입니다.
 
@@ -312,9 +310,28 @@ let response = kis
 println!("{}", response.text()?); // 또는 response.decode::<내 타입>()?
 ```
 
+토스증권에서는 경로와 함께 호출 제한 그룹을 지정합니다. 그룹 이름은 토스증권 문서의 API 설명에 "Rate Limits Group"으로 나와 있습니다. 다음은 미국 주식의 등락률 상위 종목을 조회하는 코드입니다.
+
+```rust
+use hoga::toss::{ApiGroup, RawQuery};
+
+let response = toss
+    .raw_query(
+        RawQuery::get("/api/v1/rankings", ApiGroup::Ranking)
+            .param("type", "TOP_GAINERS")
+            .param("marketCountry", "US")
+            .param("duration", "1d"),
+    )
+    .await?;
+```
+
+- 계좌가 필요한 API는 계좌 핸들의 `account.raw_query(..)`로 호출하세요. `raw_mutation`은 주문을 허용한 계좌 핸들에만 있습니다.
+- 경로에 들어가는 주문 ID 같은 값은 `"/api/v1/orders/{orderId}"`처럼 자리를 적고 `.path_value("orderId", id)`로 채우세요.
+- `decode`는 응답의 `result` 안쪽만 읽습니다. 응답 전체는 `text()`로 확인하세요.
+
 직접 호출할 때는 다음을 지키세요.
 
-- 경로, `tr_id`, API ID는 문자열 리터럴로 작성하세요.
+- 경로, `tr_id`, API ID, 파라미터 이름은 문자열 리터럴로 작성하세요.
 - 주문처럼 계좌 상태를 바꾸는 요청은 `raw_mutation`으로 보내세요. hoga는 실패한 `raw_query`를 다시 보낼 수 있지만, `raw_mutation`은 한 번만 보냅니다.
 - 키움증권은 조회와 주문이 모두 `POST`라서 hoga가 둘을 구분하지 못합니다. hoga가 아는 주문 API는 `raw_query`가 거부합니다. 그 밖의 API는 조회인지 주문인지 직접 확인하세요.
 
@@ -344,6 +361,6 @@ println!("{}", response.text()?); // 또는 response.decode::<내 타입>()?
 - 토스증권 `ip-not-allowed`: 등록하지 않은 IP에서 요청을 보냈습니다. WTS의 설정 > Open API에서 IP 주소를 등록하세요.
 - 토스증권 `token-revoked`: 같은 키로 토큰이 새로 발급되어 이전 토큰이 무효가 되었습니다. 프로그램마다 `token_cache_dir`에 같은 디렉터리를 지정했는지 확인하세요.
 - 토스증권 `investor-exchange-not-integrated`: 계좌의 거래소 설정이 "통합"이 아닙니다. 토스증권 앱에서 바꾸세요.
-- 토스증권 `confirm-high-value-required`: 1억 원 이상의 주문입니다. hoga로는 낼 수 없습니다.
+- 토스증권 `confirm-high-value-required`: 1억 원 이상의 주문입니다. `place`로는 낼 수 없습니다. 금액을 확인했다면 `raw_mutation`으로 본문에 `confirmHighValueOrder`를 넣어 보내세요.
 
 문제를 해결하지 못했거나 hoga가 문서와 다르게 동작하면 [이슈](https://github.com/HyeonTee/hoga/issues)를 등록하세요. 이슈에 키, 토큰, 계좌번호를 넣지 마세요.

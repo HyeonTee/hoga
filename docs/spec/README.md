@@ -105,6 +105,7 @@ What must be answered before implementation. This section must be empty when the
 | [toss-buying-power.md](toss-buying-power.md) | Draft |
 | [toss-order.md](toss-order.md) | Draft |
 | [toss-realtime.md](toss-realtime.md) | Draft |
+| [toss-raw.md](toss-raw.md) | Implemented |
 | [toss-traits.md](toss-traits.md) | Draft |
 | [core-token-store.md](core-token-store.md) | Implemented |
 | [core-mode.md](core-mode.md) | Implemented |

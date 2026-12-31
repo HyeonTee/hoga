@@ -25,7 +25,7 @@ fn seq() -> AccountSeq {
 }
 
 fn holdings() -> Request<Query> {
-    Request::get(Path::fixed("/api/v1/holdings"), Group::Asset, Vec::new())
+    Request::get(Path::fixed("/api/v1/holdings"), ApiGroup::Asset, Vec::new())
 }
 
 fn assert_no_account(text: &str) {
@@ -249,7 +249,7 @@ async fn toss_account_10_every_request_of_a_handle_names_its_account() {
     let other = toss.account(AccountSeq::new(2).unwrap());
     let order = Request::post(
         Path::fixed("/api/v1/orders"),
-        Group::Order,
+        ApiGroup::Order,
         &serde_json::json!({"symbol": "005930"}),
     )
     .unwrap();

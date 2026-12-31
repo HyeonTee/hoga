@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::account::TossAccount;
-use crate::http::{Group, Mutation, Path, Raw, Request};
+use crate::http::{ApiGroup, Mutation, Path, Raw, Request};
 use crate::wire::korean_code;
 
 mod history;
@@ -23,7 +23,7 @@ const PLACE_PATH: &str = "/api/v1/orders";
 const ORDER_PATH: &str = "/api/v1/orders/{orderId}";
 const AMEND_PATH: &str = "/api/v1/orders/{orderId}/modify";
 const CANCEL_PATH: &str = "/api/v1/orders/{orderId}/cancel";
-const ORDER_ID: &str = "{orderId}";
+const ORDER_ID: &str = "orderId";
 
 /// The most bytes of an order ID (TOSS-ORDER-7).
 const MAX_ORDER_ID_BYTES: usize = 256;
@@ -141,7 +141,7 @@ impl<M: LiveMode + OrdersAllowed> TossAccount<M> {
             price,
         };
         let request = Path::with_value(AMEND_PATH, ORDER_ID, order.number())
-            .and_then(|path| Request::post(path, Group::Order, &body))
+            .and_then(|path| Request::post(path, ApiGroup::Order, &body))
             .map_err(ErrorExt::order_not_placed)?;
         let raw = self.mutate(request).await?;
         accepted(&raw, order.symbol())
@@ -173,7 +173,7 @@ impl<M: LiveMode + OrdersAllowed> TossAccount<M> {
     pub async fn cancel(&self, order: &OrderRef) -> Result<()> {
         let request = korean_code(&order.symbol())
             .and_then(|_| Path::with_value(CANCEL_PATH, ORDER_ID, order.number()))
-            .and_then(|path| Request::post(path, Group::Order, &Empty {}))
+            .and_then(|path| Request::post(path, ApiGroup::Order, &Empty {}))
             .map_err(ErrorExt::order_not_placed)?;
         // The ID in the answer is that of the cancel request; nothing can be done with it
         // (TOSS-ORDER-42).
@@ -243,14 +243,14 @@ fn place_request(order: &Order) -> Result<Request<Mutation>> {
         quantity: plain(order.quantity().as_decimal()),
         price,
     };
-    Request::post(Path::fixed(PLACE_PATH), Group::Order, &body)
+    Request::post(Path::fixed(PLACE_PATH), ApiGroup::Order, &body)
 }
 
 /// The query that reads one order.
 fn order_request(order: &OrderRef) -> Result<Request<crate::http::Query>> {
     korean_code(&order.symbol())?;
     let path = Path::with_value(ORDER_PATH, ORDER_ID, order.number())?;
-    Ok(Request::get(path, Group::OrderHistory, Vec::new()))
+    Ok(Request::get(path, ApiGroup::OrderHistory, Vec::new()))
 }
 
 /// A limit price as Toss Securities takes it for a Korean symbol: a whole number of won

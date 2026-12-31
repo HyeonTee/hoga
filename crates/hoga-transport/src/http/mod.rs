@@ -141,7 +141,8 @@ pub struct Query {
     pub body: Option<Vec<u8>>,
 }
 
-/// A mutation (order, amend, cancel) to send. It is sent as a `POST` and never more than once.
+/// A mutation (order, amend, cancel) to send. It is never sent more than once, whatever its
+/// method is (TRANSPORT-HTTP-76).
 ///
 /// It is a different type from [`Query`], so code that passes a mutation to the path that
 /// retries does not compile (TRANSPORT-HTTP-40).
@@ -152,12 +153,14 @@ pub struct Mutation {
     pub path: &'static str,
     /// The broker's name for the API, for the rate limiter and logs.
     pub api: &'static str,
+    /// The HTTP method.
+    pub method: Method,
     /// The full address (TRANSPORT-HTTP-75).
     pub url: Url,
     /// Headers on top of [`Protocol::headers`].
     pub headers: HeaderMap,
-    /// The JSON body.
-    pub body: Vec<u8>,
+    /// The body, if the request has one.
+    pub body: Option<Vec<u8>>,
 }
 
 /// A successful response, decoded.
@@ -511,7 +514,7 @@ impl<P: Protocol> Transport<P> {
         let span = self
             .inner
             .protocol
-            .span(RequestClass::Mutation, &Method::POST, path, api, 1);
+            .span(RequestClass::Mutation, &mutation.method, path, api, 1);
 
         // Up to here nothing goes out if the future is dropped.
         let (prepared, authorization) = async {
@@ -675,14 +678,14 @@ impl<P: Protocol> Inner<P> {
 
     /// Builds the mutation to send. The body is moved, not cloned.
     fn build_mutation(&self, mutation: Mutation, authorization: HeaderValue) -> reqwest::Request {
-        let mut request = reqwest::Request::new(Method::POST, mutation.url);
+        let mut request = reqwest::Request::new(mutation.method, mutation.url);
         let mut headers = self.protocol.headers(mutation.api, authorization);
         headers.extend(mutation.headers);
         // A mutation's connection is closed once the response has arrived
         // (TRANSPORT-HTTP-11). It is set last, so the request's own headers cannot undo it.
         headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
         *request.headers_mut() = headers;
-        *request.body_mut() = Some(mutation.body.into());
+        *request.body_mut() = mutation.body.map(Into::into);
         *request.timeout_mut() = Some(self.request_timeout);
         request
     }

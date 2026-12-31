@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::account::TossAccount;
-use crate::http::{Group, Path, Request};
+use crate::http::{ApiGroup, Path, Request};
 use crate::wire::{Fields, korean_code};
 
 const HOLDINGS_PATH: &str = "/api/v1/holdings";
@@ -50,7 +50,7 @@ impl<M: LiveMode> TossAccount<M> {
     /// - Any other reason a request failed. Transport failures and rate limits are reported
     ///   after the configured policy has retried.
     pub async fn portfolio(&self) -> Result<Portfolio> {
-        let request = Request::get(Path::fixed(HOLDINGS_PATH), Group::Asset, Vec::new());
+        let request = Request::get(Path::fixed(HOLDINGS_PATH), ApiGroup::Asset, Vec::new());
         let raw = self.query(request).await?;
         let wire = raw.result::<WireHoldings>()?;
 
@@ -101,7 +101,7 @@ impl<M: LiveMode> TossAccount<M> {
         let code = korean_code(&symbol)?;
         let request = Request::get(
             Path::fixed(SELLABLE_PATH),
-            Group::OrderInfo,
+            ApiGroup::OrderInfo,
             vec![("symbol", code.to_owned())],
         );
         let raw = self.query(request).await?;

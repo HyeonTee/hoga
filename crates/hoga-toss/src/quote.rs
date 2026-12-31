@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::client::Toss;
-use crate::http::{Group, Path, Query, Request};
+use crate::http::{ApiGroup, Path, Query, Request};
 use crate::wire::{Fields, korean_code};
 
 const PRICES_PATH: &str = "/api/v1/prices";
@@ -191,7 +191,7 @@ impl<M: LiveMode> Toss<M> {
         let code = korean_code(&symbol)?;
         let request = Request::get(
             Path::fixed(LIMITS_PATH),
-            Group::MarketData,
+            ApiGroup::MarketData,
             vec![("symbol", code.to_owned())],
         );
         let raw = self.query(request).await?;
@@ -221,7 +221,7 @@ pub(crate) fn consolidated(source: QuoteSource) -> Result<()> {
 fn prices_request(codes: String) -> Request<Query> {
     Request::get(
         Path::fixed(PRICES_PATH),
-        Group::MarketData,
+        ApiGroup::MarketData,
         vec![("symbols", codes)],
     )
 }

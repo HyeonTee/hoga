@@ -140,7 +140,8 @@ struct Place {
     /// The path to send to when it differs from the one named in logs.
     target: Option<&'static str>,
     headers: HeaderMap,
-    body: Vec<u8>,
+    method: Method,
+    body: Option<Vec<u8>>,
 }
 
 /// The transport under test, with the conveniences a broker crate adds on top of it.
@@ -179,6 +180,7 @@ impl Transport {
         Mutation {
             path: place.path,
             api: place.api,
+            method: place.method,
             url: self
                 .0
                 .base_url()
@@ -214,12 +216,15 @@ fn order() -> Place {
         api: "order",
         target: None,
         headers: HeaderMap::new(),
-        body: serde_json::to_vec(&serde_json::json!({
-            "memo": ACCOUNT,
-            "symbol_code": "005930",
-            "order_quantity": "1",
-        }))
-        .unwrap(),
+        method: Method::POST,
+        body: Some(
+            serde_json::to_vec(&serde_json::json!({
+                "memo": ACCOUNT,
+                "symbol_code": "005930",
+                "order_quantity": "1",
+            }))
+            .unwrap(),
+        ),
     }
 }
 
@@ -946,6 +951,38 @@ async fn transport_http_75_a_mutation_goes_to_its_own_address_with_its_own_heade
     assert_eq!(requests[0].header("connection"), Some("close"));
     // The protocol's own headers are still there.
     assert!(requests[0].header("authorization").is_some());
+}
+
+#[tokio::test]
+async fn transport_http_76_a_mutation_goes_out_with_its_own_method_and_without_a_body() {
+    let server = start().await;
+    server.script([ok(), Reply::Close]);
+    let transport = Setup::new(&server.url()).retry(3).build();
+    let withdraw = || {
+        let mut place = order();
+        place.method = Method::DELETE;
+        place.body = None;
+        place
+    };
+    let (log, _guard) = capture_log();
+
+    let accepted = transport.mutate_undecoded(withdraw()).await.unwrap();
+    let cut = transport.mutate_undecoded(withdraw()).await.unwrap_err();
+
+    // The second one failed after it was sent, and was not sent again.
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        assert_eq!(request.method, "DELETE");
+        assert_eq!(request.target, ORDER_PATH);
+        assert!(request.body.is_empty());
+        assert_eq!(request.header("connection"), Some("close"));
+    }
+    assert!(accepted.sent_at().is_some());
+    assert_eq!(cut.kind(), ErrorKind::OrderOutcomeUnknown);
+    assert!(!cut.order_definitely_not_placed());
+    assert!(log.text().contains("DELETE"), "{}", log.text());
+    assert!(!log.text().contains("POST"), "{}", log.text());
 }
 
 #[tokio::test]

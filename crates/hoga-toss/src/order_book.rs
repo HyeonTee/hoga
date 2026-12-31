@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::client::Toss;
-use crate::http::{Group, Path, Request};
+use crate::http::{ApiGroup, Path, Request};
 use crate::quote::consolidated;
 use crate::wire::{Fields, korean_code};
 
@@ -79,7 +79,7 @@ impl<M: LiveMode> Toss<M> {
         let code = korean_code(&symbol)?;
         let request = Request::get(
             Path::fixed(PATH),
-            Group::MarketData,
+            ApiGroup::MarketData,
             vec![("symbol", code.to_owned())],
         );
         let raw = self.query(request).await?;

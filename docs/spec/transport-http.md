@@ -39,8 +39,8 @@ pub enum Judgement { Success, Rejected(Error), Unjudged(Error) }
 
 /// May be sent more than once.
 pub struct Query { path, api, method, url, headers, body }
-/// Sent as a `POST`, once only.
-pub struct Mutation { path, api, url, headers, body }
+/// Sent once only.
+pub struct Mutation { path, api, method, url, headers, body }
 
 impl<P: Protocol> Transport<P> {
     pub fn new(config: &HttpConfig, protocol: P, tokens: Arc<dyn TokenSource>, limiter: Arc<dyn Limiter>) -> Result<Self>;
@@ -112,6 +112,7 @@ Queries and mutations are sent with different HTTP clients. The query client reu
 - **TRANSPORT-HTTP-47**: When a mutation is judged a success but its contents cannot be decoded into the type (TRANSPORT-HTTP-35), an `OrderOutcomeUnknown` error is returned. The order was accepted, but its order number is not known.
 - **TRANSPORT-HTTP-74**: A mutation can also be sent without decoding its response: the accepted response is returned as in TRANSPORT-HTTP-73, with the time sending began. It is sent once and fails as any mutation does (TRANSPORT-HTTP-43 to 46, 56, 58); TRANSPORT-HTTP-47 does not apply, since nothing is decoded.
 - **TRANSPORT-HTTP-75**: A mutation is sent to the address it carries, with its own headers on top of those of the broker's protocol, so that a broker can put an order ID in the path and name the account in a header. The header that closes the connection (TRANSPORT-HTTP-11) is set after them and cannot be replaced. `path` is what logs and errors show; it need not be the path of the address.
+- **TRANSPORT-HTTP-76**: A mutation carries its HTTP method, and its body is optional, so that a broker whose cancel is a `DELETE` without a body can be served. Everything else about a mutation holds whatever the method is: it goes out exactly once (TRANSPORT-HTTP-43), and the span shows its method.
 - **TRANSPORT-HTTP-48**: When the future of a mutation is dropped before sending (while obtaining a token or waiting in the limiter), the request does not go out.
 - **TRANSPORT-HTTP-49**: When the future of a mutation is dropped after sending has begun, the request-response exchange runs to completion in a separate task, and its result (on success, the fact that a response was received and the order number the broker's protocol reads from the body; on failure, the error kind) is recorded in `tracing`. This task finishes within the request timeout.
 - **TRANSPORT-HTTP-54**: "Sending begins" at the point where establishing the connection starts. Between the limiter granting a turn and that point there is no await point.

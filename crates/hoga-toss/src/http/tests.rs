@@ -46,13 +46,13 @@ impl TokenSource for FixedToken {
 }
 
 /// Hands out the next token each time one is rejected, and records the rejected tokens.
-struct RotatingTokens {
+pub(crate) struct RotatingTokens {
     current: AtomicUsize,
     rejected: std::sync::Mutex<Vec<String>>,
 }
 
 impl RotatingTokens {
-    fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             current: AtomicUsize::new(1),
             rejected: std::sync::Mutex::default(),
@@ -91,14 +91,14 @@ impl Limiter for RecordingLimiter {
     }
 }
 
-struct Setup {
+pub(crate) struct Setup {
     config: HttpConfig,
     tokens: Arc<dyn TokenSource>,
     limiter: Arc<dyn Limiter>,
 }
 
 impl Setup {
-    fn new(base_url: &str) -> Self {
+    pub(crate) fn new(base_url: &str) -> Self {
         let mut config = HttpConfig::new(BaseUrl::parse(base_url).unwrap());
         config.retry = RetryPolicy::none();
         Self {
@@ -116,7 +116,7 @@ impl Setup {
         self
     }
 
-    fn shared_tokens(mut self, tokens: Arc<RotatingTokens>) -> Self {
+    pub(crate) fn shared_tokens(mut self, tokens: Arc<RotatingTokens>) -> Self {
         self.tokens = tokens;
         self
     }
@@ -126,7 +126,7 @@ impl Setup {
         self
     }
 
-    fn build(self) -> Transport {
+    pub(crate) fn build(self) -> Transport {
         Transport::new(&self.config, self.tokens, self.limiter).unwrap()
     }
 }
@@ -142,19 +142,19 @@ fn account() -> AccountSeq {
 fn prices() -> Request<Query> {
     Request::get(
         Path::fixed(PRICES_PATH),
-        Group::MarketData,
+        ApiGroup::MarketData,
         vec![("symbols", "005930,000660".to_owned())],
     )
 }
 
 fn holdings() -> Request<Query> {
-    Request::get(Path::fixed(HOLDINGS_PATH), Group::Asset, Vec::new()).on_account(account())
+    Request::get(Path::fixed(HOLDINGS_PATH), ApiGroup::Asset, Vec::new()).on_account(account())
 }
 
 fn order() -> Request<Mutation> {
     Request::post(
         Path::fixed(ORDERS_PATH),
-        Group::Order,
+        ApiGroup::Order,
         &serde_json::json!({"symbol": "005930", "quantity": "1", "price": "70000"}),
     )
     .unwrap()
@@ -163,8 +163,8 @@ fn order() -> Request<Mutation> {
 
 fn cancel() -> Request<Mutation> {
     Request::post(
-        Path::with_value(CANCEL_PATH, "{orderId}", ORDER_ID).unwrap(),
-        Group::Order,
+        Path::with_value(CANCEL_PATH, "orderId", ORDER_ID).unwrap(),
+        ApiGroup::Order,
         &serde_json::json!({}),
     )
     .unwrap()
@@ -240,7 +240,7 @@ async fn toss_http_5_a_query_is_a_get_with_an_encoded_query_string() {
     let server = FakeServer::start().await;
     let request = Request::get(
         Path::fixed("/api/v1/candles"),
-        Group::MarketDataChart,
+        ApiGroup::MarketDataChart,
         vec![
             ("symbol", "005930".to_owned()),
             ("before", "2026-12-30T09:00:00+09:00".to_owned()),

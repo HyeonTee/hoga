@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::client::Toss;
-use crate::http::{Group, Path, Request};
+use crate::http::{ApiGroup, Path, Request};
 use crate::kst;
 use crate::quote::consolidated;
 use crate::wire::{Fields, korean_code};
@@ -232,7 +232,7 @@ impl<M: LiveMode> Toss<M> {
         for _ in 0..MAX_REQUESTS {
             let request = Request::get(
                 Path::fixed(PATH),
-                Group::MarketDataChart,
+                ApiGroup::MarketDataChart,
                 vec![
                     ("symbol", code.to_owned()),
                     ("interval", interval.to_owned()),
