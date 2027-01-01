@@ -40,4 +40,4 @@ The servers themselves are checked too: every weekday morning `tools/server-chec
 | Korea Investment & Securities (KIS) | [kis.md](kis.md) | v0.1 |
 | Kiwoom Securities | [kiwoom.md](kiwoom.md) | v0.2 |
 | Toss Securities | [toss.md](toss.md) | v0.3 |
-| LS Securities | Not yet written | v0.4 |
+| LS Securities | [ls.md](ls.md) | v0.4 |
